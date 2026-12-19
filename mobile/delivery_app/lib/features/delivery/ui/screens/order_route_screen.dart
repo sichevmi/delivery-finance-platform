@@ -34,6 +34,8 @@ class _OrderRouteState {
   final String? apartment;
   final bool isPrivateHouse;
   final bool useGps;
+  final bool useBypass; // <-- НОВОЕ
+  final double paidDistanceInput; // <-- НОВОЕ
   final bool isPaused;
   final bool isWeightValid;
   final bool isApartmentValid;
@@ -75,6 +77,8 @@ class _OrderRouteState {
     this.apartment,
     this.isPrivateHouse = false,
     this.useGps = true,
+    this.useBypass = false,
+    this.paidDistanceInput = 0.0,
     this.isPaused = false,
     this.isWeightValid = false,
     this.isApartmentValid = false,
@@ -117,6 +121,8 @@ class _OrderRouteState {
     String? apartment,
     bool? isPrivateHouse,
     bool? useGps,
+    bool? useBypass,
+    double? paidDistanceInput,
     bool? isPaused,
     bool? isWeightValid,
     bool? isApartmentValid,
@@ -158,6 +164,8 @@ class _OrderRouteState {
       apartment: apartment ?? this.apartment,
       isPrivateHouse: isPrivateHouse ?? this.isPrivateHouse,
       useGps: useGps ?? this.useGps,
+      useBypass: useBypass ?? this.useBypass,
+      paidDistanceInput: paidDistanceInput ?? this.paidDistanceInput,
       isPaused: isPaused ?? this.isPaused,
       isWeightValid: isWeightValid ?? this.isWeightValid,
       isApartmentValid: isApartmentValid ?? this.isApartmentValid,
@@ -216,7 +224,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   late GpsService _gpsService;
   StreamSubscription<double>? _gpsSubscription;
 
-  // ===== ДОБАВЛЯЕМ КОНТРОЛЛЕРЫ =====
   final TextEditingController _shopAddressController = TextEditingController();
   final TextEditingController _clientAddressController =
       TextEditingController();
@@ -261,6 +268,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         currentSegment: widget.segmentIndex,
         deliveryNumber: 1,
         useGps: true,
+        useBypass: false,
+        paidDistanceInput: 0.0,
         distance: 0.0,
         gpsDistance: 0.0,
       );
@@ -281,6 +290,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         distance: 0.0,
         gpsDistance: 0.0,
         useGps: true,
+        useBypass: false,
+        paidDistanceInput: 0.0,
       );
     });
     _gpsService.resetDistance();
@@ -295,7 +306,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   }
 
   double _getDistance() {
-    if (_state.useGps) {
+    if (_state.useGps || _state.useBypass) {
       return _state.gpsDistance;
     }
     return _state.distance;
@@ -304,8 +315,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   void _saveCurrentSegmentData() {
     final time = _getSegmentTime();
     final distance = _getDistance();
-    logMessage(
-        '📊 Сохраняем сегмент ${_state.currentSegment}: time=$time сек, distance=$distance км');
+    logMessage('📊 Сохраняем сегмент ${_state.currentSegment}: '
+        'time=$time сек, distance=$distance км, '
+        'useBypass=${_state.useBypass}, paidInput=${_state.paidDistanceInput}');
     setState(() {
       switch (_state.currentSegment) {
         case 0:
@@ -315,8 +327,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           _state = _state.copyWith(timeReceiving: time);
           break;
         case 2:
-          _state =
-              _state.copyWith(timeToClient: time, distanceToClient: distance);
+          _state = _state.copyWith(
+            timeToClient: time,
+            distanceToClient: distance,
+          );
           break;
         case 3:
           _state = _state.copyWith(timeDelivery: time);
@@ -329,12 +343,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     setState(() {
       _state = _state.copyWith(tip: value);
     });
-    logMessage('📌 Чаевые обновлены: $value ₽', category: 'ORDER');
   }
 
+  // ===== ГЕОКОДИНГ (без изменений) =====
+
   void _retryGeocode() async {
-    logMessage('🔄 Повторная попытка геокодирования адреса магазина',
-        category: 'ORDER');
     if (_isProcessing) return;
     _isProcessing = true;
     final pos = await _getCurrentPosition();
@@ -367,26 +380,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       }
     });
     _isProcessing = false;
-    if (shopAddr == 'Адрес не определён') {
-      logMessage('⚠️ Адрес магазина не определён после повторной попытки',
-          category: 'ORDER');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content:
-                Text('Не удалось определить адрес магазина. Введите вручную.'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-    }
   }
 
   void _onManualShopAddressChanged(String value) {
     setState(() {
-      _state = _state.copyWith(
-        manualShopAddress: value,
-      );
+      _state = _state.copyWith(manualShopAddress: value);
     });
   }
 
@@ -396,9 +394,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Пожалуйста, введите адрес магазина'),
-            backgroundColor: Colors.orange,
-          ),
+              content: Text('Введите адрес магазина'),
+              backgroundColor: Colors.orange),
         );
       }
       return;
@@ -415,12 +412,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     });
     _shopAddressController.clear();
     _startSegment();
-    logMessage('📌 Введён адрес магазина вручную: $address', category: 'ORDER');
   }
 
   void _retryClientGeocode() async {
-    logMessage('🔄 Повторная попытка геокодирования адреса клиента',
-        category: 'ORDER');
     if (_isProcessing) return;
     _isProcessing = true;
     final pos = await _getCurrentPosition();
@@ -452,26 +446,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       }
     });
     _isProcessing = false;
-    if (clientAddr == 'Адрес не определён') {
-      logMessage('⚠️ Адрес клиента не определён после повторной попытки',
-          category: 'ORDER');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content:
-                Text('Не удалось определить адрес клиента. Введите вручную.'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-    }
   }
 
   void _onManualClientAddressChanged(String value) {
     setState(() {
-      _state = _state.copyWith(
-        manualClientAddress: value,
-      );
+      _state = _state.copyWith(manualClientAddress: value);
     });
   }
 
@@ -481,9 +460,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Пожалуйста, введите адрес клиента'),
-            backgroundColor: Colors.orange,
-          ),
+              content: Text('Введите адрес клиента'),
+              backgroundColor: Colors.orange),
         );
       }
       return;
@@ -499,20 +477,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     });
     _clientAddressController.clear();
     _startSegment();
-    logMessage('📌 Введён адрес клиента вручную: $address', category: 'ORDER');
   }
 
+  // ===== ОСНОВНОЕ ДЕЙСТВИЕ =====
+
   Future<void> _handleMainAction() async {
-    logMessage(
-        '🔵 [_handleMainAction] ВХОД, _isProcessing=$_isProcessing, сегмент=${_state.currentSegment}');
-
-    if (_isProcessing) {
-      logMessage('⚠️ [_handleMainAction] ПРОПУСК: уже в обработке');
-      return;
-    }
+    if (_isProcessing) return;
     _isProcessing = true;
-
-    logMessage('🟢 _handleMainAction() сегмент ${_state.currentSegment}');
 
     final end = DateTime.now();
     if (_state.isPaused && _state.pauseStartTime != null) {
@@ -532,12 +503,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
     switch (_state.currentSegment) {
       case 0:
-        logMessage(
-            '🔵 [_handleMainAction] КЕЙС 0: получение позиции для адреса магазина');
-
         final pos = await _getCurrentPosition();
         if (!mounted) {
-          logMessage('⚠️ [_handleMainAction] КЕЙС 0: виджет не смонтирован');
           _isProcessing = false;
           return;
         }
@@ -550,52 +517,30 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           );
         }
         final shopAddr = addr ?? 'Адрес не определён';
-
         if (shopAddr == 'Адрес не определён') {
           setState(() {
             _state = _state.copyWith(
               shopAddress: shopAddr,
               shopAddressForOrder: null,
-              isShopAddressManual: false,
-              manualShopAddress: null,
               showManualShopInput: true,
             );
           });
-          _isProcessing = false;
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Адрес магазина не определён. Введите вручную.'),
-                backgroundColor: Colors.orange,
-                duration: Duration(seconds: 3),
-              ),
-            );
-          }
-          logMessage(
-              '⚠️ Адрес магазина не определён, показываем форму для ручного ввода',
-              category: 'ORDER');
         } else {
           setState(() {
             _state = _state.copyWith(
               shopAddress: shopAddr,
               shopAddressForOrder: shopAddr,
-              isShopAddressManual: false,
-              manualShopAddress: null,
               showManualShopInput: false,
               currentSegment: 1,
             );
           });
           _startSegment();
-          _isProcessing = false;
-          logMessage(
-              '🔵 [_handleMainAction] КЕЙС 0: адрес магазина определён, переход на сегмент 1');
         }
+        _isProcessing = false;
         break;
 
       case 1:
-        logMessage('🔵 [_handleMainAction] КЕЙС 1: проверка веса');
         if (_state.weight == null || _state.weight! <= 0) {
-          logMessage('⚠️ Вес не введён', category: 'ORDER');
           _isProcessing = false;
           return;
         }
@@ -607,16 +552,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         });
         _startSegment();
         _isProcessing = false;
-        logMessage(
-            '🔵 [_handleMainAction] КЕЙС 1: завершён, переход на сегмент 2');
         break;
 
       case 2:
-        logMessage(
-            '🔵 [_handleMainAction] КЕЙС 2: получение позиции для адреса клиента');
         final posClient = await _getCurrentPosition();
         if (!mounted) {
-          logMessage('⚠️ [_handleMainAction] КЕЙС 2: виджет не смонтирован');
           _isProcessing = false;
           return;
         }
@@ -629,61 +569,36 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           );
         }
         final clientAddress = clientAddr ?? 'Адрес не определён';
-
         if (clientAddress == 'Адрес не определён') {
           setState(() {
             _state = _state.copyWith(
               clientAddress: clientAddress,
-              isClientAddressManual: false,
-              manualClientAddress: null,
               showManualClientInput: true,
             );
           });
-          _isProcessing = false;
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Адрес клиента не определён. Введите вручную.'),
-                backgroundColor: Colors.orange,
-                duration: Duration(seconds: 3),
-              ),
-            );
-          }
-          logMessage(
-              '⚠️ Адрес клиента не определён, показываем форму для ручного ввода',
-              category: 'ORDER');
         } else {
           setState(() {
             _state = _state.copyWith(
               clientAddress: clientAddress,
-              isClientAddressManual: false,
-              manualClientAddress: null,
               showManualClientInput: false,
               currentSegment: 3,
             );
           });
           _startSegment();
-          _isProcessing = false;
-          logMessage(
-              '🔵 [_handleMainAction] КЕЙС 2: адрес клиента определён, переход на сегмент 3');
         }
+        _isProcessing = false;
         break;
 
       case 3:
-        logMessage('🔵 [_handleMainAction] КЕЙС 3: завершение доставки');
         await _completeDelivery();
         _isProcessing = false;
         if (mounted) {
-          logMessage(
-              '🔵 [_handleMainAction] КЕЙС 3: установка showSummary=true');
           setState(() {
             _state = _state.copyWith(showSummary: true);
           });
         }
-        logMessage('🔵 [_handleMainAction] КЕЙС 3: завершён');
         break;
     }
-    logMessage('🔵 [_handleMainAction] ВЫХОД, _isProcessing=$_isProcessing');
   }
 
   Future<Position?> _getCurrentPosition() async {
@@ -691,28 +606,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       if (kIsWeb) {
         return await Geolocator.getCurrentPosition(
           desiredAccuracy: LocationAccuracy.bestForNavigation,
-        ).timeout(
-          const Duration(seconds: 15),
-          onTimeout: () {
-            logMessage('⏰ Таймаут получения позиции на вебе', category: 'GPS');
-            throw Exception('Превышено время ожидания позиции');
-          },
-        );
+        ).timeout(const Duration(seconds: 15));
       }
-
       final lastPosition = await Geolocator.getLastKnownPosition();
-      if (lastPosition != null) {
-        return lastPosition;
-      }
+      if (lastPosition != null) return lastPosition;
       return await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.bestForNavigation,
-      ).timeout(
-        const Duration(seconds: 15),
-        onTimeout: () {
-          logMessage('⏰ Таймаут получения позиции', category: 'GPS');
-          throw Exception('Превышено время ожидания позиции');
-        },
-      );
+      ).timeout(const Duration(seconds: 15));
     } catch (e) {
       logMessage('❌ Ошибка получения позиции: $e', category: 'GPS');
       return null;
@@ -720,41 +620,23 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   }
 
   Future<void> _completeDelivery() async {
-    logMessage(
-        '🔵 [_completeDelivery] ВХОД, deliveryNumber=${_state.deliveryNumber}');
-    logMessage(
-        '🔵 [_completeDelivery] completedDeliveries до: ${_state.completedDeliveries.length}');
-
     if (_state.completedDeliveries
         .any((d) => d.number == _state.deliveryNumber)) {
-      logMessage(
-          '⚠️ [_completeDelivery] Доставка #${_state.deliveryNumber} уже завершена!');
       return;
     }
 
     String apartment = _state.apartment?.trim() ?? '';
     if (!_state.isPrivateHouse && apartment.isEmpty) {
-      logMessage('⚠️ [_completeDelivery] Номер квартиры не введён');
       _isProcessing = false;
       return;
     }
     if (_state.isPrivateHouse) apartment = 'частный дом (1)';
 
-    logMessage(
-        '🔵 [_completeDelivery] Создание Delivery #${_state.deliveryNumber}');
-    logMessage(
-        '🔵 [_completeDelivery]   clientAddress: ${_state.clientAddress}');
-    logMessage('🔵 [_completeDelivery]   apartment: $apartment');
-    logMessage('🔵 [_completeDelivery]   weight: ${_state.weight}');
-    logMessage('🔵 [_completeDelivery]   timeToShop: ${_state.timeToShop}');
-    logMessage(
-        '🔵 [_completeDelivery]   distanceToShop: ${_state.distanceToShop}');
-    logMessage(
-        '🔵 [_completeDelivery]   timeReceiving: ${_state.timeReceiving}');
-    logMessage('🔵 [_completeDelivery]   timeToClient: ${_state.timeToClient}');
-    logMessage(
-        '🔵 [_completeDelivery]   distanceToClient: ${_state.distanceToClient}');
-    logMessage('🔵 [_completeDelivery]   timeDelivery: ${_state.timeDelivery}');
+    // ===== ВАЖНО: Фактический и платный пробег =====
+    final actualDistance = _state.distanceToClient; // GPS
+    final paidDistance = _state.useBypass && _state.paidDistanceInput > 0
+        ? _state.paidDistanceInput
+        : _state.distanceToClient;
 
     final delivery = Delivery(
       id: 0,
@@ -766,7 +648,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       distanceToShop: _state.distanceToShop,
       timeReceiving: _state.timeReceiving,
       timeToClient: _state.timeToClient,
-      distanceToClient: _state.distanceToClient,
+      distanceToClient: actualDistance,
+      paidDistanceToClient: paidDistance,
       timeDelivery: _state.timeDelivery,
       tip: _state.tip,
     );
@@ -774,33 +657,37 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final updatedList = List<Delivery>.from(_state.completedDeliveries)
       ..add(delivery);
 
-    logMessage(
-        '✅ [_completeDelivery] Добавлена доставка #${_state.deliveryNumber}, всего: ${updatedList.length}',
-        category: 'ORDER');
-    logMessage(
-        '🔵 [_completeDelivery] completedDeliveries после: ${updatedList.length}');
-
     setState(() {
-      _state = _state.copyWith(
-        completedDeliveries: updatedList,
-      );
+      _state = _state.copyWith(completedDeliveries: updatedList);
     });
-    logMessage('🔵 [_completeDelivery] ВЫХОД');
   }
 
   void _toggleGpsMode() {
     setState(() {
       final newUseGps = !_state.useGps;
-      if (newUseGps) {
-        _state = _state.copyWith(
-          useGps: true,
-          distance: _state.gpsDistance,
-        );
-      } else {
-        _state = _state.copyWith(
-          useGps: false,
-        );
-      }
+      _state = _state.copyWith(
+        useGps: newUseGps,
+        useBypass: false,
+        paidDistanceInput: 0.0,
+        distance: newUseGps ? _state.gpsDistance : _state.distance,
+      );
+    });
+  }
+
+  void _toggleBypass() {
+    setState(() {
+      final newValue = !_state.useBypass;
+      _state = _state.copyWith(
+        useBypass: newValue,
+        useGps: newValue ? true : _state.useGps,
+        paidDistanceInput: newValue ? _state.paidDistanceInput : 0.0,
+      );
+    });
+  }
+
+  void _updatePaidDistance(double value) {
+    setState(() {
+      _state = _state.copyWith(paidDistanceInput: value);
     });
   }
 
@@ -829,10 +716,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   void _updateWeight(double value) {
     setState(() {
-      _state = _state.copyWith(
-        weight: value,
-        isWeightValid: value > 0,
-      );
+      _state = _state.copyWith(weight: value, isWeightValid: value > 0);
     });
   }
 
@@ -850,20 +734,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       _state = _state.copyWith(
         isPrivateHouse: value,
         apartment: value ? '1' : '',
-        isApartmentValid: value ? true : false,
+        isApartmentValid: value,
       );
     });
   }
 
   void _addDelivery() {
-    logMessage(
-        '🔵 [_addDelivery] ВХОД, deliveryNumber=${_state.deliveryNumber}');
-    logMessage(
-        '🔵 [_addDelivery] completedDeliveries до: ${_state.completedDeliveries.length}');
-
     final alreadyExists = _state.completedDeliveries
         .any((d) => d.number == _state.deliveryNumber);
-    logMessage('🔵 [_addDelivery] alreadyExists: $alreadyExists');
 
     List<Delivery> newCompletedDeliveries =
         List.from(_state.completedDeliveries);
@@ -871,8 +749,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (!alreadyExists &&
         _state.clientAddress != null &&
         _state.clientAddress != 'Адрес клиента будет определён позже') {
-      logMessage(
-          '🔵 [_addDelivery] Сохраняем текущую доставку #${_state.deliveryNumber}');
+      final actualDistance = _state.distanceToClient;
+      final paidDistance = _state.useBypass && _state.paidDistanceInput > 0
+          ? _state.paidDistanceInput
+          : _state.distanceToClient;
       final currentDelivery = Delivery(
         id: 0,
         number: _state.deliveryNumber,
@@ -883,24 +763,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         distanceToShop: _state.distanceToShop,
         timeReceiving: _state.timeReceiving,
         timeToClient: _state.timeToClient,
-        distanceToClient: _state.distanceToClient,
+        distanceToClient: actualDistance,
+        paidDistanceToClient: paidDistance,
         timeDelivery: _state.timeDelivery,
         tip: _state.tip,
       );
       newCompletedDeliveries.add(currentDelivery);
-      logMessage(
-          '📦 Сохранена доставка #${_state.deliveryNumber} перед добавлением новой',
-          category: 'ORDER');
-    } else if (alreadyExists) {
-      logMessage(
-          '🔵 [_addDelivery] Доставка #${_state.deliveryNumber} уже сохранена, пропускаем');
-    } else {
-      logMessage(
-          '🔵 [_addDelivery] clientAddress не готов, пропускаем сохранение');
     }
-
-    logMessage(
-        '🔵 [_addDelivery] newCompletedDeliveries: ${newCompletedDeliveries.length}');
 
     _isSummaryShown = false;
 
@@ -918,6 +787,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         gpsDistance: 0.0,
         showSummary: false,
         useGps: true,
+        useBypass: false,
+        paidDistanceInput: 0.0,
         timeToShop: 0,
         distanceToShop: 0.0,
         timeReceiving: 0,
@@ -925,42 +796,26 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         distanceToClient: 0.0,
         timeDelivery: 0,
         clientAddress: 'Адрес клиента будет определён позже',
-        shopAddress: _state.shopAddress,
-        shopAddressForOrder: _state.shopAddressForOrder,
-        isShopAddressManual: _state.isShopAddressManual,
-        manualShopAddress: _state.manualShopAddress,
-        isClientAddressManual: _state.isClientAddressManual,
-        manualClientAddress: _state.manualClientAddress,
         showManualShopInput: false,
         showManualClientInput: false,
         tip: 0.0,
-        coefficient: _state.coefficient,
       );
     });
 
-    logMessage(
-        '🔵 [_addDelivery] После setState: deliveryNumber=${_state.deliveryNumber}, completedDeliveries=${_state.completedDeliveries.length}');
-
     _gpsService.resetDistance();
     _startSegment();
-    logMessage('🔵 [_addDelivery] ВЫХОД');
   }
 
-  // ===== ОБРАБОТКА КНОПКИ "ОТМЕНИТЬ" =====
-  Future<void> _cancelOrder() async {
-    logMessage('🔵 [_cancelOrder] ВХОД, сегмент=${_state.currentSegment}',
-        category: 'ORDER');
+  // ===== ОТМЕНА =====
 
-    // На сегменте 0 (путь до магазина) — особый флоу
+  Future<void> _cancelOrder() async {
     if (_state.currentSegment == 0) {
       final shouldCancel = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           backgroundColor: const Color(0xFF1E1E1E),
-          title: const Text(
-            'Отмена заказа',
-            style: TextStyle(color: Colors.white),
-          ),
+          title: const Text('Отмена заказа',
+              style: TextStyle(color: Colors.white)),
           content: const Text(
             'Заказ отменён. Мы учтём пройденный километраж до магазина как расходы.',
             style: TextStyle(color: Color(0xFFB0B0B0)),
@@ -968,40 +823,30 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text(
-                'Остаться',
-                style: TextStyle(color: Color(0xFF888888)),
-              ),
+              child: const Text('Остаться',
+                  style: TextStyle(color: Color(0xFF888888))),
             ),
             ElevatedButton(
               onPressed: () => Navigator.pop(context, true),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red,
-              ),
-              child: const Text(
-                'Отменить заказ',
-                style: TextStyle(color: Colors.white),
-              ),
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              child: const Text('Отменить заказ',
+                  style: TextStyle(color: Colors.white)),
             ),
           ],
         ),
       );
-
       if (shouldCancel == true && mounted) {
         await _showCancelSummary();
       }
       return;
     }
 
-    // На остальных сегментах — обычная отмена без учёта
     final shouldCancel = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1E1E1E),
-        title: const Text(
-          'Отмена заказа',
-          style: TextStyle(color: Colors.white),
-        ),
+        title:
+            const Text('Отмена заказа', style: TextStyle(color: Colors.white)),
         content: const Text(
           'Вы уверены, что хотите отменить заказ?',
           style: TextStyle(color: Color(0xFFB0B0B0)),
@@ -1009,18 +854,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text(
-              'Нет',
-              style: TextStyle(color: Color(0xFF888888)),
-            ),
+            child:
+                const Text('Нет', style: TextStyle(color: Color(0xFF888888))),
           ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text(
-              'Отменить',
-              style: TextStyle(color: Colors.white),
-            ),
+            child:
+                const Text('Отменить', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -1033,46 +874,25 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     }
   }
 
-  // ===== ЭКРАН ИТОГОВ ПРИ ОТМЕНЕ (сегмент 0) =====
   Future<void> _showCancelSummary() async {
-    logMessage('🔵 [_showCancelSummary] ВХОД', category: 'ORDER');
-
     if (_isProcessing) return;
     _isProcessing = true;
 
-    // Сохраняем текущий пройденный путь до магазина
     final end = DateTime.now();
-    setState(() {
-      _state = _state.copyWith(segmentEndTime: end);
-    });
+    setState(() => _state = _state.copyWith(segmentEndTime: end));
     _saveCurrentSegmentData();
 
     final settings = ref.read(settingsProvider);
     final fuelCostPerKm = (settings.fuelConsumption / 100) * settings.fuelPrice;
     final totalCostPerKm = fuelCostPerKm + settings.repairCost;
 
-    // Пройденный путь до магазина
     final distanceToShop = _getDistance();
     final totalDistance = distanceToShop;
-
-    // Расходы на топливо + ремонт
     final totalExpenses = _roundToTwo(totalDistance * totalCostPerKm);
-
-    // Доход = 0, т.к. ничего не заработали
     const orderCost = 0.0;
-
-    // Чистая прибыль = −расходы (отрицательная)
     final netProfit = _roundToTwo(orderCost - totalExpenses);
-
-    // Время на сегменте
     final totalTime = _getSegmentTime();
 
-    logMessage(
-        '🔵 [_showCancelSummary] distance=$totalDistance, '
-        'expenses=$totalExpenses, income=$orderCost, profit=$netProfit',
-        category: 'ORDER');
-
-    // Обновляем статистику смены: добавляем расходы и пробег
     final shiftNotifier = ref.read(shiftProvider.notifier);
     shiftNotifier.finishOrder(
       paidDistance: totalDistance,
@@ -1081,7 +901,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       orderDuration: Duration(seconds: totalTime),
     );
 
-    // Создаём фиктивную доставку для отображения в карточке магазина
     final cancelDelivery = Delivery(
       id: 0,
       number: 1,
@@ -1093,11 +912,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       timeReceiving: 0,
       timeToClient: 0,
       distanceToClient: 0,
+      paidDistanceToClient: 0,
       timeDelivery: 0,
       tip: 0,
     );
 
-    // Переход на экран итогов
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -1105,32 +924,30 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           serviceName: 'Отмена заказа',
           coefficient: _state.coefficient,
           deliveries: [cancelDelivery],
-          totalCost: orderCost, // 0
+          totalCost: orderCost,
           totalTime: totalTime,
           totalDistance: totalDistance,
           shopAddress: _state.shopAddressForOrder,
           totalExpensesOverride: totalExpenses,
           netProfitOverride: netProfit,
-          totalPaidDistanceOverride: 0.0, // платного пробега нет
+          totalPaidDistanceOverride: 0.0,
         ),
       ),
-    ).then((result) async {
+    ).then((_) async {
       if (!mounted) {
         _isProcessing = false;
         return;
       }
-
-      // После закрытия итогов — отправляем заказ на сервер
       try {
         final apiService = ApiService();
-        final orderData = {
+        await apiService.createOrder({
           'serviceName': 'Отмена заказа',
           'coefficient': _state.coefficient,
           'deliveryNumber': 1,
           'totalPaidDistance': totalDistance,
-          'totalIncome': orderCost, // 0
+          'totalIncome': orderCost,
           'totalExpenses': totalExpenses,
-          'netProfit': netProfit, // отрицательная
+          'netProfit': netProfit,
           'totalTimeSeconds': totalTime,
           'shopAddress': _state.shopAddressForOrder ?? '',
           'deliveries': [
@@ -1149,35 +966,30 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               'status': 'cancelled',
             }
           ],
-        };
-        await apiService.createOrder(orderData);
-        logMessage('✅ Заказ-отмена создан на сервере', category: 'ORDER');
+        });
       } catch (e) {
         logMessage('❌ Ошибка создания заказа-отмены: $e', category: 'ORDER');
       }
-
       if (mounted) {
-        setState(() {
-          _state = _state.copyWith(shouldNavigateToHome: true);
-        });
+        setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
       }
       _isProcessing = false;
     });
   }
 
-  // ===== МЕТОД ОБРАБОТКИ ВОЗВРАТА =====
-  Future<void> _handleReturnToShop() async {
-    logMessage('🔄 [_handleReturnToShop] ВХОД', category: 'ORDER');
+  // ===== ВОЗВРАТ =====
 
-    // Показываем диалог подтверждения
+  Future<void> _handleReturnToShop() async {
     final shouldReturn = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1E1E1E),
         title: const Text('Возврат в магазин',
             style: TextStyle(color: Colors.white)),
-        content: const Text('Вы уверены, что хотите вернуть заказ в магазин?',
-            style: TextStyle(color: Color(0xFFB0B0B0))),
+        content: const Text(
+          'Вы уверены, что хотите вернуть заказ в магазин?',
+          style: TextStyle(color: Color(0xFFB0B0B0)),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1194,153 +1006,116 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       ),
     );
 
-    if (shouldReturn == true && mounted) {
-      _isProcessing = true;
+    if (shouldReturn != true || !mounted) return;
+    _isProcessing = true;
 
-      final settings = ref.read(settingsProvider);
-      final fuelCostPerKm =
-          (settings.fuelConsumption / 100) * settings.fuelPrice;
-      final totalCostPerKm = fuelCostPerKm + settings.repairCost;
+    final settings = ref.read(settingsProvider);
+    final fuelCostPerKm = (settings.fuelConsumption / 100) * settings.fuelPrice;
+    final totalCostPerKm = fuelCostPerKm + settings.repairCost;
 
-      // ===== ВАЖНО: Учитываем ОБА пробега =====
-      final distanceToShop = _state.distanceToShop;
-      final distanceToClient = _state.distanceToClient;
-      final totalDistance = distanceToShop + distanceToClient;
+    final distanceToShop = _state.distanceToShop;
+    final distanceToClient = _state.distanceToClient;
+    final totalDistance = distanceToShop + distanceToClient;
+    final totalExpenses = _roundToTwo(totalDistance * totalCostPerKm);
+    const orderCost = 175.0;
+    final netProfit = _roundToTwo(orderCost - totalExpenses);
+    final totalTime = _calculateTotalTime();
 
-      // Расходы по всей дистанции
-      final totalExpenses = _roundToTwo(totalDistance * totalCostPerKm);
+    ref.read(shiftProvider.notifier).finishOrder(
+          paidDistance: totalDistance,
+          income: orderCost,
+          expenses: totalExpenses,
+          orderDuration: Duration(seconds: totalTime),
+        );
 
-      // ===== ВАЖНО: Стоимость заказа = 175 ₽ (фиксированная) =====
-      final orderCost = 175.0;
+    final returnDelivery = Delivery(
+      id: 0,
+      number: 1,
+      clientAddress: _state.clientAddress ?? 'Возврат в магазин',
+      apartment: '',
+      weight: _state.weight ?? 0,
+      timeToShop: _state.timeToShop,
+      distanceToShop: distanceToShop,
+      timeReceiving: _state.timeReceiving,
+      timeToClient: _state.timeToClient,
+      distanceToClient: distanceToClient,
+      paidDistanceToClient: distanceToClient,
+      timeDelivery: _state.timeDelivery,
+      tip: 0,
+    );
 
-      // Чистая прибыль = стоимость заказа - расходы
-      final netProfit = _roundToTwo(orderCost - totalExpenses);
-
-      // Общее время
-      final totalTime = _calculateTotalTime();
-
-      logMessage(
-          '🔄 [_handleReturnToShop] distanceToShop=$distanceToShop, distanceToClient=$distanceToClient');
-      logMessage(
-          '🔄 [_handleReturnToShop] totalDistance=$totalDistance, totalExpenses=$totalExpenses');
-      logMessage(
-          '🔄 [_handleReturnToShop] orderCost=$orderCost, netProfit=$netProfit');
-
-      // Обновляем статистику смены
-      final shiftNotifier = ref.read(shiftProvider.notifier);
-      shiftNotifier.finishOrder(
-        paidDistance: totalDistance,
-        income: orderCost,
-        expenses: totalExpenses,
-        orderDuration: Duration(seconds: totalTime),
-      );
-
-      // ===== ВАЖНО: Создаём фиктивную доставку с данными =====
-      final returnDelivery = Delivery(
-        id: 0,
-        number: 1,
-        clientAddress: _state.clientAddress ?? 'Возврат в магазин',
-        apartment: '',
-        weight: _state.weight ?? 0,
-        timeToShop: _state.timeToShop,
-        distanceToShop: distanceToShop,
-        timeReceiving: _state.timeReceiving,
-        timeToClient: _state.timeToClient,
-        distanceToClient: distanceToClient,
-        timeDelivery: _state.timeDelivery,
-        tip: 0,
-      );
-
-      // Открываем экран итогов с этими данными
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => OrderSummaryScreen(
-            serviceName: 'Возврат в магазин',
-            coefficient: _state.coefficient,
-            deliveries: [returnDelivery],
-            totalCost: 175.0, // ===== ВАЖНО: Стоимость заказа = 175 ₽ =====
-            totalTime: totalTime,
-            totalDistance: totalDistance, // ===== ВАЖНО: Оба пробега =====
-            shopAddress: _state.shopAddressForOrder,
-            totalExpensesOverride:
-                totalExpenses, // ===== ВАЖНО: Передаём расходы =====
-            netProfitOverride:
-                175.0 - totalExpenses, // ===== ВАЖНО: Передаём прибыль =====
-            totalPaidDistanceOverride:
-                distanceToClient, // ===== ВАЖНО: Платный пробег =====
-            isReturn: true, // ===== ВАЖНО: Флаг возврата =====
-          ),
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => OrderSummaryScreen(
+          serviceName: 'Возврат в магазин',
+          coefficient: _state.coefficient,
+          deliveries: [returnDelivery],
+          totalCost: orderCost,
+          totalTime: totalTime,
+          totalDistance: totalDistance,
+          shopAddress: _state.shopAddressForOrder,
+          totalExpensesOverride: totalExpenses,
+          netProfitOverride: netProfit,
+          totalPaidDistanceOverride: distanceToClient,
+          isReturn: true,
         ),
-      ).then((result) async {
-        if (!mounted) {
-          _isProcessing = false;
-          return;
+      ),
+    ).then((result) async {
+      if (!mounted) {
+        _isProcessing = false;
+        return;
+      }
+      if (result == true) {
+        _isProcessing = false;
+        if (mounted) {
+          setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
         }
-
-        if (result == true) {
-          _isProcessing = false;
-          if (mounted) {
-            setState(() {
-              _state = _state.copyWith(shouldNavigateToHome: true);
-            });
-          }
-        } else {
-          // Пользователь завершил заказ – отправляем на сервер
-          try {
-            final apiService = ApiService();
-            final orderData = {
-              'serviceName': 'Возврат в магазин',
-              'coefficient': _state.coefficient,
-              'deliveryNumber': _state.deliveryNumber,
-              'totalPaidDistance': totalDistance,
-              'totalIncome': orderCost,
-              'totalExpenses': totalExpenses,
-              'netProfit': netProfit,
-              'totalTimeSeconds': totalTime,
-              'shopAddress': _state.shopAddressForOrder ?? '',
-              'deliveries': [
-                {
-                  'number': 1,
-                  'clientAddress': _state.clientAddress ?? 'Возврат в магазин',
-                  'apartment': '',
-                  'weight': _state.weight ?? 0,
-                  'timeToShop': _state.timeToShop,
-                  'distanceToShop': distanceToShop,
-                  'timeReceiving': _state.timeReceiving,
-                  'timeToClient': _state.timeToClient,
-                  'distanceToClient': distanceToClient,
-                  'timeDelivery': _state.timeDelivery,
-                  'tip': 0,
-                  'status': 'completed',
-                }
-              ],
-            };
-            await apiService.createOrder(orderData);
-            logMessage('✅ Заказ возврата создан на сервере');
-          } catch (e) {
-            logMessage('❌ Ошибка создания заказа возврата: $e');
-          }
-
-          if (mounted) {
-            setState(() {
-              _state = _state.copyWith(shouldNavigateToHome: true);
-            });
-          }
-          _isProcessing = false;
+      } else {
+        try {
+          final apiService = ApiService();
+          await apiService.createOrder({
+            'serviceName': 'Возврат в магазин',
+            'coefficient': _state.coefficient,
+            'deliveryNumber': _state.deliveryNumber,
+            'totalPaidDistance': totalDistance,
+            'totalIncome': orderCost,
+            'totalExpenses': totalExpenses,
+            'netProfit': netProfit,
+            'totalTimeSeconds': totalTime,
+            'shopAddress': _state.shopAddressForOrder ?? '',
+            'deliveries': [
+              {
+                'number': 1,
+                'clientAddress': _state.clientAddress ?? 'Возврат в магазин',
+                'apartment': '',
+                'weight': _state.weight ?? 0,
+                'timeToShop': _state.timeToShop,
+                'distanceToShop': distanceToShop,
+                'timeReceiving': _state.timeReceiving,
+                'timeToClient': _state.timeToClient,
+                'distanceToClient': distanceToClient,
+                'timeDelivery': _state.timeDelivery,
+                'tip': 0,
+                'status': 'completed',
+              }
+            ],
+          });
+        } catch (e) {
+          logMessage('❌ Ошибка создания заказа возврата: $e');
         }
-      });
-    }
+        if (mounted) {
+          setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
+        }
+        _isProcessing = false;
+      }
+    });
   }
 
-  void _showSummary(BuildContext context) {
-    logMessage(
-        '🔵 [_showSummary] ВХОД, completedDeliveries=${_state.completedDeliveries.length}');
+  // ===== ИТОГИ =====
 
-    if (_isProcessing) {
-      logMessage('⚠️ [_showSummary] ПРОПУСК: уже в обработке');
-      return;
-    }
+  void _showSummary(BuildContext context) {
+    if (_isProcessing) return;
     _isProcessing = true;
 
     final pricing = ref.read(pricingProvider);
@@ -1363,12 +1138,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final totalRepairCost = totalAllDistance * settings.repairCost;
     final totalExpenses = totalFuelCost + totalRepairCost;
 
-    logMessage('🟢 _showSummary: завершение заказа');
-    logMessage('   доставок: ${_state.completedDeliveries.length}');
-    logMessage('   paidDistance: $totalAllDistance');
-    logMessage('   income: $totalCost');
-    logMessage('   expenses: $totalExpenses');
-
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -1383,44 +1152,29 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         ),
       ),
     ).then((result) async {
-      logMessage(
-          '🔵 [_showSummary] Возврат из OrderSummaryScreen, result=$result');
       if (!mounted) {
-        logMessage('⚠️ [_showSummary] виджет не смонтирован');
         _isProcessing = false;
         return;
       }
 
       if (result == true) {
-        logMessage('🟢 Добавление ещё доставки');
         _isProcessing = false;
         _addDelivery();
       } else {
-        logMessage('🟢 Завершение заказа через API');
-        final shiftNotifier = ref.read(shiftProvider.notifier);
-        final orderDuration = Duration(seconds: totalTime);
-
-        shiftNotifier.finishOrder(
-          paidDistance: totalAllDistance,
-          income: totalCost,
-          expenses: totalExpenses,
-          orderDuration: orderDuration,
-        );
-
+        ref.read(shiftProvider.notifier).finishOrder(
+              paidDistance: totalAllDistance,
+              income: totalCost,
+              expenses: totalExpenses,
+              orderDuration: Duration(seconds: totalTime),
+            );
         if (mounted) {
           try {
             await ref.refreshStats();
-            logMessage('📊 Статистика обновлена после завершения заказа',
-                category: 'STATS');
-          } catch (e) {
-            logMessage('⚠️ Ошибка обновления статистики: $e',
-                category: 'STATS');
-          }
+          } catch (_) {}
         }
-
         try {
           final apiService = ApiService();
-          final orderData = {
+          await apiService.createOrder({
             'serviceName': widget.serviceName,
             'coefficient': _state.coefficient,
             'deliveryNumber': _state.deliveryNumber,
@@ -1446,27 +1200,15 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
                       'status': d.status,
                     })
                 .toList(),
-          };
-
-          logMessage(
-              '🔵 [_showSummary] Отправка заказа с ${_state.completedDeliveries.length} доставками');
-          logMessage(
-              '🔵 [_showSummary] shopAddress: ${_state.shopAddressForOrder}');
-          await apiService.createOrder(orderData);
-          logMessage(
-              '✅ Заказ с ${_state.completedDeliveries.length} доставками создан на сервере');
+          });
         } catch (e) {
           logMessage('❌ Ошибка создания заказа: $e');
         }
-
         if (mounted) {
-          setState(() {
-            _state = _state.copyWith(shouldNavigateToHome: true);
-          });
+          setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
         }
         _isProcessing = false;
       }
-      logMessage('🔵 [_showSummary] ВЫХОД');
     });
   }
 
@@ -1496,9 +1238,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         (pricing.receivingFee + (first.weight * pricing.pricePerKg)) *
             _state.coefficient;
     for (final d in _state.completedDeliveries) {
-      total +=
-          (pricing.deliveryFee + (d.distanceToClient * pricing.pricePerKm)) *
-              _state.coefficient;
+      final paid = d.paidDistanceToClient ?? d.distanceToClient;
+      total += (pricing.deliveryFee + (paid * pricing.pricePerKm)) *
+          _state.coefficient;
     }
     return total;
   }
@@ -1517,9 +1259,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (_state.showSummary && !_isSummaryShown) {
       _isSummaryShown = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _showSummary(context);
-        }
+        if (mounted) _showSummary(context);
       });
     }
 
@@ -1581,13 +1321,16 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               distance: _state.distance,
               gpsDistance: _state.gpsDistance,
               isPaused: _state.isPaused,
+              useBypass: _state.useBypass && _state.currentSegment == 2,
+              paidDistanceInput: _state.paidDistanceInput,
               onToggleGpsMode: _toggleGpsMode,
-              onManualDistanceChanged: (value) {
-                setState(() {
-                  _state = _state.copyWith(distance: value);
-                });
+              onManualDistanceChanged: (v) {
+                setState(() => _state = _state.copyWith(distance: v));
               },
               onTogglePause: _togglePause,
+              onToggleBypass:
+                  _state.currentSegment == 2 ? _toggleBypass : () {},
+              onPaidDistanceChanged: _updatePaidDistance,
             ),
             const SizedBox(height: 12),
             SegmentContent(
@@ -1606,14 +1349,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               isClientAddressManual: _state.isClientAddressManual,
               manualClientAddress: _state.manualClientAddress,
               tip: _state.tip,
-
-              // ===== ПЕРЕДАЁМ КОНТРОЛЛЕРЫ =====
               shopAddressController: _shopAddressController,
               clientAddressController: _clientAddressController,
-
-              // ===== ПЕРЕДАЁМ КОЛБЭК ВОЗВРАТА =====
               onReturnToShop: () => _handleReturnToShop(),
-
               onWeightChanged: _updateWeight,
               onApartmentChanged: _updateApartment,
               onPrivateHouseChanged: _togglePrivateHouse,
@@ -1640,7 +1378,5 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     );
   }
 
-  double _roundToTwo(double value) {
-    return double.parse(value.toStringAsFixed(2));
-  }
+  double _roundToTwo(double value) => double.parse(value.toStringAsFixed(2));
 }

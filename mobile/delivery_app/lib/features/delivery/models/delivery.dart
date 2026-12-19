@@ -8,12 +8,13 @@ class Delivery {
   final double distanceToShop;
   final int timeReceiving;
   final int timeToClient;
-  final double distanceToClient;
+  final double distanceToClient; // фактический (для расходов)
+  final double? paidDistanceToClient; // платный (для дохода)
   final int timeDelivery;
   final double tip;
   final String status;
 
-  const Delivery({
+  Delivery({
     required this.id,
     required this.number,
     required this.clientAddress,
@@ -24,10 +25,45 @@ class Delivery {
     required this.timeReceiving,
     required this.timeToClient,
     required this.distanceToClient,
+    this.paidDistanceToClient,
     required this.timeDelivery,
     this.tip = 0.0,
     this.status = 'active',
   });
+
+  Delivery copyWith({
+    int? id,
+    int? number,
+    String? clientAddress,
+    String? apartment,
+    double? weight,
+    int? timeToShop,
+    double? distanceToShop,
+    int? timeReceiving,
+    int? timeToClient,
+    double? distanceToClient,
+    double? paidDistanceToClient,
+    int? timeDelivery,
+    double? tip,
+    String? status,
+  }) {
+    return Delivery(
+      id: id ?? this.id,
+      number: number ?? this.number,
+      clientAddress: clientAddress ?? this.clientAddress,
+      apartment: apartment ?? this.apartment,
+      weight: weight ?? this.weight,
+      timeToShop: timeToShop ?? this.timeToShop,
+      distanceToShop: distanceToShop ?? this.distanceToShop,
+      timeReceiving: timeReceiving ?? this.timeReceiving,
+      timeToClient: timeToClient ?? this.timeToClient,
+      distanceToClient: distanceToClient ?? this.distanceToClient,
+      paidDistanceToClient: paidDistanceToClient ?? this.paidDistanceToClient,
+      timeDelivery: timeDelivery ?? this.timeDelivery,
+      tip: tip ?? this.tip,
+      status: status ?? this.status,
+    );
+  }
 
   factory Delivery.fromJson(Map<String, dynamic> json) {
     return Delivery(
@@ -35,36 +71,36 @@ class Delivery {
       number: json['number'] ?? 0,
       clientAddress: json['clientAddress'] ?? '',
       apartment: json['apartment'] ?? '',
-      weight: _roundToTwo((json['weight'] ?? 0).toDouble()),
+      weight: ((json['weight'] ?? 0.0) as num).toDouble(),
       timeToShop: json['timeToShop'] ?? 0,
-      distanceToShop: _roundToTwo((json['distanceToShop'] ?? 0).toDouble()),
+      distanceToShop: ((json['distanceToShop'] ?? 0.0) as num).toDouble(),
       timeReceiving: json['timeReceiving'] ?? 0,
       timeToClient: json['timeToClient'] ?? 0,
-      distanceToClient: _roundToTwo((json['distanceToClient'] ?? 0).toDouble()),
+      distanceToClient: ((json['distanceToClient'] ?? 0.0) as num).toDouble(),
+      paidDistanceToClient: json['paidDistanceToClient'] != null
+          ? ((json['paidDistanceToClient']) as num).toDouble()
+          : null,
       timeDelivery: json['timeDelivery'] ?? 0,
-      tip: _roundToTwo((json['tip'] ?? 0).toDouble()),
+      tip: ((json['tip'] ?? 0.0) as num).toDouble(),
       status: json['status'] ?? 'active',
     );
   }
-
   Map<String, dynamic> toJson() {
     return {
+      'id': id,
       'number': number,
       'clientAddress': clientAddress,
       'apartment': apartment,
-      'weight': _roundToTwo(weight),
+      'weight': weight,
       'timeToShop': timeToShop,
-      'distanceToShop': _roundToTwo(distanceToShop),
+      'distanceToShop': distanceToShop,
       'timeReceiving': timeReceiving,
       'timeToClient': timeToClient,
-      'distanceToClient': _roundToTwo(distanceToClient),
+      'distanceToClient': distanceToClient,
+      // paidDistanceToClient НЕ отправляем на сервер — считаем на фронте
       'timeDelivery': timeDelivery,
-      'tip': _roundToTwo(tip),
+      'tip': tip,
       'status': status,
     };
-  }
-
-  static double _roundToTwo(double value) {
-    return double.parse(value.toStringAsFixed(2));
   }
 }
