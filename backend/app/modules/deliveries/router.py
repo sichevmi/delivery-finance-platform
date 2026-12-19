@@ -3,7 +3,14 @@ from datetime import date, datetime, timezone
 from typing import Any, Dict
 
 from app.core.database import get_db
-from app.modules.deliveries.models import Delivery, Order, Shift
+from app.modules.deliveries.models import (
+    Delivery,
+    Order,
+    Pricing,
+    Settings,
+    Shift,
+    X5Settings,
+)
 from app.modules.users.dependencies import get_current_user
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, or_
@@ -11,6 +18,42 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+SHIFT_STAT_FIELDS = {
+    "totalPaidDistance": "total_paid_distance",
+    "totalIdleDistance": "total_idle_distance",
+    "totalOrderTimeSeconds": "total_order_time_seconds",
+    "ordersCount": "orders_count",
+    "totalIncome": "total_income",
+    "totalExpenses": "total_expenses",
+    "netProfit": "net_profit",
+    "durationSeconds": "duration_seconds",
+}
+
+
+def _shift_payload(shift: Shift) -> Dict[str, Any]:
+    """Сериализация смены для ответов API."""
+    return {
+        "id": shift.id,
+        "startTime": shift.start_time,
+        "status": shift.status,
+        "totalPaidDistance": shift.total_paid_distance,
+        "totalIdleDistance": shift.total_idle_distance,
+        "ordersCount": shift.orders_count,
+        "durationSeconds": shift.duration_seconds,
+        "totalIncome": shift.total_income,
+        "totalExpenses": shift.total_expenses,
+        "netProfit": shift.net_profit,
+        "totalOrderTimeSeconds": shift.total_order_time_seconds,
+    }
+
+
+def _apply_shift_stats(shift: Shift, data: Dict[str, Any]) -> None:
+    """Обновить статистику смены только по переданным в запросе полям."""
+    for api_key, attr in SHIFT_STAT_FIELDS.items():
+        if api_key in data:
+            setattr(shift, attr, data[api_key])
 
 
 # ============================================================
@@ -161,8 +204,6 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
 async def get_directories(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
     """Получение всех справочников"""
     try:
-        from app.modules.deliveries.models import Pricing, Settings, X5Settings
-
         settings = (
             db.query(Settings).filter(Settings.is_active).order_by(Settings.id.desc()).first()
         )
@@ -259,19 +300,7 @@ async def start_shift(db: Session = Depends(get_db), current_user=Depends(get_cu
                 )
             db.commit()
 
-            return {
-                "id": keep.id,
-                "startTime": keep.start_time,
-                "status": keep.status,
-                "totalPaidDistance": keep.total_paid_distance,
-                "totalIdleDistance": keep.total_idle_distance,
-                "ordersCount": keep.orders_count,
-                "durationSeconds": keep.duration_seconds,
-                "totalIncome": keep.total_income,
-                "totalExpenses": keep.total_expenses,
-                "netProfit": keep.net_profit,
-                "totalOrderTimeSeconds": keep.total_order_time_seconds,
-            }
+            return _shift_payload(keep)
 
         now = datetime.now(timezone.utc)
 
@@ -298,19 +327,7 @@ async def start_shift(db: Session = Depends(get_db), current_user=Depends(get_cu
 
         logger.info(f"📅 Создана новая смена id={shift.id}, status={shift.status}")
 
-        return {
-            "id": shift.id,
-            "startTime": shift.start_time,
-            "status": shift.status,
-            "totalPaidDistance": shift.total_paid_distance,
-            "totalIdleDistance": shift.total_idle_distance,
-            "ordersCount": shift.orders_count,
-            "durationSeconds": shift.duration_seconds,
-            "totalIncome": shift.total_income,
-            "totalExpenses": shift.total_expenses,
-            "netProfit": shift.net_profit,
-            "totalOrderTimeSeconds": shift.total_order_time_seconds,
-        }
+        return _shift_payload(shift)
     except Exception as e:
         logger.error(f"❌ Ошибка создания смены: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -339,22 +356,7 @@ async def update_shift_state(
 
         now = datetime.now(timezone.utc)
 
-        if "totalPaidDistance" in request_data:
-            shift.total_paid_distance = request_data["totalPaidDistance"]
-        if "totalIdleDistance" in request_data:
-            shift.total_idle_distance = request_data["totalIdleDistance"]
-        if "totalOrderTimeSeconds" in request_data:
-            shift.total_order_time_seconds = request_data["totalOrderTimeSeconds"]
-        if "ordersCount" in request_data:
-            shift.orders_count = request_data["ordersCount"]
-        if "totalIncome" in request_data:
-            shift.total_income = request_data["totalIncome"]
-        if "totalExpenses" in request_data:
-            shift.total_expenses = request_data["totalExpenses"]
-        if "netProfit" in request_data:
-            shift.net_profit = request_data["netProfit"]
-        if "durationSeconds" in request_data:
-            shift.duration_seconds = request_data["durationSeconds"]
+        _apply_shift_stats(shift, request_data)
 
         shift.updated_at = now
         db.commit()
@@ -396,22 +398,7 @@ async def pause_shift(
 
         now = datetime.now(timezone.utc)
 
-        if "totalPaidDistance" in request_data:
-            shift.total_paid_distance = request_data["totalPaidDistance"]
-        if "totalIdleDistance" in request_data:
-            shift.total_idle_distance = request_data["totalIdleDistance"]
-        if "totalOrderTimeSeconds" in request_data:
-            shift.total_order_time_seconds = request_data["totalOrderTimeSeconds"]
-        if "ordersCount" in request_data:
-            shift.orders_count = request_data["ordersCount"]
-        if "totalIncome" in request_data:
-            shift.total_income = request_data["totalIncome"]
-        if "totalExpenses" in request_data:
-            shift.total_expenses = request_data["totalExpenses"]
-        if "netProfit" in request_data:
-            shift.net_profit = request_data["netProfit"]
-        if "durationSeconds" in request_data:
-            shift.duration_seconds = request_data["durationSeconds"]
+        _apply_shift_stats(shift, request_data)
 
         shift.status = "paused"
         shift.paused_at = now.isoformat()
@@ -697,8 +684,6 @@ async def update_settings(
 ):
     """Обновление настроек"""
     try:
-        from app.modules.deliveries.models import Settings
-
         now = datetime.now(timezone.utc)
         existing = (
             db.query(Settings).filter(Settings.is_active).order_by(Settings.id.desc()).first()
@@ -760,8 +745,6 @@ async def update_pricing(
 ):
     """Обновление тарифов"""
     try:
-        from app.modules.deliveries.models import Pricing
-
         now = datetime.now(timezone.utc)
         existing = db.query(Pricing).filter(Pricing.is_active).order_by(Pricing.id.desc()).first()
 
@@ -825,8 +808,6 @@ async def update_x5_settings(
 ):
     """Обновление X5 настроек"""
     try:
-        from app.modules.deliveries.models import X5Settings
-
         now = datetime.now(timezone.utc)
         existing = (
             db.query(X5Settings).filter(X5Settings.is_active).order_by(X5Settings.id.desc()).first()

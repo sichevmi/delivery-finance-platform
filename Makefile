@@ -3,39 +3,87 @@
 # ==================================================
 
 COMPOSE = docker-compose
+BACKEND_CONTAINER = delivery_backend
 DEV_ENV = infrastructure/.env.dev
 TEST_ENV = infrastructure/.env.test
-PROD_ENV = infrastructure/.env.prod
 
-.PHONY: help
+SSH_KEY = ~/.ssh/id_ed25519
+TEST_HOST = root@195.19.20.178
+SSH = ssh -i $(SSH_KEY) $(TEST_HOST)
+
+# Параметры деплоя
+DRY_RUN ?= 0
+DEPLOY_REMOTE_DIR = /var/www/delivery-finance-platform
+DEPLOY_TEST_REMOTE_CMD = cd $(DEPLOY_REMOTE_DIR) && git pull origin develop && cd infrastructure && docker-compose --env-file .env.test down && docker-compose --env-file .env.test up -d && sleep 5 && docker exec $(BACKEND_CONTAINER) alembic upgrade head
+
+# Обёртка для dry-run: при DRY_RUN=1 команды только печатаются (без запуска shell)
+ifeq ($(DRY_RUN),1)
+define RUN
+$(info [DRY_RUN] $(1))
+endef
+else
+define RUN
+$(1)
+endef
+endif
+
+.PHONY: help \
+        dev-up dev-down dev-logs dev-build dev-restart \
+        migrate migrate-create db-shell \
+        test test-cov \
+        apk-debug apk-release apk-dev apk-test run-dev run-test \
+        deploy build preflight \
+        deploy-test test-logs test-restart test-rebuild test-upgrade-deps \
+        clean clean-all init
+
+# ------------------------------
+# Справка
+# ------------------------------
+
 help:
 	@echo "=============================================="
 	@echo "  FinFlow Makefile"
 	@echo "=============================================="
 	@echo ""
-	@echo "  dev-up          - Start local containers (dev)"
-	@echo "  dev-down        - Stop local containers"
-	@echo "  dev-logs        - Show backend logs"
-	@echo "  dev-build       - Rebuild images"
-	@echo "  dev-restart     - Restart backend"
+	@echo "  dev-up            - Start local containers (dev)"
+	@echo "  dev-down          - Stop local containers"
+	@echo "  dev-logs          - Show backend logs"
+	@echo "  dev-build         - Rebuild images"
+	@echo "  dev-restart       - Restart backend"
 	@echo ""
-	@echo "  migrate         - Apply migrations"
-	@echo "  migrate-create  - Create new migration"
-	@echo "  db-shell        - Open psql shell"
+	@echo "  migrate           - Apply migrations"
+	@echo "  migrate-create    - Create new migration"
+	@echo "  db-shell          - Open psql shell"
 	@echo ""
-	@echo "  test            - Run backend tests"
-	@echo "  test-cov        - Run tests with coverage"
+	@echo "  test              - Run backend tests"
+	@echo "  test-cov          - Run tests with coverage"
 	@echo ""
-	@echo "  apk-debug       - Build debug APK"
-	@echo "  apk-release     - Build release APK"
+	@echo "  apk-debug         - Build debug APK"
+	@echo "  apk-release       - Build release APK"
+	@echo "  apk-dev           - Build release APK for local backend"
+	@echo "  apk-test          - Build release APK for test server"
+	@echo "  run-dev           - Run app with local backend"
+	@echo "  run-test          - Run app with test backend"
 	@echo ""
-	@echo "  deploy-test     - Deploy to test server (finflow.ru)"
+	@echo "  build             - Build local images"
+	@echo "  deploy            - Full pipeline: preflight + build + test + deploy-test"
+	@echo "                      (use DRY_RUN=1 to preview steps without executing)"
 	@echo ""
-	@echo "  clean           - Clean Docker cache"
-	@echo "  clean-all       - Full Docker cleanup"
+	@echo "  deploy-test       - Deploy to test server (finflow.ru)"
+	@echo "  test-logs         - Show backend logs on test server"
+	@echo "  test-restart      - Restart backend on test server"
+	@echo "  test-rebuild      - Rebuild backend image on test server"
+	@echo "  test-upgrade-deps - Upgrade bcrypt and passlib on test server"
 	@echo ""
-	@echo "  init            - Initialize project (create .env files, build images)"
+	@echo "  clean             - Clean Docker cache"
+	@echo "  clean-all         - Full Docker cleanup"
 	@echo ""
+	@echo "  init              - Initialize project (create .env files, build images)"
+	@echo ""
+
+# ------------------------------
+# Локальное окружение (dev)
+# ------------------------------
 
 dev-up:
 	@echo "Starting local environment..."
@@ -56,27 +104,43 @@ dev-restart:
 	@echo "Restarting backend..."
 	cd infrastructure && $(COMPOSE) --env-file .env.dev restart backend
 
+build:
+	@echo "Building local images..."
+	$(call RUN,cd infrastructure && $(COMPOSE) --env-file .env.dev build)
+
+# ------------------------------
+# База данных и миграции
+# ------------------------------
+
 migrate:
 	@echo "Applying migrations..."
-	docker exec delivery_backend alembic upgrade head
+	docker exec $(BACKEND_CONTAINER) alembic upgrade head
 
 migrate-create:
 	@echo "Creating new migration..."
 	@read -p "Enter migration message: " msg; \
-	docker exec delivery_backend alembic revision --autogenerate -m "$$msg"
+	docker exec $(BACKEND_CONTAINER) alembic revision --autogenerate -m "$$msg"
 
 db-shell:
 	@echo "Connecting to database (psql)..."
 	docker exec -it delivery_db psql -U $$(grep POSTGRES_USER $(DEV_ENV) | cut -d '=' -f2) -d $$(grep POSTGRES_DB $(DEV_ENV) | cut -d '=' -f2)
 
+# ------------------------------
+# Тесты
+# ------------------------------
+
 test:
 	@echo "Running backend tests..."
-	docker exec delivery_backend pytest tests/
+	$(call RUN,docker exec $(BACKEND_CONTAINER) pytest tests/)
 
 test-cov:
 	@echo "Running tests with coverage..."
-	docker exec delivery_backend pytest tests/ --cov=app --cov-report=html
+	docker exec $(BACKEND_CONTAINER) pytest tests/ --cov=app --cov-report=html
 	@echo "Coverage report: backend/htmlcov/index.html"
+
+# ------------------------------
+# Мобильное приложение: сборка APK
+# ------------------------------
 
 apk-debug:
 	@echo "Building debug APK..."
@@ -87,52 +151,6 @@ apk-release:
 	@echo "Building release APK..."
 	cd mobile/delivery_app && flutter build apk --release
 	@echo "APK: mobile/delivery_app/build/app/outputs/flutter-apk/app-release.apk"
-
-
-
-deploy-test:
-	@echo "Deploying to test server (finflow.ru)..."
-	ssh -i ~/.ssh/id_ed25519 root@195.19.20.178 "cd /var/www/delivery-finance-platform && git pull origin develop && cd infrastructure && docker-compose --env-file .env.test down && docker-compose --env-file .env.test up -d && sleep 5 && docker exec delivery_backend alembic upgrade head"
-	@echo "Deployment finished."
-
-clean:
-	@echo "Cleaning Docker cache..."
-	docker system prune -f
-
-clean-all:
-	@echo "Full Docker cleanup..."
-	docker system prune -a -f && docker volume prune -f && docker network prune -f
-
-init:
-	@echo "Initializing project..."
-	@test -f $(DEV_ENV) || (echo "Creating $(DEV_ENV) from template..."; cp infrastructure/.env.example $(DEV_ENV))
-	@test -f $(TEST_ENV) || (echo "Creating $(TEST_ENV) from template..."; cp infrastructure/.env.example $(TEST_ENV))
-	@echo "Building images..."
-	cd infrastructure && $(COMPOSE) --env-file .env.dev build
-	@echo "Done. Please edit .env files if needed."
-
-# ------------------------------
-# Тестовый стенд (finflow.ru)
-# ------------------------------
-
-test-logs:
-	@echo "📋 Логи бэкенда на тестовом сервере..."
-	ssh -i ~/.ssh/id_ed25519 root@195.19.20.178 'docker logs delivery_backend --tail=50'
-
-test-upgrade-deps:
-	@echo "⬆️ Обновление bcrypt и passlib в контейнере на тестовом сервере..."
-	ssh -i ~/.ssh/id_ed25519 root@195.19.20.178 'docker exec delivery_backend pip install --upgrade bcrypt passlib'
-	@echo "✅ Зависимости обновлены. Перезапустите бэкенд: make test-restart"
-
-test-restart:
-	@echo "🔄 Перезапуск бэкенда на тестовом сервере..."
-	ssh -i ~/.ssh/id_ed25519 root@195.19.20.178 'docker restart delivery_backend'
-	@echo "✅ Бэкенд перезапущен."
-
-test-rebuild:
-	@echo "🔨 Пересборка образа бэкенда на тестовом сервере..."
-	ssh -i ~/.ssh/id_ed25519 root@195.19.20.178 'cd /var/www/delivery-finance-platform/infrastructure && docker-compose --env-file .env.test build backend && docker-compose --env-file .env.test up -d'
-	@echo "✅ Образ пересобран и контейнеры перезапущены."
 
 # ------------------------------
 # Запуск мобильного приложения с разными окружениями
@@ -155,3 +173,69 @@ apk-dev:
 	@echo "📱 Сборка APK для локального бэкенда (localhost)..."
 	cd mobile/delivery_app && flutter build apk --release
 	@echo "APK готов: mobile/delivery_app/build/app/outputs/flutter-apk/app-release.apk"
+
+# ------------------------------
+# Тестовый стенд (finflow.ru)
+# ------------------------------
+
+preflight:
+	@echo "Running preflight checks..."
+	$(call RUN,test -f $(SSH_KEY))
+	$(call RUN,test -f $(TEST_ENV))
+	$(call RUN,docker inspect -f "{{.State.Running}}" $(BACKEND_CONTAINER) | grep -q true)
+
+deploy:
+	@echo "=== Deploy pipeline (DRY_RUN=$(DRY_RUN)) ==="
+	@$(MAKE) DRY_RUN=$(DRY_RUN) preflight
+	@$(MAKE) DRY_RUN=$(DRY_RUN) build
+	@$(MAKE) DRY_RUN=$(DRY_RUN) test
+	@$(MAKE) DRY_RUN=$(DRY_RUN) deploy-test
+	@echo "=== Deploy pipeline finished ==="
+
+deploy-test:
+	@echo "Deploying to test server (finflow.ru)..."
+	$(call RUN,$(SSH) "$(DEPLOY_TEST_REMOTE_CMD)")
+	@echo "Deployment finished."
+
+test-logs:
+	@echo "📋 Логи бэкенда на тестовом сервере..."
+	$(SSH) 'docker logs $(BACKEND_CONTAINER) --tail=50'
+
+test-upgrade-deps:
+	@echo "⬆️ Обновление bcrypt и passlib в контейнере на тестовом сервере..."
+	$(SSH) 'docker exec $(BACKEND_CONTAINER) pip install --upgrade bcrypt passlib'
+	@echo "✅ Зависимости обновлены. Перезапустите бэкенд: make test-restart"
+
+test-restart:
+	@echo "🔄 Перезапуск бэкенда на тестовом сервере..."
+	$(SSH) 'docker restart $(BACKEND_CONTAINER)'
+	@echo "✅ Бэкенд перезапущен."
+
+test-rebuild:
+	@echo "🛠 Пересборка образа бэкенда на тестовом сервере..."
+	$(SSH) 'cd /var/www/delivery-finance-platform/infrastructure && docker-compose --env-file .env.test build backend && docker-compose --env-file .env.test up -d'
+	@echo "✅ Образ пересобран и контейнеры перезапущены."
+
+# ------------------------------
+# Очистка
+# ------------------------------
+
+clean:
+	@echo "Cleaning Docker cache..."
+	docker system prune -f
+
+clean-all:
+	@echo "Full Docker cleanup..."
+	docker system prune -a -f && docker volume prune -f && docker network prune -f
+
+# ------------------------------
+# Инициализация
+# ------------------------------
+
+init:
+	@echo "Initializing project..."
+	@test -f $(DEV_ENV) || (echo "Creating $(DEV_ENV) from template..."; cp infrastructure/.env.example $(DEV_ENV))
+	@test -f $(TEST_ENV) || (echo "Creating $(TEST_ENV) from template..."; cp infrastructure/.env.example $(TEST_ENV))
+	@echo "Building images..."
+	cd infrastructure && $(COMPOSE) --env-file .env.dev build
+	@echo "Done. Please edit .env files if needed."

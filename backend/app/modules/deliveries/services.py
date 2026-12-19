@@ -1,10 +1,9 @@
-from sqlalchemy.orm import Session
-from sqlalchemy import select
-from datetime import datetime
 import logging
-from typing import List, Dict, Any, Optional
+from datetime import datetime
+from typing import Dict, List
 
-from app.modules.deliveries.models import Shift, Order, Delivery
+from app.modules.deliveries.models import Delivery, Order, Shift
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
@@ -20,12 +19,13 @@ class DeliveryService:
         result = []
         for shift_data in shifts_data:
             local_id = shift_data.get("localId")
-            
+
             # Ищем существующую смену
-            existing = self.db.query(Shift).filter(
-                Shift.local_id == local_id,
-                Shift.user_id == user_id
-            ).first()
+            existing = (
+                self.db.query(Shift)
+                .filter(Shift.local_id == local_id, Shift.user_id == user_id)
+                .first()
+            )
 
             if existing:
                 # Обновляем существующую
@@ -43,7 +43,7 @@ class DeliveryService:
                 existing.is_synced = True
                 existing.synced_at = datetime.utcnow()
                 existing.updated_at = datetime.utcnow()
-                
+
                 self.db.commit()
                 result.append({"localId": local_id, "serverId": existing.id})
                 logger.info(f"✅ Смена {local_id} обновлена (serverId={existing.id})")
@@ -66,7 +66,7 @@ class DeliveryService:
                     is_synced=True,
                     synced_at=datetime.utcnow(),
                     created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow()
+                    updated_at=datetime.utcnow(),
                 )
                 self.db.add(new_shift)
                 self.db.commit()
@@ -82,22 +82,24 @@ class DeliveryService:
         for order_data in orders_data:
             local_id = order_data.get("localId")
             shift_local_id = order_data.get("shiftId")
-            
+
             # Находим смену по local_id
-            shift = self.db.query(Shift).filter(
-                Shift.local_id == shift_local_id,
-                Shift.user_id == user_id
-            ).first()
-            
+            shift = (
+                self.db.query(Shift)
+                .filter(Shift.local_id == shift_local_id, Shift.user_id == user_id)
+                .first()
+            )
+
             if not shift:
                 logger.warning(f"⚠️ Смена {shift_local_id} не найдена для пользователя {user_id}")
                 continue
 
             # Ищем существующий заказ
-            existing = self.db.query(Order).filter(
-                Order.local_id == local_id,
-                Order.user_id == user_id
-            ).first()
+            existing = (
+                self.db.query(Order)
+                .filter(Order.local_id == local_id, Order.user_id == user_id)
+                .first()
+            )
 
             if existing:
                 # Обновляем заказ
@@ -114,7 +116,7 @@ class DeliveryService:
                 existing.synced_at = datetime.utcnow()
                 existing.updated_at = datetime.utcnow()
                 existing.status = "completed"
-                
+
                 self.db.commit()
                 order_id = existing.id
                 logger.info(f"✅ Заказ {local_id} обновлён (serverId={order_id})")
@@ -136,7 +138,7 @@ class DeliveryService:
                     synced_at=datetime.utcnow(),
                     created_at=datetime.utcnow(),
                     updated_at=datetime.utcnow(),
-                    status="completed"
+                    status="completed",
                 )
                 self.db.add(new_order)
                 self.db.commit()
@@ -155,11 +157,12 @@ class DeliveryService:
     async def _sync_delivery(self, delivery_data: Dict, order_id: int):
         """Синхронизация доставки"""
         local_id = delivery_data.get("localId")
-        
-        existing = self.db.query(Delivery).filter(
-            Delivery.local_id == local_id,
-            Delivery.order_id == order_id
-        ).first()
+
+        existing = (
+            self.db.query(Delivery)
+            .filter(Delivery.local_id == local_id, Delivery.order_id == order_id)
+            .first()
+        )
 
         if existing:
             # Обновляем доставку
@@ -176,7 +179,7 @@ class DeliveryService:
             existing.is_synced = True
             existing.synced_at = datetime.utcnow()
             existing.updated_at = datetime.utcnow()
-            
+
             self.db.commit()
             logger.info(f"✅ Доставка {local_id} обновлена")
         else:
@@ -197,7 +200,7 @@ class DeliveryService:
                 is_synced=True,
                 synced_at=datetime.utcnow(),
                 created_at=datetime.utcnow(),
-                updated_at=datetime.utcnow()
+                updated_at=datetime.utcnow(),
             )
             self.db.add(new_delivery)
             self.db.commit()

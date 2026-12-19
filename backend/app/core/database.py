@@ -1,7 +1,6 @@
 from app.core.config import settings
 from sqlalchemy import create_engine
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 # Принудительно используем pg8000
 db_url = settings.DATABASE_URL
