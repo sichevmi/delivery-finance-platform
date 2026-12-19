@@ -341,6 +341,7 @@ def test_order_details_returns_order_and_deliveries(
         time_receiving=30,
         time_to_client=180,
         distance_to_client=2.5,
+        paid_distance_to_client=11.0,
         time_delivery=30,
         tip=100.0,
         status="completed",
@@ -374,6 +375,7 @@ def test_order_details_returns_order_and_deliveries(
     assert delivery["timeReceiving"] == 30
     assert delivery["timeToClient"] == 180
     assert delivery["distanceToClient"] == 2.5
+    assert delivery["paidDistanceToClient"] == 11.0
     assert delivery["timeDelivery"] == 30
     assert delivery["tip"] == 100.0
     assert delivery["status"] == "completed"

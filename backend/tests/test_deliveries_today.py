@@ -72,6 +72,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
         time_receiving=30,
         time_to_client=180,
         distance_to_client=2.5,
+        paid_distance_to_client=11.0,
         time_delivery=30,
         tip=0.0,
         status="active",
@@ -135,6 +136,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert d["timeReceiving"] == 30
     assert d["timeToClient"] == 180
     assert d["distanceToClient"] == 2.5
+    assert d["paidDistanceToClient"] == 11.0
     assert d["timeDelivery"] == 30
     assert d["tip"] == 0.0
     assert d["status"] == "active"

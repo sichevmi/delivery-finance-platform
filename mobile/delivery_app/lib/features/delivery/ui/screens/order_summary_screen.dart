@@ -5,6 +5,7 @@ import 'package:delivery_app/features/delivery/providers/tab_provider.dart';
 import 'package:delivery_app/features/delivery/providers/pricing_provider.dart';
 import 'package:delivery_app/features/delivery/providers/settings_provider.dart';
 import 'package:delivery_app/features/delivery/providers/daily_stats_provider.dart';
+import 'package:delivery_app/features/delivery/domain/trip_finance.dart';
 import 'package:delivery_app/features/delivery/models/delivery.dart';
 import 'package:delivery_app/features/delivery/models/pricing_config.dart';
 
@@ -55,33 +56,57 @@ class OrderSummaryScreen extends ConsumerWidget {
     // Данные по магазину
     final shopDistance = firstDelivery?.distanceToShop ?? 0.0;
     final shopWeight = firstDelivery?.weight ?? 0.0;
-    final shopCost =
-        (pricing.receivingFee + (shopWeight * pricing.pricePerKg)) *
-            coefficient;
+    final shopCost = TripFinance.shopIncome(
+      weight: shopWeight,
+      receivingFee: pricing.receivingFee,
+      pricePerKg: pricing.pricePerKg,
+      coefficient: coefficient,
+    );
 
-    // ===== ВАЖНО: ИСПОЛЬЗУЕМ ПЕРЕДАННЫЕ ЗНАЧЕНИЯ ЕСЛИ ОНИ ЕСТЬ =====
-    // Платный пробег
+    // Фактический пробег до клиентов
+    final double actualClientDistance = deliveries.fold<double>(
+      0.0,
+      (sum, d) => sum + d.distanceToClient,
+    );
+
+    // ОБЩИЙ фактический пробег (магазин + до клиентов) — база расходов
+    final double totalActualDistance =
+        totalDistance > 0 ? totalDistance : shopDistance + actualClientDistance;
+
+    // Платный пробег до клиентов (км по системе заказчика) — база дохода
     final double totalPaidDistance = totalPaidDistanceOverride ??
         deliveries.fold<double>(
-            0.0, (sum, d) => sum + (d.distanceToClient ?? 0.0));
+          0.0,
+          (sum, d) =>
+              sum +
+              TripFinance.paidDistance(
+                actualDistance: d.distanceToClient,
+                paidDistance: d.paidDistanceToClient,
+              ),
+        );
 
-    // ОБЩИЙ пробег (если передан - используем его, иначе считаем)
-    final double totalAllDistance =
-        totalDistance > 0 ? totalDistance : (shopDistance + totalPaidDistance);
-
-    // ===== РАСЧЁТ РАСХОДОВ =====
-    final fuelCostPerKm = (settings.fuelConsumption / 100) * settings.fuelPrice;
-    final totalFuelCost = totalAllDistance * fuelCostPerKm;
-    final totalRepairCost = totalAllDistance * settings.repairCost;
-    final totalExpenses =
-        totalExpensesOverride ?? (totalFuelCost + totalRepairCost);
+    // ===== РАСЧЁТ РАСХОДОВ (по фактическому пробегу) =====
+    final fuelCostPerKm = TripFinance.fuelCostPerKm(
+      fuelConsumption: settings.fuelConsumption,
+      fuelPrice: settings.fuelPrice,
+    );
+    final totalFuelCost = totalActualDistance * fuelCostPerKm;
+    final totalRepairCost = totalActualDistance * settings.repairCost;
+    final totalExpenses = totalExpensesOverride ??
+        TripFinance.distanceExpenses(
+          distance: totalActualDistance,
+          fuelConsumption: settings.fuelConsumption,
+          fuelPrice: settings.fuelPrice,
+          repairCost: settings.repairCost,
+        );
 
     // ===== ВАЖНО: СТОИМОСТЬ ЗАКАЗА =====
     // Если передан totalCost - используем его, иначе считаем по формуле
     final totalCostFinal = totalCost;
 
-    // ===== ВАЖНО: ЧИСТАЯ ПРИБЫЛЬ =====
-    final netProfit = netProfitOverride ?? (totalCostFinal - totalExpenses);
+    // ===== ВАЖНО: ЧИСТАЯ ПРИБЫЛЬ = доход − расходы по фактическому пробегу =====
+    final netProfit = netProfitOverride ??
+        TripFinance.netProfit(income: totalCostFinal, expenses: totalExpenses);
 
     // ===== ПОКАЗЫВАЕМ АДРЕС МАГАЗИНА =====
     final displayShopAddress = shopAddress ?? 'Адрес не определён';
@@ -89,7 +114,8 @@ class OrderSummaryScreen extends ConsumerWidget {
     logMessage('🟢 OrderSummaryScreen: отображение сводки');
     logMessage('   isReturn: $isReturn');
     logMessage('   shopAddress: $displayShopAddress');
-    logMessage('   totalAllDistance: $totalAllDistance');
+    logMessage('   totalActualDistance: $totalActualDistance');
+    logMessage('   totalPaidDistance: $totalPaidDistance');
     logMessage('   totalExpenses: $totalExpenses');
     logMessage('   totalCostFinal: $totalCostFinal');
     logMessage('   netProfit: $netProfit');
@@ -220,10 +246,16 @@ class OrderSummaryScreen extends ConsumerWidget {
 
                   // Список доставок
                   ...deliveries.map((d) {
-                    final deliveryCost = (pricing.deliveryFee +
-                            ((d.distanceToClient ?? 0.0) *
-                                pricing.pricePerKm)) *
-                        coefficient;
+                    final paidKm = TripFinance.paidDistance(
+                      actualDistance: d.distanceToClient,
+                      paidDistance: d.paidDistanceToClient,
+                    );
+                    final deliveryCost = TripFinance.deliveryIncome(
+                      paidKm: paidKm,
+                      deliveryFee: pricing.deliveryFee,
+                      pricePerKm: pricing.pricePerKm,
+                      coefficient: coefficient,
+                    );
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: _buildDeliveryCard(d, deliveryCost),
@@ -251,8 +283,10 @@ class OrderSummaryScreen extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        _buildDetailRow('Общий пробег',
-                            '${totalAllDistance.toStringAsFixed(2)} км'),
+                        _buildDetailRow('Фактический пробег (расходы)',
+                            '${totalActualDistance.toStringAsFixed(2)} км'),
+                        _buildDetailRow('Платный пробег (доход)',
+                            '${totalPaidDistance.toStringAsFixed(2)} км'),
                         _buildDetailRow('Стоимость бензина на 1 км',
                             '${fuelCostPerKm.toStringAsFixed(4)} руб.'),
                         _buildDetailRow('Стоимость ремонта на 1 км',
@@ -481,9 +515,25 @@ class OrderSummaryScreen extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                _buildChip(Icons.route,
-                    '${(d.distanceToClient ?? 0.0).toStringAsFixed(2)} км',
-                    size: 12),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _buildChip(
+                      Icons.route,
+                      '${d.distanceToClient.toStringAsFixed(2)} км',
+                      size: 12,
+                    ),
+                    if (d.paidDistanceToClient != null &&
+                        (d.paidDistanceToClient! - d.distanceToClient).abs() >
+                            0.001)
+                      _buildChip(
+                        Icons.attach_money,
+                        'по системе заказчика: ${d.paidDistanceToClient!.toStringAsFixed(2)} км',
+                        size: 12,
+                      ),
+                  ],
+                ),
               ],
             ),
           ),

@@ -5,14 +5,20 @@ import 'package:delivery_app/features/analytics/services/analytics_repository.da
 
 class OrderDetailsScreen extends StatefulWidget {
   final int orderId;
-  const OrderDetailsScreen({super.key, required this.orderId});
+  final AnalyticsRepository? repository;
+  const OrderDetailsScreen({
+    super.key,
+    required this.orderId,
+    this.repository,
+  });
 
   @override
   State<OrderDetailsScreen> createState() => _OrderDetailsScreenState();
 }
 
 class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
-  final _repo = AnalyticsRepository();
+  late final AnalyticsRepository _repo =
+      widget.repository ?? AnalyticsRepository();
   OrderDetails? _details;
   bool _loading = true;
   String? _error;
@@ -33,7 +39,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         });
       }
     } catch (e) {
-      logMessage('❌ [ORDER DETAILS] $e', category: 'API', level: LogLevel.error);
+      logMessage('❌ [ORDER DETAILS] $e',
+          category: 'API', level: LogLevel.error);
       if (mounted) {
         setState(() {
           _error = e.toString();
@@ -60,7 +67,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null
-              ? Center(child: Text('Ошибка: $_error', style: const TextStyle(color: Colors.red)))
+              ? Center(
+                  child: Text('Ошибка: $_error',
+                      style: const TextStyle(color: Colors.red)))
               : _buildContent(_details!),
     );
   }
@@ -87,7 +96,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           ]),
           const SizedBox(height: 16),
           _section('Пробег и время', [
-            _row('Платный пробег', '${o.totalPaidDistance.toStringAsFixed(2)} км'),
+            _row('Платный пробег',
+                '${o.totalPaidDistance.toStringAsFixed(2)} км'),
             _row('Общее время', _formatDuration(o.totalTimeSeconds)),
           ]),
           const SizedBox(height: 16),
@@ -140,8 +150,13 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             Text('До магазина: ${d.distanceToShop} км',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12)),
           if (d.distanceToClient != null)
-            Text('До клиента: ${d.distanceToClient} км',
+            Text('До клиента (факт): ${d.distanceToClient} км',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12)),
+          if (d.paidDistanceToClient != null &&
+              d.paidDistanceToClient != d.distanceToClient)
+            Text(
+                'До клиента (по системе заказчика): ${d.paidDistanceToClient} км',
+                style: const TextStyle(color: Colors.orange, fontSize: 12)),
           if (d.tip != null && d.tip! > 0)
             Text('Чаевые: ${d.tip} ₽',
                 style: const TextStyle(color: Colors.green, fontSize: 12)),

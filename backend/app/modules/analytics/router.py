@@ -1,20 +1,19 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
-from datetime import datetime
-from typing import Optional
 import calendar
 import logging
+from datetime import datetime
+from typing import Optional
 
 from app.core.database import get_db
+from app.modules.deliveries.models import Delivery, Order, Shift
 from app.modules.users.dependencies import get_current_user
-from app.modules.deliveries.models import Order, Shift, Delivery
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
-MONTH_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн",
-               "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
+MONTH_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
 
 
 def _month_bounds(year: int, month: int):
@@ -82,6 +81,7 @@ async def get_analytics(
 # YEAR
 # ============================================================
 
+
 def _year_data(db: Session, user_id: int, year: int) -> dict:
     start = datetime(year, 1, 1)
     end = datetime(year + 1, 1, 1)
@@ -105,27 +105,31 @@ def _year_data(db: Session, user_id: int, year: int) -> dict:
         if not s.created_at:
             continue
         m = s.created_at.month
-        month_buckets[m]["income"] += (s.total_income or 0.0)
-        month_buckets[m]["orders"] += (s.orders_count or 0)
+        month_buckets[m]["income"] += s.total_income or 0.0
+        month_buckets[m]["orders"] += s.orders_count or 0
 
     chart_points = []
     period_tiles = []
     for m in range(1, 13):
         b = month_buckets[m]
-        chart_points.append({
-            "label": MONTH_SHORT[m - 1],
-            "value": round(b["income"], 2),
-            "ordersCount": b["orders"],
-        })
-        period_tiles.append({
-            "title": MONTH_SHORT[m - 1],
-            "profit": round(b["income"], 2),
-            "ordersCount": b["orders"],
-            "startDate": datetime(year, m, 1).isoformat(),
-            "endDate": (
-                datetime(year + 1, 1, 1) if m == 12 else datetime(year, m + 1, 1)
-            ).isoformat(),
-        })
+        chart_points.append(
+            {
+                "label": MONTH_SHORT[m - 1],
+                "value": round(b["income"], 2),
+                "ordersCount": b["orders"],
+            }
+        )
+        period_tiles.append(
+            {
+                "title": MONTH_SHORT[m - 1],
+                "profit": round(b["income"], 2),
+                "ordersCount": b["orders"],
+                "startDate": datetime(year, m, 1).isoformat(),
+                "endDate": (
+                    datetime(year + 1, 1, 1) if m == 12 else datetime(year, m + 1, 1)
+                ).isoformat(),
+            }
+        )
 
     return {
         "summary": summary,
@@ -137,6 +141,7 @@ def _year_data(db: Session, user_id: int, year: int) -> dict:
 # ============================================================
 # MONTH
 # ============================================================
+
 
 def _month_data(db: Session, user_id: int, year: int, month: int) -> dict:
     start, end = _month_bounds(year, month)
@@ -160,28 +165,29 @@ def _month_data(db: Session, user_id: int, year: int, month: int) -> dict:
             continue
         d = s.created_at.day
         if d in day_buckets:
-            day_buckets[d]["income"] += (s.total_income or 0.0)
-            day_buckets[d]["orders"] += (s.orders_count or 0)
+            day_buckets[d]["income"] += s.total_income or 0.0
+            day_buckets[d]["orders"] += s.orders_count or 0
 
     chart_points = []
     period_tiles = []
     for d in range(1, days_in_month + 1):
         b = day_buckets[d]
-        chart_points.append({
-            "label": str(d),
-            "value": round(b["income"], 2),
-            "ordersCount": b["orders"],
-        })
-        period_tiles.append({
-            "title": f"{d} {MONTH_SHORT[month - 1]}",
-            "profit": round(b["income"], 2),
-            "ordersCount": b["orders"],
-            "startDate": datetime(year, month, d).isoformat(),
-            "endDate": (
-                datetime(year, month, d + 1) if d < days_in_month
-                else end
-            ).isoformat(),
-        })
+        chart_points.append(
+            {
+                "label": str(d),
+                "value": round(b["income"], 2),
+                "ordersCount": b["orders"],
+            }
+        )
+        period_tiles.append(
+            {
+                "title": f"{d} {MONTH_SHORT[month - 1]}",
+                "profit": round(b["income"], 2),
+                "ordersCount": b["orders"],
+                "startDate": datetime(year, month, d).isoformat(),
+                "endDate": (datetime(year, month, d + 1) if d < days_in_month else end).isoformat(),
+            }
+        )
 
     return {
         "summary": summary,
@@ -193,6 +199,7 @@ def _month_data(db: Session, user_id: int, year: int, month: int) -> dict:
 # ============================================================
 # DAY
 # ============================================================
+
 
 def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dict:
     start, end = _day_bounds(year, month, day)
@@ -224,18 +231,18 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
     period_tiles = []
     for o in orders:
         # Кол-во доставок
-        deliveries_count = (
-            db.query(Delivery).filter(Delivery.order_id == o.id).count()
-        )
+        deliveries_count = db.query(Delivery).filter(Delivery.order_id == o.id).count()
 
-        period_tiles.append({
-            "orderId": o.id,
-            "serviceName": o.service_name or "Заказ",
-            "profit": round(o.total_income or 0.0, 2),
-            "deliveriesCount": deliveries_count,
-            "startDate": o.created_at.isoformat() if o.created_at else None,
-            "endDate": o.created_at.isoformat() if o.created_at else None,
-        })
+        period_tiles.append(
+            {
+                "orderId": o.id,
+                "serviceName": o.service_name or "Заказ",
+                "profit": round(o.total_income or 0.0, 2),
+                "deliveriesCount": deliveries_count,
+                "startDate": o.created_at.isoformat() if o.created_at else None,
+                "endDate": o.created_at.isoformat() if o.created_at else None,
+            }
+        )
 
     return {
         "summary": summary,
@@ -248,6 +255,7 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
 # ORDER DETAILS
 # ============================================================
 
+
 @router.get("/order/{order_id}")
 async def get_order_details(
     order_id: int,
@@ -255,17 +263,11 @@ async def get_order_details(
     current_user=Depends(get_current_user),
 ):
     """Полная информация о заказе для страницы деталей."""
-    order = (
-        db.query(Order)
-        .filter(Order.id == order_id, Order.user_id == current_user.id)
-        .first()
-    )
+    order = db.query(Order).filter(Order.id == order_id, Order.user_id == current_user.id).first()
     if not order:
         raise HTTPException(404, "Заказ не найден")
 
-    deliveries = (
-        db.query(Delivery).filter(Delivery.order_id == order.id).all()
-    )
+    deliveries = db.query(Delivery).filter(Delivery.order_id == order.id).all()
 
     return {
         "id": order.id,
@@ -293,6 +295,7 @@ async def get_order_details(
                 "timeReceiving": d.time_receiving,
                 "timeToClient": d.time_to_client,
                 "distanceToClient": d.distance_to_client,
+                "paidDistanceToClient": d.paid_distance_to_client,
                 "timeDelivery": d.time_delivery,
                 "tip": d.tip,
                 "status": d.status,

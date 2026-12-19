@@ -14,7 +14,8 @@ class AnalyticsSummary {
     required this.totalTime,
   });
 
-  factory AnalyticsSummary.fromJson(Map<String, dynamic> json) => AnalyticsSummary(
+  factory AnalyticsSummary.fromJson(Map<String, dynamic> json) =>
+      AnalyticsSummary(
         totalOrders: (json['totalOrders'] ?? 0) as int,
         totalIncome: ((json['totalIncome'] ?? 0) as num).toDouble(),
         totalDistance: ((json['totalDistance'] ?? 0) as num).toDouble(),
@@ -34,7 +35,8 @@ class AnalyticsChartPoint {
     required this.ordersCount,
   });
 
-  factory AnalyticsChartPoint.fromJson(Map<String, dynamic> json) => AnalyticsChartPoint(
+  factory AnalyticsChartPoint.fromJson(Map<String, dynamic> json) =>
+      AnalyticsChartPoint(
         label: (json['label'] ?? '').toString(),
         value: ((json['value'] ?? 0) as num).toDouble(),
         ordersCount: (json['ordersCount'] ?? 0) as int,
@@ -71,9 +73,8 @@ class AnalyticsPeriodTile {
     final deliveriesCount = json['deliveriesCount'];
 
     // Если это заказ (есть orderId) — title собираем из serviceName + ID
-    final title = orderId != null
-        ? 'Заказ #$orderId'
-        : (json['title'] ?? '').toString();
+    final title =
+        orderId != null ? 'Заказ #$orderId' : (json['title'] ?? '').toString();
 
     return AnalyticsPeriodTile(
       title: title,
@@ -82,9 +83,8 @@ class AnalyticsPeriodTile {
       startDate: json['startDate'] != null
           ? DateTime.tryParse(json['startDate'])
           : null,
-      endDate: json['endDate'] != null
-          ? DateTime.tryParse(json['endDate'])
-          : null,
+      endDate:
+          json['endDate'] != null ? DateTime.tryParse(json['endDate']) : null,
       orderId: orderId != null ? orderId as int : null,
       serviceName: serviceName?.toString(),
       deliveriesCount: deliveriesCount != null ? deliveriesCount as int : null,
@@ -105,8 +105,8 @@ class AnalyticsData {
   });
 
   factory AnalyticsData.fromJson(Map<String, dynamic> json) => AnalyticsData(
-        summary: AnalyticsSummary.fromJson(
-            json['summary'] as Map<String, dynamic>),
+        summary:
+            AnalyticsSummary.fromJson(json['summary'] as Map<String, dynamic>),
         chartPoints: (json['chartPoints'] as List)
             .map((e) => AnalyticsChartPoint.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -183,6 +183,7 @@ class OrderDeliveryItem {
   final int? timeReceiving;
   final int? timeToClient;
   final double? distanceToClient;
+  final double? paidDistanceToClient;
   final int? timeDelivery;
   final double? tip;
   final String? status;
@@ -198,12 +199,14 @@ class OrderDeliveryItem {
     this.timeReceiving,
     this.timeToClient,
     this.distanceToClient,
+    this.paidDistanceToClient,
     this.timeDelivery,
     this.tip,
     this.status,
   });
 
-  factory OrderDeliveryItem.fromJson(Map<String, dynamic> json) => OrderDeliveryItem(
+  factory OrderDeliveryItem.fromJson(Map<String, dynamic> json) =>
+      OrderDeliveryItem(
         id: json['id'] as int?,
         number: json['number'] as int?,
         clientAddress: json['clientAddress'] as String?,
@@ -214,6 +217,8 @@ class OrderDeliveryItem {
         timeReceiving: json['timeReceiving'] as int?,
         timeToClient: json['timeToClient'] as int?,
         distanceToClient: (json['distanceToClient'] as num?)?.toDouble(),
+        paidDistanceToClient:
+            (json['paidDistanceToClient'] as num?)?.toDouble(),
         timeDelivery: json['timeDelivery'] as int?,
         tip: (json['tip'] as num?)?.toDouble(),
         status: json['status'] as String?,

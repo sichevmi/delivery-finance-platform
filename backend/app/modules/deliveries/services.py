@@ -175,6 +175,7 @@ class DeliveryService:
             existing.time_receiving = delivery_data.get("timeReceiving", 0)
             existing.time_to_client = delivery_data.get("timeToClient", 0)
             existing.distance_to_client = delivery_data.get("distanceToClient", 0)
+            existing.paid_distance_to_client = delivery_data.get("paidDistanceToClient")
             existing.time_delivery = delivery_data.get("timeDelivery", 0)
             existing.is_synced = True
             existing.synced_at = datetime.utcnow()
@@ -196,6 +197,7 @@ class DeliveryService:
                 time_receiving=delivery_data.get("timeReceiving", 0),
                 time_to_client=delivery_data.get("timeToClient", 0),
                 distance_to_client=delivery_data.get("distanceToClient", 0),
+                paid_distance_to_client=delivery_data.get("paidDistanceToClient"),
                 time_delivery=delivery_data.get("timeDelivery", 0),
                 is_synced=True,
                 synced_at=datetime.utcnow(),

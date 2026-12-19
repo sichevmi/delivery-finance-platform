@@ -133,6 +133,7 @@ def _order_payload(local_id=1, shift_local_id=10, **overrides):
                 "timeReceiving": 30,
                 "timeToClient": 180,
                 "distanceToClient": 2.5,
+                "paidDistanceToClient": 7.5,
                 "timeDelivery": 30,
             }
         ],
@@ -179,6 +180,7 @@ def test_sync_orders_creates_order_and_deliveries(db_session):
     assert delivery.time_receiving == 30
     assert delivery.time_to_client == 180
     assert delivery.distance_to_client == 2.5
+    assert delivery.paid_distance_to_client == 7.5
     assert delivery.time_delivery == 30
     assert delivery.is_synced is True
 
@@ -191,6 +193,7 @@ def test_sync_orders_is_idempotent_for_order_and_delivery(db_session):
 
     updated = _order_payload(totalIncome=2000.0)
     updated["deliveries"][0]["timeDelivery"] = 45
+    updated["deliveries"][0]["paidDistanceToClient"] = 11.0
     second = asyncio.run(service.sync_orders([updated], user_id=1))
     assert second[0]["serverId"] == order_id
 
@@ -202,6 +205,7 @@ def test_sync_orders_is_idempotent_for_order_and_delivery(db_session):
     deliveries = db_session.query(Delivery).filter(Delivery.order_id == order_id).all()
     assert len(deliveries) == 1
     assert deliveries[0].time_delivery == 45
+    assert deliveries[0].paid_distance_to_client == 11.0
 
 
 def test_sync_orders_skips_order_with_unknown_shift(db_session):

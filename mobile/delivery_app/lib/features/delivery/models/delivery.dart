@@ -97,7 +97,7 @@ class Delivery {
       'timeReceiving': timeReceiving,
       'timeToClient': timeToClient,
       'distanceToClient': distanceToClient,
-      // paidDistanceToClient НЕ отправляем на сервер — считаем на фронте
+      'paidDistanceToClient': paidDistanceToClient,
       'timeDelivery': timeDelivery,
       'tip': tip,
       'status': status,

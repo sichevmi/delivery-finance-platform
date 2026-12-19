@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:delivery_app/logger.dart';
 import 'package:delivery_app/core/services/api_service.dart';
+import 'package:delivery_app/features/delivery/domain/trip_finance.dart';
 import 'package:delivery_app/features/delivery/models/delivery.dart';
 import 'package:delivery_app/features/delivery/services/geocoder_service.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/segment_progress.dart';
@@ -306,10 +307,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   }
 
   double _getDistance() {
-    if (_state.useGps || _state.useBypass) {
-      return _state.gpsDistance;
-    }
-    return _state.distance;
+    // Фактический пробег (для расходов) зависит только от подрежима GPS/Вручную
+    // и не зависит от выбранного таба «Объезд».
+    return _state.useGps ? _state.gpsDistance : _state.distance;
   }
 
   void _saveCurrentSegmentData() {
@@ -483,6 +483,21 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   Future<void> _handleMainAction() async {
     if (_isProcessing) return;
+
+    // Режим «Объезд»: без платного пробега по системе заказчика
+    // завершать доставку нельзя — показываем подсказку
+    if (_state.currentSegment == 3 &&
+        _state.useBypass &&
+        _state.paidDistanceInput <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Режим «Объезд»: введите пробег по системе заказчика'),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     _isProcessing = true;
 
     final end = DateTime.now();
@@ -633,10 +648,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (_state.isPrivateHouse) apartment = 'частный дом (1)';
 
     // ===== ВАЖНО: Фактический и платный пробег =====
-    final actualDistance = _state.distanceToClient; // GPS
-    final paidDistance = _state.useBypass && _state.paidDistanceInput > 0
-        ? _state.paidDistanceInput
-        : _state.distanceToClient;
+    final actualDistance = _state.distanceToClient;
+    final paidDistance = _state.useBypass
+        ? TripFinance.paidDistance(
+            actualDistance: actualDistance,
+            paidDistance: _state.paidDistanceInput,
+          )
+        : actualDistance;
 
     final delivery = Delivery(
       id: 0,
@@ -663,24 +681,26 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   }
 
   void _toggleGpsMode() {
+    // Переключение подрежима фактического пробега (GPS / Вручную) внутри
+    // активного таба. Таб «Объезд» и введённый платный пробег не сбрасываются.
     setState(() {
       final newUseGps = !_state.useGps;
       _state = _state.copyWith(
         useGps: newUseGps,
-        useBypass: false,
-        paidDistanceInput: 0.0,
         distance: newUseGps ? _state.gpsDistance : _state.distance,
       );
     });
   }
 
   void _toggleBypass() {
+    // Переключение таба «Обычный» / «Объезд».
+    // При включении объезда фактический пробег по умолчанию считается по GPS.
     setState(() {
       final newValue = !_state.useBypass;
       _state = _state.copyWith(
         useBypass: newValue,
         useGps: newValue ? true : _state.useGps,
-        paidDistanceInput: newValue ? _state.paidDistanceInput : 0.0,
+        distance: newValue ? _state.gpsDistance : _state.distance,
       );
     });
   }
@@ -750,9 +770,12 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         _state.clientAddress != null &&
         _state.clientAddress != 'Адрес клиента будет определён позже') {
       final actualDistance = _state.distanceToClient;
-      final paidDistance = _state.useBypass && _state.paidDistanceInput > 0
-          ? _state.paidDistanceInput
-          : _state.distanceToClient;
+      final paidDistance = _state.useBypass
+          ? TripFinance.paidDistance(
+              actualDistance: actualDistance,
+              paidDistance: _state.paidDistanceInput,
+            )
+          : actualDistance;
       final currentDelivery = Delivery(
         id: 0,
         number: _state.deliveryNumber,
@@ -961,6 +984,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               'timeReceiving': 0,
               'timeToClient': 0,
               'distanceToClient': 0,
+              'paidDistanceToClient': 0.0,
               'timeDelivery': 0,
               'tip': 0,
               'status': 'cancelled',
@@ -1095,6 +1119,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
                 'timeReceiving': _state.timeReceiving,
                 'timeToClient': _state.timeToClient,
                 'distanceToClient': distanceToClient,
+                'paidDistanceToClient': distanceToClient,
                 'timeDelivery': _state.timeDelivery,
                 'tip': 0,
                 'status': 'completed',
@@ -1122,21 +1147,24 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final settings = ref.read(settingsProvider);
 
     final totalTime = _calculateTotalTime();
-    final totalDistance = _calculateTotalDistance();
+    // Фактический пробег (магазин + до клиентов) — база для расходов
+    final actualTotalDistance = _calculateTotalDistance();
+    // Платный пробег до клиентов (км по системе заказчика) — база для дохода
+    final paidClientDistance = _calculatePaidClientDistance();
+    // Доход считается по платному пробегу
     final totalCost = _calculateTotalCost(pricing);
 
-    final firstDelivery = _state.completedDeliveries.isNotEmpty
-        ? _state.completedDeliveries.first
-        : null;
-    final shopDistance = firstDelivery?.distanceToShop ?? 0.0;
-    final totalPaidDistance = _state.completedDeliveries
-        .fold(0.0, (sum, d) => sum + d.distanceToClient);
-    final totalAllDistance = shopDistance + totalPaidDistance;
-
-    final fuelCostPerKm = (settings.fuelConsumption / 100) * settings.fuelPrice;
-    final totalFuelCost = totalAllDistance * fuelCostPerKm;
-    final totalRepairCost = totalAllDistance * settings.repairCost;
-    final totalExpenses = totalFuelCost + totalRepairCost;
+    // Расходы считаются по фактическому пробегу
+    final totalExpenses = TripFinance.distanceExpenses(
+      distance: actualTotalDistance,
+      fuelConsumption: settings.fuelConsumption,
+      fuelPrice: settings.fuelPrice,
+      repairCost: settings.repairCost,
+    );
+    final netProfit = TripFinance.netProfit(
+      income: totalCost,
+      expenses: totalExpenses,
+    );
 
     Navigator.push(
       context,
@@ -1147,8 +1175,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           deliveries: _state.completedDeliveries,
           totalCost: totalCost,
           totalTime: totalTime,
-          totalDistance: totalDistance,
+          totalDistance: actualTotalDistance,
           shopAddress: _state.shopAddressForOrder,
+          totalExpensesOverride: totalExpenses,
+          netProfitOverride: netProfit,
+          totalPaidDistanceOverride: paidClientDistance,
         ),
       ),
     ).then((result) async {
@@ -1162,7 +1193,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         _addDelivery();
       } else {
         ref.read(shiftProvider.notifier).finishOrder(
-              paidDistance: totalAllDistance,
+              // В смену пишем фактический пробег (вариант 2.1)
+              paidDistance: actualTotalDistance,
               income: totalCost,
               expenses: totalExpenses,
               orderDuration: Duration(seconds: totalTime),
@@ -1178,10 +1210,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             'serviceName': widget.serviceName,
             'coefficient': _state.coefficient,
             'deliveryNumber': _state.deliveryNumber,
-            'totalPaidDistance': totalAllDistance,
+            'totalPaidDistance': actualTotalDistance,
             'totalIncome': totalCost,
             'totalExpenses': totalExpenses,
-            'netProfit': totalCost - totalExpenses,
+            'netProfit': netProfit,
             'totalTimeSeconds': totalTime,
             'shopAddress': _state.shopAddressForOrder ?? '',
             'deliveries': _state.completedDeliveries
@@ -1195,6 +1227,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
                       'timeReceiving': d.timeReceiving,
                       'timeToClient': d.timeToClient,
                       'distanceToClient': d.distanceToClient,
+                      'paidDistanceToClient': d.paidDistanceToClient,
                       'timeDelivery': d.timeDelivery,
                       'tip': d.tip,
                       'status': d.status,
@@ -1231,18 +1264,42 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     return total;
   }
 
+  /// Платный пробег до клиентов: км по системе заказчика,
+  /// иначе фактический пробег до клиента.
+  double _calculatePaidClientDistance() {
+    return _state.completedDeliveries.fold(
+      0.0,
+      (sum, d) =>
+          sum +
+          TripFinance.paidDistance(
+            actualDistance: d.distanceToClient,
+            paidDistance: d.paidDistanceToClient,
+          ),
+    );
+  }
+
   double _calculateTotalCost(PricingConfig pricing) {
     if (_state.completedDeliveries.isEmpty) return 0.0;
     final first = _state.completedDeliveries.first;
-    double total =
-        (pricing.receivingFee + (first.weight * pricing.pricePerKg)) *
-            _state.coefficient;
+    double total = TripFinance.shopIncome(
+      weight: first.weight,
+      receivingFee: pricing.receivingFee,
+      pricePerKg: pricing.pricePerKg,
+      coefficient: _state.coefficient,
+    );
     for (final d in _state.completedDeliveries) {
-      final paid = d.paidDistanceToClient ?? d.distanceToClient;
-      total += (pricing.deliveryFee + (paid * pricing.pricePerKm)) *
-          _state.coefficient;
+      final paid = TripFinance.paidDistance(
+        actualDistance: d.distanceToClient,
+        paidDistance: d.paidDistanceToClient,
+      );
+      total += TripFinance.deliveryIncome(
+        paidKm: paid,
+        deliveryFee: pricing.deliveryFee,
+        pricePerKm: pricing.pricePerKm,
+        coefficient: _state.coefficient,
+      );
     }
-    return total;
+    return TripFinance.roundToTwo(total);
   }
 
   @override
@@ -1323,6 +1380,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               isPaused: _state.isPaused,
               useBypass: _state.useBypass && _state.currentSegment == 2,
               paidDistanceInput: _state.paidDistanceInput,
+              showBypassTab: _state.currentSegment == 2,
               onToggleGpsMode: _toggleGpsMode,
               onManualDistanceChanged: (v) {
                 setState(() => _state = _state.copyWith(distance: v));
