@@ -131,7 +131,7 @@ db-shell:
 
 test:
 	@echo "Running backend tests..."
-	$(call RUN,docker exec $(BACKEND_CONTAINER) pytest tests/)
+	$(call RUN,docker exec $(BACKEND_CONTAINER) python -m pytest tests/)
 
 test-cov:
 	@echo "Running tests with coverage..."
