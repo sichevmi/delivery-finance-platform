@@ -31,7 +31,7 @@ jobs:
 
       - name: Build APK (debug)
         working-directory: mobile/delivery_app
-        run: - run: flutter build apk --debug -t lib/apps/delivery/main_delivery.dart --android-skip-build-dependency-validation
+        run: flutter build apk --debug -t lib/apps/delivery/main_delivery.dart --android-skip-build-dependency-validation
 
 
 
