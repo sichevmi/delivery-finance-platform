@@ -56,10 +56,14 @@ class _ExpensesDirectoryState extends ConsumerState<ExpensesDirectory> {
     final notifier = ref.read(settingsProvider.notifier);
 
     // Обновляем текст только если контроллер не в фокусе
-    _updateControllerIfNeeded(_fuelPriceController, _fuelPriceFocusNode, settings.fuelPrice.toStringAsFixed(2));
-    _updateControllerIfNeeded(_fuelConsumptionController, _fuelConsumptionFocusNode, settings.fuelConsumption.toStringAsFixed(1));
-    _updateControllerIfNeeded(_repairCostController, _repairCostFocusNode, settings.repairCost.toStringAsFixed(2));
-    _updateControllerIfNeeded(_additionalCostsController, _additionalCostsFocusNode, settings.additionalCosts.toStringAsFixed(2));
+    _updateControllerIfNeeded(_fuelPriceController, _fuelPriceFocusNode,
+        settings.fuelPrice.toStringAsFixed(2));
+    _updateControllerIfNeeded(_fuelConsumptionController,
+        _fuelConsumptionFocusNode, settings.fuelConsumption.toStringAsFixed(1));
+    _updateControllerIfNeeded(_repairCostController, _repairCostFocusNode,
+        settings.repairCost.toStringAsFixed(2));
+    _updateControllerIfNeeded(_additionalCostsController,
+        _additionalCostsFocusNode, settings.additionalCosts.toStringAsFixed(2));
 
     // Вычисляемые значения
     final consumptionPerKm = settings.fuelConsumption / 100;
@@ -181,11 +185,9 @@ class _ExpensesDirectoryState extends ConsumerState<ExpensesDirectory> {
         padding: const EdgeInsets.all(16),
         children: [
           ...parameters.map((param) => _buildEditableField(param, notifier)),
-
           const SizedBox(height: 16),
           const Divider(color: Color(0xFF2C2C2C)),
           const SizedBox(height: 16),
-
           _buildReadOnlyField(
             label: 'Расход на 1 км',
             value: consumptionPerKm.toStringAsFixed(4),
@@ -197,7 +199,6 @@ class _ExpensesDirectoryState extends ConsumerState<ExpensesDirectory> {
             value: fuelCostPerKm.toStringAsFixed(4),
             unit: 'руб',
           ),
-
           const SizedBox(height: 16),
           Container(
             padding: const EdgeInsets.all(12),
@@ -215,7 +216,9 @@ class _ExpensesDirectoryState extends ConsumerState<ExpensesDirectory> {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  settings.isSynced ? 'Синхронизировано' : 'Не синхронизировано',
+                  settings.isSynced
+                      ? 'Синхронизировано'
+                      : 'Не синхронизировано',
                   style: TextStyle(
                     color: settings.isSynced ? Colors.green : Colors.orange,
                     fontSize: 11,
@@ -237,13 +240,15 @@ class _ExpensesDirectoryState extends ConsumerState<ExpensesDirectory> {
     );
   }
 
-  void _updateControllerIfNeeded(TextEditingController controller, FocusNode focusNode, String newText) {
+  void _updateControllerIfNeeded(
+      TextEditingController controller, FocusNode focusNode, String newText) {
     if (!focusNode.hasFocus && controller.text != newText) {
       controller.text = newText;
     }
   }
 
-  Widget _buildEditableField(ExpenseParameter param, SettingsNotifier notifier) {
+  Widget _buildEditableField(
+      ExpenseParameter param, SettingsNotifier notifier) {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),

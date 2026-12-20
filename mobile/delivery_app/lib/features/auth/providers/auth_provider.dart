@@ -53,8 +53,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
       await login(email, password);
     } on DioException catch (e) {
       final errorMsg = e.response?.data['detail'] ??
-                       e.response?.data['message'] ??
-                       'Ошибка регистрации';
+          e.response?.data['message'] ??
+          'Ошибка регистрации';
       state = state.copyWith(
         isLoading: false,
         error: errorMsg,
@@ -73,14 +73,16 @@ class AuthNotifier extends StateNotifier<AuthState> {
     state = state.copyWith(isLoading: true, error: null);
     try {
       final response = await apiClient.login(email, password);
-      
+
       final access = response['access_token'];
       final refresh = response['refresh_token'];
       await storage.saveTokens(access, refresh);
       await apiClient.setTokens(access, refresh);
 
       final savedToken = await apiClient.getAccessToken();
-      logMessage('🔑 Токен сохранён: ${savedToken != null ? savedToken.substring(0, 20) + "..." : "null"}', category: 'AUTH');
+      logMessage(
+          '🔑 Токен сохранён: ${savedToken != null ? savedToken.substring(0, 20) + "..." : "null"}',
+          category: 'AUTH');
 
       final userResponse = await apiClient.dio.get('/auth/hello');
       dynamic userData;
@@ -89,10 +91,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
       } else {
         userData = userResponse.data;
       }
-      
+
       final user = User.fromJson(userData);
       await storage.saveUserId(user.id.toString());
-      
+
       state = state.copyWith(
         user: user,
         isLoading: false,
@@ -100,10 +102,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
         error: null,
       );
     } on DioException catch (e) {
-      logMessage('❌ DioException: ${e.response?.statusCode} - ${e.response?.data}');
+      logMessage(
+          '❌ DioException: ${e.response?.statusCode} - ${e.response?.data}');
       final errorMsg = e.response?.data['detail'] ??
-                       e.response?.data['message'] ??
-                       'Ошибка входа';
+          e.response?.data['message'] ??
+          'Ошибка входа';
       state = state.copyWith(
         isLoading: false,
         isAuthenticated: false,
@@ -124,11 +127,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
   Future<bool> autoLogin() async {
     logMessage('🔄 autoLogin() started');
     state = state.copyWith(isLoading: true);
-    
+
     try {
       final hasTokens = await storage.hasTokens();
       logMessage('🔄 hasTokens: $hasTokens');
-      
+
       if (!hasTokens) {
         logMessage('🔄 No tokens found');
         state = state.copyWith(isLoading: false, isAuthenticated: false);
@@ -136,7 +139,7 @@ class AuthNotifier extends StateNotifier<AuthState> {
       }
 
       final refreshToken = await storage.getRefreshToken();
-      
+
       if (refreshToken == null || refreshToken.isEmpty) {
         logMessage('🔄 Refresh token is empty');
         state = state.copyWith(isLoading: false, isAuthenticated: false);
@@ -146,14 +149,14 @@ class AuthNotifier extends StateNotifier<AuthState> {
       logMessage('🔄 Trying to refresh token...');
       try {
         final refreshResponse = await apiClient.refreshToken(refreshToken);
-        
+
         final newAccessToken = refreshResponse['access_token'];
         if (newAccessToken != null && newAccessToken.isNotEmpty) {
           await storage.updateAccessToken(newAccessToken);
           await apiClient.setTokens(newAccessToken, refreshToken);
           logMessage('🔄 Token refreshed successfully');
         }
-        
+
         final userResponse = await apiClient.dio.get('/auth/hello');
         dynamic userData;
         if (userResponse.data is Map && userResponse.data.containsKey('user')) {
@@ -161,10 +164,10 @@ class AuthNotifier extends StateNotifier<AuthState> {
         } else {
           userData = userResponse.data;
         }
-        
+
         final user = User.fromJson(userData);
         await storage.saveUserId(user.id.toString());
-        
+
         state = state.copyWith(
           user: user,
           isLoading: false,
@@ -174,7 +177,8 @@ class AuthNotifier extends StateNotifier<AuthState> {
         logMessage('🔄 Auto-login successful! User: ${user.email}');
         return true;
       } on DioException catch (e) {
-        logMessage('🔄 Refresh failed: ${e.response?.statusCode} - ${e.response?.data}');
+        logMessage(
+            '🔄 Refresh failed: ${e.response?.statusCode} - ${e.response?.data}');
         if (e.response?.statusCode == 401) {
           await storage.clearTokens();
           await apiClient.clearTokens();

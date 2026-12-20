@@ -38,14 +38,20 @@ class Order {
       serviceName: json['serviceName'] ?? '',
       coefficient: _roundToTwo((json['coefficient'] ?? 1.0).toDouble()),
       deliveryNumber: json['deliveryNumber'] ?? 1,
-      totalPaidDistance: _roundToTwo((json['totalPaidDistance'] ?? 0).toDouble()),
+      totalPaidDistance:
+          _roundToTwo((json['totalPaidDistance'] ?? 0).toDouble()),
       totalIncome: _roundToTwo((json['totalIncome'] ?? 0).toDouble()),
       totalExpenses: _roundToTwo((json['totalExpenses'] ?? 0).toDouble()),
       netProfit: _roundToTwo((json['netProfit'] ?? 0).toDouble()),
-      totalTime: json['totalTimeSeconds'] != null ? Duration(seconds: json['totalTimeSeconds']) : Duration.zero,
+      totalTime: json['totalTimeSeconds'] != null
+          ? Duration(seconds: json['totalTimeSeconds'])
+          : Duration.zero,
       shopAddress: json['shopAddress'],
       status: json['status'] ?? 'active',
-      deliveries: (json['deliveries'] as List?)?.map((d) => Delivery.fromJson(d)).toList() ?? [],
+      deliveries: (json['deliveries'] as List?)
+              ?.map((d) => Delivery.fromJson(d))
+              .toList() ??
+          [],
     );
   }
 

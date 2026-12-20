@@ -16,11 +16,11 @@ class X5Settings {
   });
 
   factory X5Settings.defaults() => X5Settings(
-    pickupPrice: 250.0,
-    deliveryPrice: 150.0,
-    perKmPrice: 25.0,
-    perKgPrice: 10.0,
-  );
+        pickupPrice: 250.0,
+        deliveryPrice: 150.0,
+        perKmPrice: 25.0,
+        perKgPrice: 10.0,
+      );
 
   factory X5Settings.fromJson(Map<String, dynamic> json) {
     return X5Settings(

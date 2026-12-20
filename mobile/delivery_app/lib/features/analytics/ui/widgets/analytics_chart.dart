@@ -53,7 +53,8 @@ class AnalyticsChart extends StatelessWidget {
                 reservedSize: 28,
                 getTitlesWidget: (value, meta) {
                   final index = value.toInt();
-                  if (index < 0 || index >= points.length) return const Text('');
+                  if (index < 0 || index >= points.length)
+                    return const Text('');
                   return Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(

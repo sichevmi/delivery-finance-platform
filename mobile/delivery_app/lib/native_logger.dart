@@ -14,20 +14,20 @@ class NativeLogger {
       if (!await logDir.exists()) {
         await logDir.create(recursive: true);
       }
-      final fileName = 'app_log_${DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19)}.txt';
+      final fileName =
+          'app_log_${DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19)}.txt';
       _logFile = File('${logDir.path}/$fileName');
       _isInitialized = true;
-      
+
       // ПИШЕМ В КОНСОЛЬ И В ЛОГКАТ
       print('📁 LOG FILE: ${_logFile!.path}');
-      
+
       // Записываем заголовок
       _write('=' * 80);
       _write('📱 Логи приложения FinFlow Delivery');
       _write('🕐 Время старта: ${DateTime.now()}');
       _write('=' * 80);
       _write('');
-      
     } catch (e) {
       print('❌ LOGGER ERROR: $e');
     }
@@ -50,7 +50,7 @@ class NativeLogger {
   static void log(String message) {
     // Всегда выводим в консоль
     print('[$timestamp] $message');
-    
+
     // Пишем в файл
     if (_isInitialized && _logFile != null) {
       try {

@@ -17,7 +17,8 @@ class OrderCreationScreen extends StatefulWidget {
 class _OrderCreationScreenState extends State<OrderCreationScreen> {
   double _selectedCoefficient = 1.0;
   bool _isCustomCoefficient = false;
-  final TextEditingController _customCoefficientController = TextEditingController();
+  final TextEditingController _customCoefficientController =
+      TextEditingController();
   final TextEditingController _commentController = TextEditingController();
 
   final List<double> _coefficients = [1.0, 1.1, 1.2, 1.25, 1.5, 2.0, 2.5];
@@ -69,7 +70,8 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
               spacing: 10,
               runSpacing: 10,
               children: _coefficients.map((coef) {
-                final isSelected = !_isCustomCoefficient && _selectedCoefficient == coef;
+                final isSelected =
+                    !_isCustomCoefficient && _selectedCoefficient == coef;
                 return GestureDetector(
                   onTap: () {
                     setState(() {
@@ -99,8 +101,10 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                       coef.toString(),
                       style: TextStyle(
                         fontSize: 16,
-                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                        color: isSelected ? Colors.white : const Color(0xFF888888),
+                        fontWeight:
+                            isSelected ? FontWeight.bold : FontWeight.normal,
+                        color:
+                            isSelected ? Colors.white : const Color(0xFF888888),
                       ),
                     ),
                   ),
@@ -119,8 +123,9 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                         _customCoefficientController.clear();
                       } else if (_customCoefficientController.text.isNotEmpty) {
                         _selectedCoefficient = double.tryParse(
-                          _customCoefficientController.text,
-                        ) ?? 1.0;
+                              _customCoefficientController.text,
+                            ) ??
+                            1.0;
                       }
                     });
                   },
@@ -154,7 +159,8 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                     ),
                     focusedBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(10),
-                      borderSide: const BorderSide(color: Color(0xFF6C63FF), width: 2),
+                      borderSide:
+                          const BorderSide(color: Color(0xFF6C63FF), width: 2),
                     ),
                     prefixIcon: const Icon(
                       Icons.edit_outlined,
@@ -198,7 +204,8 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Color(0xFF6C63FF), width: 2),
+                  borderSide:
+                      const BorderSide(color: Color(0xFF6C63FF), width: 2),
                 ),
               ),
             ),
@@ -259,7 +266,8 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
         ? double.tryParse(_customCoefficientController.text) ?? 1.0
         : _selectedCoefficient;
 
-    logMessage('🟢 OrderCreationScreen: переход с coefficient=$coefficient, segmentIndex=0');
+    logMessage(
+        '🟢 OrderCreationScreen: переход с coefficient=$coefficient, segmentIndex=0');
     Navigator.push(
       context,
       MaterialPageRoute(

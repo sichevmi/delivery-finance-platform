@@ -14,7 +14,8 @@ class LoginScreen extends ConsumerStatefulWidget {
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingObserver {
+class _LoginScreenState extends ConsumerState<LoginScreen>
+    with WidgetsBindingObserver {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
@@ -43,7 +44,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && !_isAuthChecked) {
-      logMessage('🔐 LoginScreen: приложение возобновлено, проверяем авторизацию...');
+      logMessage(
+          '🔐 LoginScreen: приложение возобновлено, проверяем авторизацию...');
       _checkAuth();
     }
   }
@@ -55,10 +57,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
     }
 
     _isAuthChecked = true;
-    
+
     logMessage('🔐 LoginScreen: проверка авторизации...');
     final authState = ref.read(authProvider);
-    
+
     if (authState.isAuthenticated && authState.user != null) {
       logMessage('🔐 LoginScreen: уже авторизован');
       if (mounted) {
@@ -77,7 +79,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
       final authNotifier = ref.read(authProvider.notifier);
       final isAuthenticated = await authNotifier.autoLogin();
       logMessage('🔐 LoginScreen: isAuthenticated = $isAuthenticated');
-      
+
       if (mounted && isAuthenticated) {
         logMessage('🔐 LoginScreen: автологин успешен');
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -142,9 +144,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
           physics: const BouncingScrollPhysics(),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: MediaQuery.of(context).size.height - 
-                  MediaQuery.of(context).padding.top - 
-                  MediaQuery.of(context).padding.bottom - 
+              minHeight: MediaQuery.of(context).size.height -
+                  MediaQuery.of(context).padding.top -
+                  MediaQuery.of(context).padding.bottom -
                   24,
             ),
             child: Form(
@@ -218,8 +220,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
                         onPressed: () => setState(() => _obscure = !_obscure),
                       ),
                     ),
-                    validator: (v) =>
-                        v != null && v.length >= 6 ? null : 'Минимум 6 символов',
+                    validator: (v) => v != null && v.length >= 6
+                        ? null
+                        : 'Минимум 6 символов',
                   ),
                   const SizedBox(height: 8),
                   Align(
@@ -251,20 +254,25 @@ class _LoginScreenState extends ConsumerState<LoginScreen> with WidgetsBindingOb
                             if (_formKey.currentState!.validate()) {
                               setState(() => _isLoading = true);
                               try {
-                                final authNotifier = ref.read(authProvider.notifier);
+                                final authNotifier =
+                                    ref.read(authProvider.notifier);
                                 await authNotifier.login(
                                   _emailController.text.trim(),
                                   _passwordController.text,
                                 );
                                 // Ждём, пока состояние обновится
                                 if (mounted) {
-                                  await Future.delayed(const Duration(milliseconds: 300));
+                                  await Future.delayed(
+                                      const Duration(milliseconds: 300));
                                   if (mounted && authState.isAuthenticated) {
-                                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                                    WidgetsBinding.instance
+                                        .addPostFrameCallback((_) {
                                       if (mounted) {
                                         Navigator.pushReplacement(
                                           context,
-                                          MaterialPageRoute(builder: (_) => const HomeScreen()),
+                                          MaterialPageRoute(
+                                              builder: (_) =>
+                                                  const HomeScreen()),
                                         );
                                       }
                                     });

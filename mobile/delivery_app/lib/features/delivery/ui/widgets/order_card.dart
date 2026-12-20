@@ -27,13 +27,16 @@ class OrderCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final pricing = ref.watch(pricingProvider);
-    final deliveryLabel = deliveryNumber > 1 ? 'Доставка #$deliveryNumber' : 'Заказ';
+    final deliveryLabel =
+        deliveryNumber > 1 ? 'Доставка #$deliveryNumber' : 'Заказ';
 
     double cost = 0;
     if (currentSegment >= 2 && weight != null) {
-      cost = (pricing.receivingFee + (weight! * pricing.pricePerKg)) * coefficient;
+      cost =
+          (pricing.receivingFee + (weight! * pricing.pricePerKg)) * coefficient;
       if (currentSegment == 3) {
-        cost += (pricing.deliveryFee + (distance * pricing.pricePerKm)) * coefficient;
+        cost += (pricing.deliveryFee + (distance * pricing.pricePerKm)) *
+            coefficient;
       }
     }
 
@@ -50,7 +53,11 @@ class OrderCard extends ConsumerWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(deliveryLabel, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Colors.white)),
+              Text(deliveryLabel,
+                  style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white)),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
@@ -59,7 +66,10 @@ class OrderCard extends ConsumerWidget {
                 ),
                 child: Text(
                   'К: ${coefficient.toString()}',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF6C63FF), fontWeight: FontWeight.w600),
+                  style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF6C63FF),
+                      fontWeight: FontWeight.w600),
                 ),
               ),
             ],
@@ -70,9 +80,11 @@ class OrderCard extends ConsumerWidget {
           if (clientAddress != null && currentSegment >= 2)
             _buildInfoLine(Icons.location_on, 'Клиент', clientAddress!),
           if (weight != null)
-            _buildInfoLine(Icons.fitness_center, 'Вес', '${weight!.toStringAsFixed(1)} кг'),
+            _buildInfoLine(Icons.fitness_center, 'Вес',
+                '${weight!.toStringAsFixed(1)} кг'),
           if (cost > 0)
-            _buildInfoLine(Icons.attach_money, 'Стоимость', '${cost.toStringAsFixed(0)} руб.'),
+            _buildInfoLine(Icons.attach_money, 'Стоимость',
+                '${cost.toStringAsFixed(0)} руб.'),
         ],
       ),
     );
@@ -86,11 +98,15 @@ class OrderCard extends ConsumerWidget {
         children: [
           Icon(icon, size: 14, color: const Color(0xFF6C63FF)),
           const SizedBox(width: 6),
-          Text('$label: ', style: const TextStyle(fontSize: 12, color: Color(0xFF888888))),
+          Text('$label: ',
+              style: const TextStyle(fontSize: 12, color: Color(0xFF888888))),
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: Colors.white),
+              style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: Colors.white),
               softWrap: true,
             ),
           ),

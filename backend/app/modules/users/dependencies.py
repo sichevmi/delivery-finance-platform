@@ -1,4 +1,5 @@
 import logging
+
 from app.core.config import settings
 from app.core.database import get_db
 from app.modules.users.models import User
@@ -13,8 +14,7 @@ security = HTTPBearer()
 
 
 async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security), 
-    db: Session = Depends(get_db)
+    credentials: HTTPAuthorizationCredentials = Depends(security), db: Session = Depends(get_db)
 ) -> User:
     token = credentials.credentials
     try:
@@ -31,6 +31,6 @@ async def get_current_user(
     if user is None or not user.is_active:
         logger.warning(f"❌ User {user_id} not found or inactive")
         raise HTTPException(status_code=401, detail="User not found or inactive")
-    
+
     logger.info(f"✅ User {user.email} authenticated")
     return user

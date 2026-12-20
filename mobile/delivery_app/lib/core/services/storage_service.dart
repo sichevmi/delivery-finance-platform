@@ -7,7 +7,8 @@ class StorageService {
   static const String _refreshTokenKey = 'refresh_token';
   static const String _userIdKey = 'user_id';
 
-  Future<SharedPreferences> get _prefs async => await SharedPreferences.getInstance();
+  Future<SharedPreferences> get _prefs async =>
+      await SharedPreferences.getInstance();
 
   Future<void> saveTokens(String accessToken, String refreshToken) async {
     logMessage('💾 Saving tokens...');
@@ -15,22 +16,25 @@ class StorageService {
     await prefs.setString(_accessTokenKey, accessToken);
     await prefs.setString(_refreshTokenKey, refreshToken);
     logMessage('💾 Tokens saved successfully');
-    
+
     final saved = prefs.getString(_accessTokenKey);
-    logMessage('💾 Saved access token: ${saved != null ? saved.substring(0, 20) + "..." : "null"}');
+    logMessage(
+        '💾 Saved access token: ${saved != null ? saved.substring(0, 20) + "..." : "null"}');
   }
 
   Future<String?> getAccessToken() async {
     final prefs = await _prefs;
     final token = prefs.getString(_accessTokenKey);
-    logMessage('🔑 Access token: ${token != null ? token.substring(0, 20) + "..." : "null"}');
+    logMessage(
+        '🔑 Access token: ${token != null ? token.substring(0, 20) + "..." : "null"}');
     return token;
   }
 
   Future<String?> getRefreshToken() async {
     final prefs = await _prefs;
     final token = prefs.getString(_refreshTokenKey);
-    logMessage('🔑 Refresh token: ${token != null ? token.substring(0, 20) + "..." : "null"}');
+    logMessage(
+        '🔑 Refresh token: ${token != null ? token.substring(0, 20) + "..." : "null"}');
     return token;
   }
 

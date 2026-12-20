@@ -2,8 +2,9 @@
 import 'dart:io';
 
 class TestLogger {
-  static final String logPath = '/data/user/0/com.example.delivery_app/app_flutter/gps_log_final.txt';
-  
+  static final String logPath =
+      '/data/user/0/com.example.delivery_app/app_flutter/gps_log_final.txt';
+
   static void log(String message) {
     try {
       final file = File(logPath);

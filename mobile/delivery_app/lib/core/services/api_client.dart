@@ -54,7 +54,8 @@ class ApiClient {
       );
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка логина: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка логина: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
@@ -67,7 +68,8 @@ class ApiClient {
       );
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка обновления токена: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка обновления токена: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
@@ -80,7 +82,8 @@ class ApiClient {
       );
       logMessage('🚪 Выход выполнен', category: 'API');
     } catch (e) {
-      logMessage('⚠️ Ошибка выхода: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка выхода: $e',
+          category: 'API', level: LogLevel.error);
     }
   }
 
@@ -91,136 +94,145 @@ class ApiClient {
       final response = await _dio.post('/shifts/start');
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка создания смены: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка создания смены: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
 
   Future<Map<String, dynamic>> pauseShift(
-  int shiftId, {
-  int? durationSeconds,
-  required int addedWorkSeconds,
-  required int addedIdleSeconds,
-  required double totalPaidDistance,
-  required double totalIdleDistance,
-  required int totalOrderTimeSeconds,
-  required int ordersCount,
-  required double totalIncome,
-  required double totalExpenses,
-  required double netProfit,
-}) async {
-  try {
-    final data = {
-      'durationSeconds': durationSeconds ?? 0,  // <-- ВСЕГДА передаём
-      'addedWorkSeconds': addedWorkSeconds,
-      'addedIdleSeconds': addedIdleSeconds,
-      'totalPaidDistance': totalPaidDistance,
-      'totalIdleDistance': totalIdleDistance,
-      'totalOrderTimeSeconds': totalOrderTimeSeconds,
-      'ordersCount': ordersCount,
-      'totalIncome': totalIncome,
-      'totalExpenses': totalExpenses,
-      'netProfit': netProfit,
-    };
-    
-    logMessage('⏸️ [API] Приостановка смены $shiftId', category: 'API');
-    
-    final response = await _dio.post(
-      '/shifts/$shiftId/pause',
-      data: data,
-    );
-    return response.data;
-  } catch (e) {
-    logMessage('⚠️ Ошибка приостановки смены: $e', category: 'API', level: LogLevel.error);
-    rethrow;
+    int shiftId, {
+    int? durationSeconds,
+    required int addedWorkSeconds,
+    required int addedIdleSeconds,
+    required double totalPaidDistance,
+    required double totalIdleDistance,
+    required int totalOrderTimeSeconds,
+    required int ordersCount,
+    required double totalIncome,
+    required double totalExpenses,
+    required double netProfit,
+  }) async {
+    try {
+      final data = {
+        'durationSeconds': durationSeconds ?? 0, // <-- ВСЕГДА передаём
+        'addedWorkSeconds': addedWorkSeconds,
+        'addedIdleSeconds': addedIdleSeconds,
+        'totalPaidDistance': totalPaidDistance,
+        'totalIdleDistance': totalIdleDistance,
+        'totalOrderTimeSeconds': totalOrderTimeSeconds,
+        'ordersCount': ordersCount,
+        'totalIncome': totalIncome,
+        'totalExpenses': totalExpenses,
+        'netProfit': netProfit,
+      };
+
+      logMessage('⏸️ [API] Приостановка смены $shiftId', category: 'API');
+
+      final response = await _dio.post(
+        '/shifts/$shiftId/pause',
+        data: data,
+      );
+      return response.data;
+    } catch (e) {
+      logMessage('⚠️ Ошибка приостановки смены: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
   }
-}
 
   Future<Map<String, dynamic>> resumeShift(int shiftId) async {
     try {
       logMessage('▶️ [API] Возобновление смены $shiftId', category: 'API');
-      
+
       final response = await _dio.post(
         '/shifts/$shiftId/resume',
       );
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка возобновления смены: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка возобновления смены: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
 
   Future<Map<String, dynamic>> completeShift(
-  int shiftId, {
-  int? durationSeconds,
-  double? totalPaidDistance,
-  double? totalIdleDistance,
-  int? totalOrderTimeSeconds,
-  int? ordersCount,
-  double? totalIncome,
-  double? totalExpenses,
-  double? netProfit,
-}) async {
-  try {
-    final data = <String, dynamic>{
-      'durationSeconds': durationSeconds ?? 0,  // <-- ВСЕГДА передаём
-      'totalPaidDistance': totalPaidDistance ?? 0.0,
-      'totalIdleDistance': totalIdleDistance ?? 0.0,
-      'totalOrderTimeSeconds': totalOrderTimeSeconds ?? 0,
-      'ordersCount': ordersCount ?? 0,
-      'totalIncome': totalIncome ?? 0.0,
-      'totalExpenses': totalExpenses ?? 0.0,
-      'netProfit': netProfit ?? 0.0,
-    };
-    
-    logMessage('📤 [API] Завершение смены $shiftId', category: 'API');
-    
-    final response = await _dio.post(
-      '/shifts/$shiftId/complete',
-      data: data,
-    );
-    return response.data;
-  } catch (e) {
-    logMessage('⚠️ Ошибка завершения смены: $e', category: 'API', level: LogLevel.error);
-    rethrow;
+    int shiftId, {
+    int? durationSeconds,
+    double? totalPaidDistance,
+    double? totalIdleDistance,
+    int? totalOrderTimeSeconds,
+    int? ordersCount,
+    double? totalIncome,
+    double? totalExpenses,
+    double? netProfit,
+  }) async {
+    try {
+      final data = <String, dynamic>{
+        'durationSeconds': durationSeconds ?? 0, // <-- ВСЕГДА передаём
+        'totalPaidDistance': totalPaidDistance ?? 0.0,
+        'totalIdleDistance': totalIdleDistance ?? 0.0,
+        'totalOrderTimeSeconds': totalOrderTimeSeconds ?? 0,
+        'ordersCount': ordersCount ?? 0,
+        'totalIncome': totalIncome ?? 0.0,
+        'totalExpenses': totalExpenses ?? 0.0,
+        'netProfit': netProfit ?? 0.0,
+      };
+
+      logMessage('📤 [API] Завершение смены $shiftId', category: 'API');
+
+      final response = await _dio.post(
+        '/shifts/$shiftId/complete',
+        data: data,
+      );
+      return response.data;
+    } catch (e) {
+      logMessage('⚠️ Ошибка завершения смены: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
   }
-}
 
   // ===== ОБНОВЛЕНИЕ СОСТОЯНИЯ СМЕНЫ =====
   Future<Map<String, dynamic>> updateShiftState(
-  int shiftId, {
-  int? durationSeconds,
-  double? totalPaidDistance,
-  double? totalIdleDistance,
-  int? totalOrderTimeSeconds,
-  int? ordersCount,
-  double? totalIncome,
-  double? totalExpenses,
-  double? netProfit,
-}) async {
-  try {
-    final data = <String, dynamic>{};
-    if (durationSeconds != null) data['durationSeconds'] = durationSeconds;
-    if (totalPaidDistance != null) data['totalPaidDistance'] = totalPaidDistance;
-    if (totalIdleDistance != null) data['totalIdleDistance'] = totalIdleDistance;
-    if (totalOrderTimeSeconds != null) data['totalOrderTimeSeconds'] = totalOrderTimeSeconds;
-    if (ordersCount != null) data['ordersCount'] = ordersCount;
-    if (totalIncome != null) data['totalIncome'] = totalIncome;
-    if (totalExpenses != null) data['totalExpenses'] = totalExpenses;
-    if (netProfit != null) data['netProfit'] = netProfit;
-    
-    logMessage('🔄 [API] Обновление состояния смены $shiftId', category: 'API');
-    
-    final response = await _dio.patch(
-      '/shifts/$shiftId/state',
-      data: data,
-    );
-    return response.data;
-  } catch (e) {
-    logMessage('⚠️ Ошибка обновления состояния смены: $e', category: 'API', level: LogLevel.error);
-    rethrow;
+    int shiftId, {
+    int? durationSeconds,
+    double? totalPaidDistance,
+    double? totalIdleDistance,
+    int? totalOrderTimeSeconds,
+    int? ordersCount,
+    double? totalIncome,
+    double? totalExpenses,
+    double? netProfit,
+  }) async {
+    try {
+      final data = <String, dynamic>{};
+      if (durationSeconds != null) data['durationSeconds'] = durationSeconds;
+      if (totalPaidDistance != null)
+        data['totalPaidDistance'] = totalPaidDistance;
+      if (totalIdleDistance != null)
+        data['totalIdleDistance'] = totalIdleDistance;
+      if (totalOrderTimeSeconds != null)
+        data['totalOrderTimeSeconds'] = totalOrderTimeSeconds;
+      if (ordersCount != null) data['ordersCount'] = ordersCount;
+      if (totalIncome != null) data['totalIncome'] = totalIncome;
+      if (totalExpenses != null) data['totalExpenses'] = totalExpenses;
+      if (netProfit != null) data['netProfit'] = netProfit;
+
+      logMessage('🔄 [API] Обновление состояния смены $shiftId',
+          category: 'API');
+
+      final response = await _dio.patch(
+        '/shifts/$shiftId/state',
+        data: data,
+      );
+      return response.data;
+    } catch (e) {
+      logMessage('⚠️ Ошибка обновления состояния смены: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
   }
-}
 
   // ===== ЗАКАЗЫ =====
 
@@ -238,16 +250,17 @@ class ApiClient {
         'shopAddress': data['shopAddress'] ?? '',
         'deliveries': data['deliveries'] ?? [],
       };
-      
+
       logMessage('📤 [API] Создание заказа', category: 'API');
-      
+
       final response = await _dio.post(
         '/orders',
         data: requestData,
       );
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка создания заказа: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка создания заказа: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
@@ -257,7 +270,8 @@ class ApiClient {
       final response = await _dio.post('/orders/$orderId/complete');
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка завершения заказа: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка завершения заказа: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
@@ -269,7 +283,8 @@ class ApiClient {
       final response = await _dio.get('/sync/today');
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка getTodayData: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка getTodayData: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
@@ -281,37 +296,44 @@ class ApiClient {
       final response = await _dio.get('/directories');
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка getDirectories: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка getDirectories: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>> updateSettings(Map<String, dynamic> settings) async {
+  Future<Map<String, dynamic>> updateSettings(
+      Map<String, dynamic> settings) async {
     try {
       final response = await _dio.post('/directories/settings', data: settings);
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка updateSettings: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка updateSettings: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>> updatePricing(Map<String, dynamic> pricing) async {
+  Future<Map<String, dynamic>> updatePricing(
+      Map<String, dynamic> pricing) async {
     try {
       final response = await _dio.post('/directories/pricing', data: pricing);
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка updatePricing: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка updatePricing: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>> updateX5Settings(Map<String, dynamic> x5Settings) async {
+  Future<Map<String, dynamic>> updateX5Settings(
+      Map<String, dynamic> x5Settings) async {
     try {
       final response = await _dio.post('/directories/x5', data: x5Settings);
       return response.data;
     } catch (e) {
-      logMessage('⚠️ Ошибка updateX5Settings: $e', category: 'API', level: LogLevel.error);
+      logMessage('⚠️ Ошибка updateX5Settings: $e',
+          category: 'API', level: LogLevel.error);
       rethrow;
     }
   }
@@ -325,7 +347,8 @@ class _AuthInterceptor extends Interceptor {
   _AuthInterceptor(this._storage);
 
   @override
-  void onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
+  void onRequest(
+      RequestOptions options, RequestInterceptorHandler handler) async {
     final token = await _storage.read(key: 'access_token');
     if (token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';
@@ -368,23 +391,28 @@ class _LoggingInterceptor extends Interceptor {
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     logMessage('🌐 ${options.method} ${options.path}', category: 'API');
     if (options.data != null) {
-      logMessage('📦 Data: ${options.data}', category: 'API', level: LogLevel.debug);
+      logMessage('📦 Data: ${options.data}',
+          category: 'API', level: LogLevel.debug);
     }
     handler.next(options);
   }
 
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
-    logMessage('✅ ${response.statusCode} ${response.requestOptions.path}', category: 'API');
+    logMessage('✅ ${response.statusCode} ${response.requestOptions.path}',
+        category: 'API');
     handler.next(response);
   }
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
-    logMessage('❌ ${err.response?.statusCode} ${err.requestOptions.path}: ${err.message}',
-        category: 'API', level: LogLevel.error);
+    logMessage(
+        '❌ ${err.response?.statusCode} ${err.requestOptions.path}: ${err.message}',
+        category: 'API',
+        level: LogLevel.error);
     if (err.response?.data != null) {
-      logMessage('📦 Error data: ${err.response?.data}', category: 'API', level: LogLevel.error);
+      logMessage('📦 Error data: ${err.response?.data}',
+          category: 'API', level: LogLevel.error);
     }
     handler.next(err);
   }

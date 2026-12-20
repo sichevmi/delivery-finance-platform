@@ -48,7 +48,8 @@ class _WeightInputState extends State<WeightInput> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Введите вес бандероли', style: TextStyle(fontSize: 14, color: Colors.white)),
+        const Text('Введите вес бандероли',
+            style: TextStyle(fontSize: 14, color: Colors.white)),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -59,23 +60,32 @@ class _WeightInputState extends State<WeightInput> {
                   color: const Color(0xFF1E1E1E),
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                    color: _controller.text.isNotEmpty ? const Color(0xFF6C63FF) : const Color(0xFF2C2C2C),
+                    color: _controller.text.isNotEmpty
+                        ? const Color(0xFF6C63FF)
+                        : const Color(0xFF2C2C2C),
                     width: 1,
                   ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.fitness_center, size: 18, color: Color(0xFF6C63FF)),
+                    const Icon(Icons.fitness_center,
+                        size: 18, color: Color(0xFF6C63FF)),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Вес', style: TextStyle(fontSize: 11, color: Color(0xFF888888))),
+                          const Text('Вес',
+                              style: TextStyle(
+                                  fontSize: 11, color: Color(0xFF888888))),
                           TextField(
                             controller: _controller,
-                            keyboardType: TextInputType.numberWithOptions(decimal: true),
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                            keyboardType:
+                                TextInputType.numberWithOptions(decimal: true),
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white),
                             decoration: const InputDecoration(
                               border: InputBorder.none,
                               isDense: true,
@@ -84,11 +94,13 @@ class _WeightInputState extends State<WeightInput> {
                             ),
                             onChanged: (value) {
                               _isTyping = true;
-                              final parsed = double.tryParse(value.replaceAll(',', '.'));
+                              final parsed =
+                                  double.tryParse(value.replaceAll(',', '.'));
                               if (parsed != null && parsed > 0) {
                                 widget.onWeightChanged(parsed);
                               }
-                              Future.delayed(const Duration(milliseconds: 500), () {
+                              Future.delayed(const Duration(milliseconds: 500),
+                                  () {
                                 _isTyping = false;
                               });
                             },
@@ -97,7 +109,8 @@ class _WeightInputState extends State<WeightInput> {
                       ),
                     ),
                     if (_controller.text.isNotEmpty)
-                      const Icon(Icons.check_circle, size: 16, color: Colors.green),
+                      const Icon(Icons.check_circle,
+                          size: 16, color: Colors.green),
                   ],
                 ),
               ),

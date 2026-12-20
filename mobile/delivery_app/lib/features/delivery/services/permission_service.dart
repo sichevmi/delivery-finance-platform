@@ -153,38 +153,39 @@ class PermissionService {
   // ===== ДИАЛОГИ (только для нативных платформ) =====
   static Future<bool> _showExplanationDialog(BuildContext context) async {
     return await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1E1E1E),
-        title: const Text(
-          'Доступ к геолокации',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: const Text(
-          'Для отслеживания маршрута доставки приложению '
-          'необходим доступ к вашему местоположению.\n\n'
-          'Данные используются только во время активной доставки.',
-          style: TextStyle(color: Color(0xFFB0B0B0)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text(
-              'Не сейчас',
-              style: TextStyle(color: Color(0xFF888888)),
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => AlertDialog(
+            backgroundColor: const Color(0xFF1E1E1E),
+            title: const Text(
+              'Доступ к геолокации',
+              style: TextStyle(color: Colors.white),
             ),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF6C63FF),
+            content: const Text(
+              'Для отслеживания маршрута доставки приложению '
+              'необходим доступ к вашему местоположению.\n\n'
+              'Данные используются только во время активной доставки.',
+              style: TextStyle(color: Color(0xFFB0B0B0)),
             ),
-            child: const Text('Разрешить'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text(
+                  'Не сейчас',
+                  style: TextStyle(color: Color(0xFF888888)),
+                ),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(context, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF6C63FF),
+                ),
+                child: const Text('Разрешить'),
+              ),
+            ],
           ),
-        ],
-      ),
-    ) ?? false;
+        ) ??
+        false;
   }
 
   static Future<void> _showEnableGpsDialog(BuildContext context) async {

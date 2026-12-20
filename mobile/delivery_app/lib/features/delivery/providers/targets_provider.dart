@@ -5,8 +5,8 @@ import 'package:delivery_app/logger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class TargetsState {
-  final double loadFactorGreen;    // > 65%
-  final double loadFactorYellow;   // 40-65%
+  final double loadFactorGreen; // > 65%
+  final double loadFactorYellow; // 40-65%
   final double ordersPerHourGreen; // > 2.5
   final double ordersPerHourYellow; // 1.5-2.5
   final double profitPerHourGreen; // > 1000
@@ -40,22 +40,22 @@ class TargetsState {
   }
 
   Map<String, dynamic> toJson() => {
-    'loadFactorGreen': loadFactorGreen,
-    'loadFactorYellow': loadFactorYellow,
-    'ordersPerHourGreen': ordersPerHourGreen,
-    'ordersPerHourYellow': ordersPerHourYellow,
-    'profitPerHourGreen': profitPerHourGreen,
-    'profitPerHourYellow': profitPerHourYellow,
-  };
+        'loadFactorGreen': loadFactorGreen,
+        'loadFactorYellow': loadFactorYellow,
+        'ordersPerHourGreen': ordersPerHourGreen,
+        'ordersPerHourYellow': ordersPerHourYellow,
+        'profitPerHourGreen': profitPerHourGreen,
+        'profitPerHourYellow': profitPerHourYellow,
+      };
 
   factory TargetsState.fromJson(Map<String, dynamic> json) => TargetsState(
-    loadFactorGreen: (json['loadFactorGreen'] ?? 65.0).toDouble(),
-    loadFactorYellow: (json['loadFactorYellow'] ?? 40.0).toDouble(),
-    ordersPerHourGreen: (json['ordersPerHourGreen'] ?? 2.5).toDouble(),
-    ordersPerHourYellow: (json['ordersPerHourYellow'] ?? 1.5).toDouble(),
-    profitPerHourGreen: (json['profitPerHourGreen'] ?? 1000.0).toDouble(),
-    profitPerHourYellow: (json['profitPerHourYellow'] ?? 500.0).toDouble(),
-  );
+        loadFactorGreen: (json['loadFactorGreen'] ?? 65.0).toDouble(),
+        loadFactorYellow: (json['loadFactorYellow'] ?? 40.0).toDouble(),
+        ordersPerHourGreen: (json['ordersPerHourGreen'] ?? 2.5).toDouble(),
+        ordersPerHourYellow: (json['ordersPerHourYellow'] ?? 1.5).toDouble(),
+        profitPerHourGreen: (json['profitPerHourGreen'] ?? 1000.0).toDouble(),
+        profitPerHourYellow: (json['profitPerHourYellow'] ?? 500.0).toDouble(),
+      );
 }
 
 class TargetsNotifier extends StateNotifier<TargetsState> {
@@ -68,11 +68,11 @@ class TargetsNotifier extends StateNotifier<TargetsState> {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString('targets_settings');
       if (jsonStr != null && jsonStr.isNotEmpty) {
-        final Map<String, dynamic> data = Map<String, dynamic>.from(
-          jsonDecode(jsonStr) as Map
-        );
+        final Map<String, dynamic> data =
+            Map<String, dynamic>.from(jsonDecode(jsonStr) as Map);
         state = TargetsState.fromJson(data);
-        logMessage('📁 [TARGETS] Загружены целевые показатели', category: 'TARGETS');
+        logMessage('📁 [TARGETS] Загружены целевые показатели',
+            category: 'TARGETS');
       }
     } catch (e) {
       logMessage('⚠️ [TARGETS] Ошибка загрузки: $e', category: 'TARGETS');
@@ -83,7 +83,8 @@ class TargetsNotifier extends StateNotifier<TargetsState> {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString('targets_settings', jsonEncode(state.toJson()));
-      logMessage('💾 [TARGETS] Целевые показатели сохранены', category: 'TARGETS');
+      logMessage('💾 [TARGETS] Целевые показатели сохранены',
+          category: 'TARGETS');
     } catch (e) {
       logMessage('⚠️ [TARGETS] Ошибка сохранения: $e', category: 'TARGETS');
     }
@@ -93,28 +94,34 @@ class TargetsNotifier extends StateNotifier<TargetsState> {
     state = state.copyWith(loadFactorGreen: value);
     saveSettings();
   }
+
   void updateLoadFactorYellow(double value) {
     state = state.copyWith(loadFactorYellow: value);
     saveSettings();
   }
+
   void updateOrdersPerHourGreen(double value) {
     state = state.copyWith(ordersPerHourGreen: value);
     saveSettings();
   }
+
   void updateOrdersPerHourYellow(double value) {
     state = state.copyWith(ordersPerHourYellow: value);
     saveSettings();
   }
+
   void updateProfitPerHourGreen(double value) {
     state = state.copyWith(profitPerHourGreen: value);
     saveSettings();
   }
+
   void updateProfitPerHourYellow(double value) {
     state = state.copyWith(profitPerHourYellow: value);
     saveSettings();
   }
 }
 
-final targetsProvider = StateNotifierProvider<TargetsNotifier, TargetsState>((ref) {
+final targetsProvider =
+    StateNotifierProvider<TargetsNotifier, TargetsState>((ref) {
   return TargetsNotifier();
 });

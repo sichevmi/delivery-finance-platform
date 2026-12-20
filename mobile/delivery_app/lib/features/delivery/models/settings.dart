@@ -16,16 +16,17 @@ class Settings {
   });
 
   factory Settings.defaults() => Settings(
-    fuelConsumption: 10.0,
-    fuelPrice: 50.0,
-    repairCost: 2.0,
-    additionalCosts: 0.0,
-  );
+        fuelConsumption: 10.0,
+        fuelPrice: 50.0,
+        repairCost: 2.0,
+        additionalCosts: 0.0,
+      );
 
   factory Settings.fromJson(Map<String, dynamic> json) {
     return Settings(
       id: json['id'],
-      fuelConsumption: _roundToTwo((json['fuelConsumption'] ?? 10.0).toDouble()),
+      fuelConsumption:
+          _roundToTwo((json['fuelConsumption'] ?? 10.0).toDouble()),
       fuelPrice: _roundToTwo((json['fuelPrice'] ?? 50.0).toDouble()),
       repairCost: _roundToTwo((json['repairCost'] ?? 2.0).toDouble()),
       additionalCosts: _roundToTwo((json['additionalCosts'] ?? 0.0).toDouble()),

@@ -14,7 +14,8 @@ class GeocoderService {
   }) async {
     onLog?.call('🌍 Запрос к DaData: lat=$lat, lon=$lon');
 
-    final url = Uri.parse('https://suggestions.dadata.ru/suggestions/api/4_1/rs/geolocate/address');
+    final url = Uri.parse(
+        'https://suggestions.dadata.ru/suggestions/api/4_1/rs/geolocate/address');
     final body = jsonEncode({
       "lat": lat,
       "lon": lon,

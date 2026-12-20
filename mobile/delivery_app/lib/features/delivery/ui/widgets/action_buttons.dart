@@ -49,10 +49,12 @@ class ActionButtons extends StatelessWidget {
       child: ElevatedButton(
         onPressed: isMainEnabled ? onMainAction : null,
         style: ElevatedButton.styleFrom(
-          backgroundColor: isMainEnabled ? const Color(0xFF6C63FF) : const Color(0xFF2C2C2C),
+          backgroundColor:
+              isMainEnabled ? const Color(0xFF6C63FF) : const Color(0xFF2C2C2C),
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(vertical: 14),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
         child: Text(
           mainButtonText,

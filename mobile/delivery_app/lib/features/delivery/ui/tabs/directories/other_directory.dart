@@ -75,7 +75,8 @@ class _OtherDirectoryState extends State<OtherDirectory> {
             final param = entry.value;
             return EditableParameterCard(
               parameter: param,
-              onValueUpdated: (newValue) => _updateParameterValue(idx, newValue),
+              onValueUpdated: (newValue) =>
+                  _updateParameterValue(idx, newValue),
             );
           }).toList(),
         ],

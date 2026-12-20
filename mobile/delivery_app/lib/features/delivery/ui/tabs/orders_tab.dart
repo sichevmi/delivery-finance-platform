@@ -251,7 +251,8 @@ class OrdersTab extends StatelessWidget {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: _getStatusColor(order.status).withOpacity(0.15),
+                              color: _getStatusColor(order.status)
+                                  .withOpacity(0.15),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(

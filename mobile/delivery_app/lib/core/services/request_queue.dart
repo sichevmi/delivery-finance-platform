@@ -20,7 +20,8 @@ class RequestQueue {
 
   void add(QueuedRequest request) {
     _queue.add(request);
-    logMessage('📦 Запрос добавлен в очередь: ${request.id}', category: 'QUEUE');
+    logMessage('📦 Запрос добавлен в очередь: ${request.id}',
+        category: 'QUEUE');
     _startProcessing();
   }
 
@@ -48,7 +49,8 @@ class RequestQueue {
         logMessage('✅ Запрос отправлен: ${_queue.first.id}', category: 'QUEUE');
         _queue.removeAt(0);
       } catch (e) {
-        logMessage('❌ Ошибка отправки запроса: ${_queue.first.id} — $e', category: 'QUEUE');
+        logMessage('❌ Ошибка отправки запроса: ${_queue.first.id} — $e',
+            category: 'QUEUE');
         break; // прерываем, попробуем позже
       }
     }

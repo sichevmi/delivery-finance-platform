@@ -101,8 +101,10 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
   void _shareLogs() async {
     try {
       final content = await LoggerService().readLogs();
-      
-      if (content.isEmpty || content == 'Файл логов не найден' || content == 'Логи пусты') {
+
+      if (content.isEmpty ||
+          content == 'Файл логов не найден' ||
+          content == 'Логи пусты') {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Нет данных для отправки'),
@@ -128,13 +130,14 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
               children: [
                 Text(
                   'Всего символов: ${content.length}',
-                  style: const TextStyle(color: Color(0xFF888888), fontSize: 12),
+                  style:
+                      const TextStyle(color: Color(0xFF888888), fontSize: 12),
                 ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: SingleChildScrollView(
                     child: SelectableText(
-                      content.length > 5000 
+                      content.length > 5000
                           ? '${content.substring(0, 5000)}\n\n... (обрезано, полный лог в файле)'
                           : content,
                       style: const TextStyle(
@@ -232,11 +235,15 @@ class _MoreTabState extends ConsumerState<MoreTab> {
         actions: [
           IconButton(
             icon: Icon(
-              _isLoggingEnabled ? Icons.record_voice_over : Icons.record_voice_over_outlined,
+              _isLoggingEnabled
+                  ? Icons.record_voice_over
+                  : Icons.record_voice_over_outlined,
               color: _isLoggingEnabled ? Colors.green : Colors.grey,
             ),
             onPressed: () => _toggleLogging(gpsService),
-            tooltip: _isLoggingEnabled ? 'Остановить логирование' : 'Начать логирование',
+            tooltip: _isLoggingEnabled
+                ? 'Остановить логирование'
+                : 'Начать логирование',
           ),
         ],
       ),
@@ -245,7 +252,6 @@ class _MoreTabState extends ConsumerState<MoreTab> {
         children: [
           _buildUserCard(authState),
           const SizedBox(height: 24),
-
           const Text(
             'Данные',
             style: TextStyle(
@@ -285,7 +291,6 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
           ),
           const SizedBox(height: 24),
-
           const Text(
             'Настройки',
             style: TextStyle(
@@ -299,9 +304,12 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
-              leading: const Icon(Icons.notifications_outlined, color: Color(0xFF6C63FF)),
-              title: const Text('Уведомления', style: TextStyle(color: Colors.white)),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              leading: const Icon(Icons.notifications_outlined,
+                  color: Color(0xFF6C63FF)),
+              title: const Text('Уведомления',
+                  style: TextStyle(color: Colors.white)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -317,9 +325,11 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
-              leading: const Icon(Icons.language_outlined, color: Color(0xFF6C63FF)),
+              leading:
+                  const Icon(Icons.language_outlined, color: Color(0xFF6C63FF)),
               title: const Text('Язык', style: TextStyle(color: Colors.white)),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -331,7 +341,6 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
           ),
           const SizedBox(height: 24),
-
           const Text(
             'Логирование',
             style: TextStyle(
@@ -341,26 +350,32 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
           ),
           const SizedBox(height: 8),
-
           Material(
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
               leading: Icon(
-                _isLoggingEnabled ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                _isLoggingEnabled
+                    ? Icons.pause_circle_outline
+                    : Icons.play_circle_outline,
                 color: const Color(0xFF6C63FF),
               ),
               title: Text(
-                _isLoggingEnabled ? 'Остановить запись GPS' : 'Начать запись GPS',
+                _isLoggingEnabled
+                    ? 'Остановить запись GPS'
+                    : 'Начать запись GPS',
                 style: const TextStyle(color: Colors.white),
               ),
               subtitle: Text(
-                _isLoggingEnabled ? 'Логирование активно' : 'Логирование выключено',
+                _isLoggingEnabled
+                    ? 'Логирование активно'
+                    : 'Логирование выключено',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12),
               ),
               trailing: _isLoggingEnabled
                   ? Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
                         color: Colors.green.withOpacity(0.2),
                         borderRadius: BorderRadius.circular(12),
@@ -379,31 +394,37 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
           ),
           const SizedBox(height: 4),
-
           Material(
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
-              leading: const Icon(Icons.gps_fixed_outlined, color: Color(0xFF6C63FF)),
-              title: const Text('Просмотр GPS логов', style: TextStyle(color: Colors.white)),
-              subtitle: const Text('Открыть файл с логами GPS', style: TextStyle(color: Color(0xFF888888), fontSize: 12)),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              leading: const Icon(Icons.gps_fixed_outlined,
+                  color: Color(0xFF6C63FF)),
+              title: const Text('Просмотр GPS логов',
+                  style: TextStyle(color: Colors.white)),
+              subtitle: const Text('Открыть файл с логами GPS',
+                  style: TextStyle(color: Color(0xFF888888), fontSize: 12)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () => _showGpsLogFile(gpsService),
             ),
           ),
           const SizedBox(height: 4),
-
           Material(
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
               leading: const Icon(Icons.list_alt, color: Color(0xFF6C63FF)),
-              title: const Text('Просмотр всех логов', style: TextStyle(color: Colors.white)),
+              title: const Text('Просмотр всех логов',
+                  style: TextStyle(color: Colors.white)),
               subtitle: Text(
-                kIsWeb ? 'Логи хранятся в памяти' : 'Все логи работы приложения',
+                kIsWeb
+                    ? 'Логи хранятся в памяти'
+                    : 'Все логи работы приложения',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12),
               ),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () {
                 Navigator.push(
                   context,
@@ -413,26 +434,29 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
           ),
           const SizedBox(height: 4),
-
           Material(
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
-              leading: const Icon(Icons.share_outlined, color: Color(0xFF6C63FF)),
-              title: const Text('Отправить логи', style: TextStyle(color: Colors.white)),
-              subtitle: const Text('Отправить логи по почте или в мессенджер', style: TextStyle(color: Color(0xFF888888), fontSize: 12)),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              leading:
+                  const Icon(Icons.share_outlined, color: Color(0xFF6C63FF)),
+              title: const Text('Отправить логи',
+                  style: TextStyle(color: Colors.white)),
+              subtitle: const Text('Отправить логи по почте или в мессенджер',
+                  style: TextStyle(color: Color(0xFF888888), fontSize: 12)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () => _shareLogsFromMore(),
             ),
           ),
           const SizedBox(height: 4),
-
           if (!kIsWeb) ...[
             Material(
               color: const Color(0xFF1E1E1E),
               borderRadius: BorderRadius.circular(8),
               child: ListTile(
-                leading: const Icon(Icons.delete_sweep_outlined, color: Colors.red),
+                leading:
+                    const Icon(Icons.delete_sweep_outlined, color: Colors.red),
                 title: const Text(
                   'Очистить старые логи',
                   style: TextStyle(color: Colors.red),
@@ -447,9 +471,7 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
             const SizedBox(height: 4),
           ],
-
           const SizedBox(height: 24),
-
           const Text(
             'О приложении',
             style: TextStyle(
@@ -464,12 +486,14 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
               leading: const Icon(Icons.info_outline, color: Color(0xFF6C63FF)),
-              title: const Text('Версия 1.0.0', style: TextStyle(color: Colors.white)),
+              title: const Text('Версия 1.0.0',
+                  style: TextStyle(color: Colors.white)),
               subtitle: Text(
                 kIsWeb ? 'Web версия' : 'Mobile версия',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12),
               ),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () {},
             ),
           ),
@@ -478,9 +502,12 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             color: const Color(0xFF1E1E1E),
             borderRadius: BorderRadius.circular(8),
             child: ListTile(
-              leading: const Icon(Icons.privacy_tip_outlined, color: Color(0xFF6C63FF)),
-              title: const Text('Политика конфиденциальности', style: TextStyle(color: Colors.white)),
-              trailing: const Icon(Icons.chevron_right, color: Color(0xFF888888)),
+              leading: const Icon(Icons.privacy_tip_outlined,
+                  color: Color(0xFF6C63FF)),
+              title: const Text('Политика конфиденциальности',
+                  style: TextStyle(color: Colors.white)),
+              trailing:
+                  const Icon(Icons.chevron_right, color: Color(0xFF888888)),
               onTap: () {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
@@ -492,7 +519,6 @@ class _MoreTabState extends ConsumerState<MoreTab> {
             ),
           ),
           const SizedBox(height: 32),
-
           Material(
             color: Colors.transparent,
             borderRadius: BorderRadius.circular(12),
@@ -591,7 +617,8 @@ class _MoreTabState extends ConsumerState<MoreTab> {
           ),
         );
       }
-      logMessage('Ошибка обновления данных: $e', level: LogLevel.error, category: 'UI');
+      logMessage('Ошибка обновления данных: $e',
+          level: LogLevel.error, category: 'UI');
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -663,7 +690,8 @@ class _MoreTabState extends ConsumerState<MoreTab> {
         ),
       );
     } catch (e) {
-      logMessage('Ошибка чтения GPS логов: $e', level: LogLevel.error, category: 'UI');
+      logMessage('Ошибка чтения GPS логов: $e',
+          level: LogLevel.error, category: 'UI');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Ошибка чтения GPS логов: $e'),
@@ -677,8 +705,10 @@ class _MoreTabState extends ConsumerState<MoreTab> {
     try {
       final logger = LoggerService();
       final content = await logger.readLogs();
-      
-      if (content.isEmpty || content == 'Файл логов не найден' || content == 'Логи пусты') {
+
+      if (content.isEmpty ||
+          content == 'Файл логов не найден' ||
+          content == 'Логи пусты') {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Нет данных для отправки'),
@@ -704,13 +734,14 @@ class _MoreTabState extends ConsumerState<MoreTab> {
               children: [
                 Text(
                   'Всего символов: ${content.length}',
-                  style: const TextStyle(color: Color(0xFF888888), fontSize: 12),
+                  style:
+                      const TextStyle(color: Color(0xFF888888), fontSize: 12),
                 ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: SingleChildScrollView(
                     child: SelectableText(
-                      content.length > 5000 
+                      content.length > 5000
                           ? '${content.substring(0, 5000)}\n\n... (обрезано, полный лог в файле)'
                           : content,
                       style: const TextStyle(
@@ -807,7 +838,8 @@ class _MoreTabState extends ConsumerState<MoreTab> {
                   ),
                 );
               } catch (e) {
-                logMessage('Ошибка очистки: $e', level: LogLevel.error, category: 'UI');
+                logMessage('Ошибка очистки: $e',
+                    level: LogLevel.error, category: 'UI');
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                     content: Text('Ошибка очистки: $e'),

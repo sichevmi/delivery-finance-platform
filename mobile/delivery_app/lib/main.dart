@@ -51,8 +51,10 @@ class _DeliveryAppState extends ConsumerState<DeliveryApp> {
   Future<void> _initializeApp() async {
     logMessage('🔐 DeliveryApp: инициализация...', category: 'SYSTEM');
 
-    final hasPermission = await PermissionService.requestLocationPermission(context);
-    logMessage('🔐 DeliveryApp: разрешение = $hasPermission', category: 'SYSTEM');
+    final hasPermission =
+        await PermissionService.requestLocationPermission(context);
+    logMessage('🔐 DeliveryApp: разрешение = $hasPermission',
+        category: 'SYSTEM');
 
     if (!hasPermission) {
       setState(() {
@@ -65,7 +67,8 @@ class _DeliveryAppState extends ConsumerState<DeliveryApp> {
     try {
       final authNotifier = ref.read(authProvider.notifier);
       final isAuthenticated = await authNotifier.autoLogin();
-      logMessage('🔐 DeliveryApp: авторизован = $isAuthenticated', category: 'SYSTEM');
+      logMessage('🔐 DeliveryApp: авторизован = $isAuthenticated',
+          category: 'SYSTEM');
 
       ref.read(gpsInitProvider);
 
@@ -75,7 +78,8 @@ class _DeliveryAppState extends ConsumerState<DeliveryApp> {
         _isLoading = false;
       });
     } catch (e) {
-      logMessage('🔐 DeliveryApp: ошибка: $e', category: 'SYSTEM', level: LogLevel.error);
+      logMessage('🔐 DeliveryApp: ошибка: $e',
+          category: 'SYSTEM', level: LogLevel.error);
       setState(() {
         _hasPermission = true;
         _isAuthenticated = false;
@@ -118,9 +122,14 @@ class _DeliveryAppState extends ConsumerState<DeliveryApp> {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.delivery_dining, size: 80, color: Color(0xFF6C63FF)),
+              const Icon(Icons.delivery_dining,
+                  size: 80, color: Color(0xFF6C63FF)),
               const SizedBox(height: 20),
-              const Text('FinFlow Доставка', style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Colors.white)),
+              const Text('FinFlow Доставка',
+                  style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white)),
               const SizedBox(height: 12),
               const Text(
                 'Для работы приложения требуется доступ к геолокации',
@@ -132,10 +141,14 @@ class _DeliveryAppState extends ConsumerState<DeliveryApp> {
                 onPressed: _initializeApp,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF6C63FF),
-                  padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 32, vertical: 14),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
                 ),
-                child: const Text('Разрешить доступ', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                child: const Text('Разрешить доступ',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
               ),
             ],
           ),

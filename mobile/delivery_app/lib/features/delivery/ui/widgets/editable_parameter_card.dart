@@ -5,7 +5,8 @@ import 'package:delivery_app/features/delivery/ui/widgets/edit_parameter_dialog.
 
 class EditableParameterCard extends StatelessWidget {
   final Parameter parameter;
-  final ValueChanged<String> onValueUpdated; // вызывается при успешном сохранении
+  final ValueChanged<String>
+      onValueUpdated; // вызывается при успешном сохранении
 
   const EditableParameterCard({
     super.key,
@@ -41,7 +42,8 @@ class EditableParameterCard extends StatelessWidget {
               children: [
                 Text(
                   parameter.label,
-                  style: const TextStyle(fontSize: 14, color: Color(0xFF888888)),
+                  style:
+                      const TextStyle(fontSize: 14, color: Color(0xFF888888)),
                 ),
                 Text(
                   '${parameter.value} ${parameter.unit}',
@@ -53,13 +55,15 @@ class EditableParameterCard extends StatelessWidget {
                 ),
                 Text(
                   parameter.description,
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF666666)),
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFF666666)),
                 ),
               ],
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.edit_outlined, size: 20, color: Color(0xFF888888)),
+            icon: const Icon(Icons.edit_outlined,
+                size: 20, color: Color(0xFF888888)),
             onPressed: () => _showEditDialog(context),
           ),
         ],

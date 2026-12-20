@@ -41,7 +41,7 @@ class _X5DirectoryState extends ConsumerState<X5Directory> {
 
   void _updateControllersFromCache() {
     final x5 = _apiService.cache.x5Settings;
-    
+
     final pickupText = x5.pickupPrice.toStringAsFixed(2);
     if (_pickupPriceController.text != pickupText) {
       _pickupPriceController.text = pickupText;
@@ -225,12 +225,20 @@ class _X5DirectoryState extends ConsumerState<X5Directory> {
                 icon: const Icon(Icons.save, color: Color(0xFF6C63FF)),
                 onPressed: () async {
                   setState(() => _isSaving = true);
-                  
+
                   // Сохраняем все параметры
-                  final pickup = double.tryParse(_pickupPriceController.text.replaceAll(',', '.')) ?? 0;
-                  final delivery = double.tryParse(_deliveryPriceController.text.replaceAll(',', '.')) ?? 0;
-                  final perKm = double.tryParse(_perKmPriceController.text.replaceAll(',', '.')) ?? 0;
-                  final perKg = double.tryParse(_perKgPriceController.text.replaceAll(',', '.')) ?? 0;
+                  final pickup = double.tryParse(
+                          _pickupPriceController.text.replaceAll(',', '.')) ??
+                      0;
+                  final delivery = double.tryParse(
+                          _deliveryPriceController.text.replaceAll(',', '.')) ??
+                      0;
+                  final perKm = double.tryParse(
+                          _perKmPriceController.text.replaceAll(',', '.')) ??
+                      0;
+                  final perKg = double.tryParse(
+                          _perKgPriceController.text.replaceAll(',', '.')) ??
+                      0;
 
                   try {
                     await _apiService.apiClient.updateX5Settings({
@@ -257,9 +265,10 @@ class _X5DirectoryState extends ConsumerState<X5Directory> {
                         ),
                       );
                     }
-                    logMessage('Ошибка сохранения X5: $e', level: LogLevel.error);
+                    logMessage('Ошибка сохранения X5: $e',
+                        level: LogLevel.error);
                   }
-                  
+
                   setState(() => _isSaving = false);
                 },
               ),

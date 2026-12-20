@@ -51,15 +51,17 @@ class DailyStats {
     );
   }
 
-  double get totalDistance => _roundToTwo(totalPaidDistance + totalIdleDistance);
-  double get avgDistancePerOrder => ordersCount > 0 ? _roundToTwo(totalPaidDistance / ordersCount) : 0.0;
-  double get avgCheck => ordersCount > 0 ? _roundToTwo(totalIncome / ordersCount) : 0.0;
+  double get totalDistance =>
+      _roundToTwo(totalPaidDistance + totalIdleDistance);
+  double get avgDistancePerOrder =>
+      ordersCount > 0 ? _roundToTwo(totalPaidDistance / ordersCount) : 0.0;
+  double get avgCheck =>
+      ordersCount > 0 ? _roundToTwo(totalIncome / ordersCount) : 0.0;
 
   Duration get avgTimePerOrder {
     if (ordersCount == 0) return Duration.zero;
     return Duration(
-      milliseconds: (totalOrderTime.inMilliseconds / ordersCount).round()
-    );
+        milliseconds: (totalOrderTime.inMilliseconds / ordersCount).round());
   }
 
   String formatDuration(Duration duration) {
@@ -99,7 +101,7 @@ class DailyStatsNotifier extends StateNotifier<DailyStats> {
 
   DailyStatsNotifier(this._ref) : super(DailyStats()) {
     _loadStats();
-    
+
     // ===== ВАЖНО: Слушаем изменения shiftProvider =====
     _ref.listen(shiftProvider, (previous, next) {
       _loadStats();
@@ -115,7 +117,8 @@ class DailyStatsNotifier extends StateNotifier<DailyStats> {
       }
     } catch (e) {
       if (!_isDisposed) {
-        logMessage('❌ [STATS] Ошибка загрузки: $e', category: 'STATS', level: LogLevel.error);
+        logMessage('❌ [STATS] Ошибка загрузки: $e',
+            category: 'STATS', level: LogLevel.error);
       }
     }
   }
@@ -129,7 +132,8 @@ class DailyStatsNotifier extends StateNotifier<DailyStats> {
       }
     } catch (e) {
       if (!_isDisposed) {
-        logMessage('❌ [STATS] Ошибка обновления: $e', category: 'STATS', level: LogLevel.error);
+        logMessage('❌ [STATS] Ошибка обновления: $e',
+            category: 'STATS', level: LogLevel.error);
       }
     }
   }
@@ -141,7 +145,8 @@ class DailyStatsNotifier extends StateNotifier<DailyStats> {
   }
 }
 
-final dailyStatsProvider = StateNotifierProvider<DailyStatsNotifier, DailyStats>((ref) {
+final dailyStatsProvider =
+    StateNotifierProvider<DailyStatsNotifier, DailyStats>((ref) {
   return DailyStatsNotifier(ref);
 });
 
@@ -165,12 +170,12 @@ Future<DailyStats> _calculateDailyStats(Ref ref) async {
   double netProfit = shiftState.netProfit;
   Duration totalOrderTime = shiftState.totalOrderTime;
   double totalIdleDistance = shiftState.totalIdleDistance;
-  
+
   // ===== ВРЕМЯ РАБОТЫ И ПРОСТОЯ =====
   Duration totalWorkTime = shiftState.currentWorkTime;
   Duration totalIdleTime = shiftState.currentIdleTime;
   Duration totalOrderTimeFinal = shiftState.currentOrderTime;
-  
+
   // ===== ОКРУГЛЯЕМ =====
   final roundToTwo = DailyStats._roundToTwo;
 

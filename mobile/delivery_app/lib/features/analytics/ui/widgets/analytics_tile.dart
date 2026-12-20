@@ -70,7 +70,8 @@ class AnalyticsTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
                     color: const Color(0xFF6C63FF).withOpacity(0.15),
                     borderRadius: BorderRadius.circular(10),
@@ -86,7 +87,8 @@ class AnalyticsTile extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 4),
-                const Icon(Icons.chevron_right, color: Color(0xFF888888), size: 18),
+                const Icon(Icons.chevron_right,
+                    color: Color(0xFF888888), size: 18),
               ],
             ),
           ],

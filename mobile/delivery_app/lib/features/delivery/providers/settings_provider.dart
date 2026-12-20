@@ -60,7 +60,8 @@ class SettingsState {
   }
 }
 
-final settingsProvider = StateNotifierProvider<SettingsNotifier, SettingsState>((ref) {
+final settingsProvider =
+    StateNotifierProvider<SettingsNotifier, SettingsState>((ref) {
   return SettingsNotifier(ref);
 });
 
@@ -116,18 +117,28 @@ class SettingsNotifier extends StateNotifier<SettingsState> {
       state = state.copyWith(isSynced: true);
       logMessage('✅ Настройки сохранены на сервере', category: 'SETTINGS');
     } catch (e) {
-      logMessage('❌ Ошибка сохранения настроек: $e', category: 'SETTINGS', level: LogLevel.error);
+      logMessage('❌ Ошибка сохранения настроек: $e',
+          category: 'SETTINGS', level: LogLevel.error);
       state = state.copyWith(isSynced: false);
     }
   }
 
-  void updateFuelConsumption(double value) => state = state.copyWith(fuelConsumption: value, isSynced: false);
-  void updateFuelPrice(double value) => state = state.copyWith(fuelPrice: value, isSynced: false);
-  void updateRepairCost(double value) => state = state.copyWith(repairCost: value, isSynced: false);
-  void updateAdditionalCosts(double value) => state = state.copyWith(additionalCosts: value, isSynced: false);
-  void updateReceivingFee(double value) => state = state.copyWith(receivingFee: value, isSynced: false);
-  void updateDeliveryFee(double value) => state = state.copyWith(deliveryFee: value, isSynced: false);
-  void updatePricePerKg(double value) => state = state.copyWith(pricePerKg: value, isSynced: false);
-  void updatePricePerKm(double value) => state = state.copyWith(pricePerKm: value, isSynced: false);
-  void updateBaseCoefficient(double value) => state = state.copyWith(baseCoefficient: value, isSynced: false);
+  void updateFuelConsumption(double value) =>
+      state = state.copyWith(fuelConsumption: value, isSynced: false);
+  void updateFuelPrice(double value) =>
+      state = state.copyWith(fuelPrice: value, isSynced: false);
+  void updateRepairCost(double value) =>
+      state = state.copyWith(repairCost: value, isSynced: false);
+  void updateAdditionalCosts(double value) =>
+      state = state.copyWith(additionalCosts: value, isSynced: false);
+  void updateReceivingFee(double value) =>
+      state = state.copyWith(receivingFee: value, isSynced: false);
+  void updateDeliveryFee(double value) =>
+      state = state.copyWith(deliveryFee: value, isSynced: false);
+  void updatePricePerKg(double value) =>
+      state = state.copyWith(pricePerKg: value, isSynced: false);
+  void updatePricePerKm(double value) =>
+      state = state.copyWith(pricePerKm: value, isSynced: false);
+  void updateBaseCoefficient(double value) =>
+      state = state.copyWith(baseCoefficient: value, isSynced: false);
 }

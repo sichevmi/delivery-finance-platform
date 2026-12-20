@@ -6,15 +6,16 @@ import 'package:geolocator/geolocator.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
-typedef DistanceUpdateCallback = void Function(double deltaDistance, bool isPaid);
+typedef DistanceUpdateCallback = void Function(
+    double deltaDistance, bool isPaid);
 
 class GpsService {
   static GpsService? _instance;
-  
+
   GpsService._internal() {
     logMessage('🟢 GpsService: создан экземпляр ${hashCode}', category: 'GPS');
   }
-  
+
   factory GpsService() {
     _instance ??= GpsService._internal();
     return _instance!;
@@ -30,7 +31,7 @@ class GpsService {
 
   static const double _minDistance = 0.1;
   static const double _maxJump = 100.0;
-  
+
   double get _maxAccuracy {
     if (kIsWeb) {
       return 1000.0;
@@ -48,7 +49,8 @@ class GpsService {
   Stream<double> get distanceStream => _distanceStreamController.stream;
 
   void setOnDistanceUpdate(DistanceUpdateCallback callback) {
-    logMessage('🟢 GpsService.setOnDistanceUpdate: колбэк установлен', category: 'GPS');
+    logMessage('🟢 GpsService.setOnDistanceUpdate: колбэк установлен',
+        category: 'GPS');
     _onDistanceUpdate = callback;
   }
 
@@ -63,11 +65,12 @@ class GpsService {
       _logBuffer += '========================\n\n';
       return;
     }
-    
+
     if (_isLoggingEnabled) return;
     _isLoggingEnabled = true;
     _logBuffer = '';
-    _logBuffer += '=== GPS LOG (minDistance=${_minDistance}m, maxAccuracy=${_maxAccuracy}m) ===\n';
+    _logBuffer +=
+        '=== GPS LOG (minDistance=${_minDistance}m, maxAccuracy=${_maxAccuracy}m) ===\n';
     _logBuffer += 'Timestamp: ${DateTime.now()}\n';
     _logBuffer += '========================\n\n';
     logMessage('📁 GPS logging started', category: 'GPS');
@@ -95,7 +98,7 @@ class GpsService {
 
   Future<void> _saveLogToFile() async {
     if (kIsWeb) return;
-    
+
     try {
       final directory = await getApplicationDocumentsDirectory();
       final file = File('${directory.path}/gps_log_final.txt');
@@ -103,7 +106,8 @@ class GpsService {
       await file.writeAsString(_logBuffer);
       logMessage('📁 Log saved to: ${file.path}', category: 'GPS');
     } catch (e) {
-      logMessage('❌ Failed to save log: $e', category: 'GPS', level: LogLevel.error);
+      logMessage('❌ Failed to save log: $e',
+          category: 'GPS', level: LogLevel.error);
     }
   }
 
@@ -128,54 +132,63 @@ class GpsService {
   // ===== ОСНОВНЫЕ МЕТОДЫ GPS =====
 
   void startTracking() {
-  logMessage('🟢 [GPS] startTracking() called on instance ${hashCode}', category: 'GPS');
-  
-  if (_isTracking) {
-    logMessage('🟡 [GPS] already tracking', category: 'GPS');
-    return;
+    logMessage('🟢 [GPS] startTracking() called on instance ${hashCode}',
+        category: 'GPS');
+
+    if (_isTracking) {
+      logMessage('🟡 [GPS] already tracking', category: 'GPS');
+      return;
+    }
+
+    _isTracking = true;
+    _isPaused = false;
+    _totalDistance = 0.0;
+    _lastPosition = null;
+
+    const settings = LocationSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 0,
+    );
+
+    logMessage('🟢 [GPS] подписываемся на поток позиции', category: 'GPS');
+
+    _positionSubscription = Geolocator.getPositionStream(
+      locationSettings: settings,
+    ).listen(
+      (Position position) {
+        logMessage(
+            '📍 [GPS] Получена позиция: lat=${position.latitude}, lon=${position.longitude}, acc=${position.accuracy}m',
+            category: 'GPS');
+        _onPositionUpdate(position);
+      },
+      onError: (error) {
+        logMessage('🔴 [GPS] Ошибка: $error',
+            category: 'GPS', level: LogLevel.error);
+      },
+      cancelOnError: false,
+    );
+
+    logMessage('🟢 [GPS] поток запущен', category: 'GPS');
   }
-  
-  _isTracking = true;
-  _isPaused = false;
-  _totalDistance = 0.0;
-  _lastPosition = null;
-
-  const settings = LocationSettings(
-    accuracy: LocationAccuracy.bestForNavigation,
-    distanceFilter: 0,
-  );
-
-  logMessage('🟢 [GPS] подписываемся на поток позиции', category: 'GPS');
-  
-  _positionSubscription = Geolocator.getPositionStream(
-    locationSettings: settings,
-  ).listen(
-    (Position position) {
-      logMessage('📍 [GPS] Получена позиция: lat=${position.latitude}, lon=${position.longitude}, acc=${position.accuracy}m', category: 'GPS');
-      _onPositionUpdate(position);
-    },
-    onError: (error) {
-      logMessage('🔴 [GPS] Ошибка: $error', category: 'GPS', level: LogLevel.error);
-    },
-    cancelOnError: false,
-  );
-  
-  logMessage('🟢 [GPS] поток запущен', category: 'GPS');
-}
 
   void _onPositionUpdate(Position position) {
     if (!_isTracking || _isPaused) return;
 
     final now = DateTime.now();
     if (now.difference(position.timestamp).inSeconds > 30) {
-      logMessage('⚠️ Position too old (${now.difference(position.timestamp).inSeconds}s), ignoring', category: 'GPS');
+      logMessage(
+          '⚠️ Position too old (${now.difference(position.timestamp).inSeconds}s), ignoring',
+          category: 'GPS');
       return;
     }
 
-    logMessage('📍 GPS: lat: ${position.latitude}, lon: ${position.longitude}, acc: ${position.accuracy}m', category: 'GPS');
+    logMessage(
+        '📍 GPS: lat: ${position.latitude}, lon: ${position.longitude}, acc: ${position.accuracy}m',
+        category: 'GPS');
 
     if (position.accuracy > _maxAccuracy) {
-      logMessage('⚠️ Accuracy too poor (${position.accuracy}m), ignoring', category: 'GPS');
+      logMessage('⚠️ Accuracy too poor (${position.accuracy}m), ignoring',
+          category: 'GPS');
       return;
     }
 
@@ -191,22 +204,28 @@ class GpsService {
       position.latitude,
       position.longitude,
     );
-    logMessage('📏 Raw distance: ${distance.toStringAsFixed(2)}m', category: 'GPS');
+    logMessage('📏 Raw distance: ${distance.toStringAsFixed(2)}m',
+        category: 'GPS');
 
     if (distance < _minDistance) {
-      logMessage('📏 Too small (< ${_minDistance}m), ignoring', category: 'GPS');
+      logMessage('📏 Too small (< ${_minDistance}m), ignoring',
+          category: 'GPS');
       return;
     }
 
     if (distance > _maxJump) {
-      logMessage('⚠️ Jump > ${_maxJump}m (${distance.toStringAsFixed(2)}m), ignoring', category: 'GPS');
+      logMessage(
+          '⚠️ Jump > ${_maxJump}m (${distance.toStringAsFixed(2)}m), ignoring',
+          category: 'GPS');
       return;
     }
 
     final deltaKm = distance / 1000;
     _totalDistance += deltaKm;
-    
-    logMessage('✅ ACCEPTED ${distance.toStringAsFixed(2)}m (${deltaKm.toStringAsFixed(4)} km), total: ${_totalDistance.toStringAsFixed(4)} km', category: 'GPS');
+
+    logMessage(
+        '✅ ACCEPTED ${distance.toStringAsFixed(2)}m (${deltaKm.toStringAsFixed(4)} km), total: ${_totalDistance.toStringAsFixed(4)} km',
+        category: 'GPS');
     _distanceStreamController.add(_totalDistance);
     _lastPosition = position;
 
@@ -214,7 +233,8 @@ class GpsService {
       logMessage('🔄 Вызываем колбэк с deltaKm=$deltaKm', category: 'GPS');
       _onDistanceUpdate?.call(deltaKm, true);
     } else {
-      logMessage('⚠️ _onDistanceUpdate == null, колбэк не вызван', category: 'GPS');
+      logMessage('⚠️ _onDistanceUpdate == null, колбэк не вызван',
+          category: 'GPS');
     }
   }
 
@@ -229,7 +249,8 @@ class GpsService {
   }
 
   void stopTracking() {
-    logMessage('🛑 GPS: stopTracking() on instance ${hashCode}', category: 'GPS');
+    logMessage('🛑 GPS: stopTracking() on instance ${hashCode}',
+        category: 'GPS');
     _isTracking = false;
     _isPaused = false;
     _positionSubscription?.cancel();

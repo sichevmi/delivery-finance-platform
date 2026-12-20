@@ -18,12 +18,12 @@ class PricingConfig {
   });
 
   factory PricingConfig.defaults() => PricingConfig(
-    receivingFee: 50.0,
-    deliveryFee: 100.0,
-    pricePerKg: 5.0,
-    pricePerKm: 10.0,
-    baseCoefficient: 1.0,
-  );
+        receivingFee: 50.0,
+        deliveryFee: 100.0,
+        pricePerKg: 5.0,
+        pricePerKm: 10.0,
+        baseCoefficient: 1.0,
+      );
 
   factory PricingConfig.fromJson(Map<String, dynamic> json) {
     return PricingConfig(

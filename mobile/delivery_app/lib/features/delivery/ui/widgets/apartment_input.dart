@@ -48,12 +48,14 @@ class _ApartmentInputState extends State<ApartmentInput> {
 
   @override
   Widget build(BuildContext context) {
-    final isApartmentValid = _controller.text.trim().isNotEmpty || _isPrivateHouse;
+    final isApartmentValid =
+        _controller.text.trim().isNotEmpty || _isPrivateHouse;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Введите номер квартиры', style: TextStyle(fontSize: 14, color: Colors.white)),
+        const Text('Введите номер квартиры',
+            style: TextStyle(fontSize: 14, color: Colors.white)),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -78,18 +80,27 @@ class _ApartmentInputState extends State<ApartmentInput> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('Квартира', style: TextStyle(fontSize: 11, color: Color(0xFF888888))),
+                          const Text('Квартира',
+                              style: TextStyle(
+                                  fontSize: 11, color: Color(0xFF888888))),
                           TextField(
                             controller: _controller,
                             enabled: !_isPrivateHouse,
                             keyboardType: TextInputType.number,
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white),
                             decoration: InputDecoration(
                               border: InputBorder.none,
                               isDense: true,
-                              hintText: _isPrivateHouse ? 'Частный дом' : 'Введите номер',
+                              hintText: _isPrivateHouse
+                                  ? 'Частный дом'
+                                  : 'Введите номер',
                               hintStyle: TextStyle(
-                                color: _isPrivateHouse ? const Color(0xFF888888) : const Color(0xFF666666),
+                                color: _isPrivateHouse
+                                    ? const Color(0xFF888888)
+                                    : const Color(0xFF666666),
                                 fontSize: 14,
                               ),
                             ),
@@ -118,10 +129,14 @@ class _ApartmentInputState extends State<ApartmentInput> {
                           },
                           activeColor: const Color(0xFF6C63FF),
                           side: BorderSide(
-                            color: _isPrivateHouse ? const Color(0xFF6C63FF) : const Color(0xFF666666),
+                            color: _isPrivateHouse
+                                ? const Color(0xFF6C63FF)
+                                : const Color(0xFF666666),
                           ),
                         ),
-                        const Text('Частный дом', style: TextStyle(fontSize: 12, color: Color(0xFF888888))),
+                        const Text('Частный дом',
+                            style: TextStyle(
+                                fontSize: 12, color: Color(0xFF888888))),
                       ],
                     ),
                   ],

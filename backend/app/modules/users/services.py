@@ -31,9 +31,9 @@ def create_user(db: Session, user_data: UserCreate) -> User:
     logger.info(f"📝 Creating user: {user_data.email}")
     hashed = get_password_hash(user_data.password)
     db_user = User(
-        email=user_data.email, 
+        email=user_data.email,
         hashed_password=hashed,
-        name=user_data.name if hasattr(user_data, 'name') else None
+        name=user_data.name if hasattr(user_data, "name") else None,
     )
     db.add(db_user)
     db.commit()
@@ -71,7 +71,7 @@ def create_tokens_for_user(user: User, db: Session) -> dict:
 
 def refresh_access_token(db: Session, refresh_token: str) -> str:
     logger.info("🔄 Refreshing access token")
-    
+
     # Проверяем refresh token
     try:
         payload = jwt.decode(

@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:delivery_app/logger.dart';
 
 class Parameter {
-  final String id;            // уникальный ключ (для будущей работы с БД)
+  final String id; // уникальный ключ (для будущей работы с БД)
   final IconData icon;
   final String label;
-  final String value;         // значение без единицы измерения
-  final String unit;          // единица измерения (отображается отдельно)
+  final String value; // значение без единицы измерения
+  final String unit; // единица измерения (отображается отдельно)
   final String description;
   final Color iconColor;
 

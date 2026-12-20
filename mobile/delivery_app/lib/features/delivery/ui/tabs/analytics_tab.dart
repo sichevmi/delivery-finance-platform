@@ -35,7 +35,8 @@ class _AnalyticsTabState extends ConsumerState<AnalyticsTab> {
             period: AnalyticsPeriod.month,
             month: tile.startDate!.month,
           );
-    } else if (currentPeriod == AnalyticsPeriod.month && tile.startDate != null) {
+    } else if (currentPeriod == AnalyticsPeriod.month &&
+        tile.startDate != null) {
       ref.read(analyticsProvider.notifier).load(
             period: AnalyticsPeriod.day,
             month: tile.startDate!.month,
@@ -80,9 +81,8 @@ class _AnalyticsTabState extends ConsumerState<AnalyticsTab> {
                             style: const TextStyle(color: Colors.red)),
                         const SizedBox(height: 12),
                         ElevatedButton(
-                          onPressed: () => ref
-                              .read(analyticsProvider.notifier)
-                              .refresh(),
+                          onPressed: () =>
+                              ref.read(analyticsProvider.notifier).refresh(),
                           child: const Text('Повторить'),
                         ),
                       ],
@@ -116,14 +116,16 @@ class _AnalyticsTabState extends ConsumerState<AnalyticsTab> {
                               ),
                             if (state.period != AnalyticsPeriod.day)
                               const SizedBox(height: 16),
-                            ...state.data!.periodTiles.map((tile) => AnalyticsTile(
-                                  title: tile.title,
-                                  profit: tile.profit,
-                                  ordersCount: tile.ordersCount,
-                                  serviceName: tile.serviceName,
-                                  deliveriesCount: tile.deliveriesCount,
-                                  onTap: () => _onTileTap(tile, state.period),
-                                )),
+                            ...state.data!.periodTiles
+                                .map((tile) => AnalyticsTile(
+                                      title: tile.title,
+                                      profit: tile.profit,
+                                      ordersCount: tile.ordersCount,
+                                      serviceName: tile.serviceName,
+                                      deliveriesCount: tile.deliveriesCount,
+                                      onTap: () =>
+                                          _onTileTap(tile, state.period),
+                                    )),
                           ],
                         ),
                       ),

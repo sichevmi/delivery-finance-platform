@@ -37,7 +37,7 @@ final dioProvider = Provider<Dio>((ref) {
             );
             final newToken = response.data['access_token'];
             await storage.updateAccessToken(newToken);
-            
+
             // Повторяем оригинальный запрос с новым токеном
             error.requestOptions.headers['Authorization'] = 'Bearer $newToken';
             final retryResponse = await dio.fetch(error.requestOptions);

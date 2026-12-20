@@ -2,7 +2,12 @@ import 'package:flutter/material.dart';
 
 class SegmentProgress extends StatelessWidget {
   final int currentSegment;
-  final List<String> segments = const ['В магазин', 'Получение', 'К клиенту', 'Выдача'];
+  final List<String> segments = const [
+    'В магазин',
+    'Получение',
+    'К клиенту',
+    'Выдача'
+  ];
 
   const SegmentProgress({super.key, required this.currentSegment});
 
@@ -21,7 +26,9 @@ class SegmentProgress extends StatelessWidget {
                     child: Container(
                       height: 2,
                       decoration: BoxDecoration(
-                        color: isCompleted || isActive ? const Color(0xFF6C63FF) : const Color(0xFF2C2C2C),
+                        color: isCompleted || isActive
+                            ? const Color(0xFF6C63FF)
+                            : const Color(0xFF2C2C2C),
                       ),
                     ),
                   ),
@@ -49,7 +56,9 @@ class SegmentProgress extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.bold,
-                          color: isActive || isCompleted ? Colors.white : const Color(0xFF888888),
+                          color: isActive || isCompleted
+                              ? Colors.white
+                              : const Color(0xFF888888),
                         ),
                       ),
                     ),
@@ -59,8 +68,11 @@ class SegmentProgress extends StatelessWidget {
                     segments[index],
                     style: TextStyle(
                       fontSize: 10,
-                      color: isActive || isCompleted ? Colors.white : const Color(0xFF888888),
-                      fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+                      color: isActive || isCompleted
+                          ? Colors.white
+                          : const Color(0xFF888888),
+                      fontWeight:
+                          isActive ? FontWeight.w600 : FontWeight.normal,
                     ),
                   ),
                 ],

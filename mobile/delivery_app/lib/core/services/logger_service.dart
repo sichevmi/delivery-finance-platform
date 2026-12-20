@@ -71,7 +71,8 @@ class LoggerService {
         await logDir.create(recursive: true);
       }
 
-      final fileName = 'app_log_${DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19)}.txt';
+      final fileName =
+          'app_log_${DateTime.now().toIso8601String().replaceAll(':', '-').substring(0, 19)}.txt';
       _logFile = File('${logDir.path}/$fileName');
       _sink = _logFile!.openWrite(mode: FileMode.append);
       _isInitialized = true;
@@ -172,14 +173,15 @@ class LoggerService {
       final directory = await getApplicationDocumentsDirectory();
       final logDir = Directory('${directory.path}/logs');
       if (!await logDir.exists()) return [];
-      
+
       final List<File> files = [];
       await for (final entity in logDir.list()) {
         if (entity is File) {
           files.add(entity);
         }
       }
-      files.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+      files.sort(
+          (a, b) => b.statSync().modified.compareTo(a.statSync().modified));
       return files;
     } catch (e) {
       return [];
@@ -197,7 +199,8 @@ class LoggerService {
         subject: 'Логи приложения',
       );
     } catch (e) {
-      log('Ошибка отправки логов: $e', level: LogLevel.error, category: 'LOGGER');
+      log('Ошибка отправки логов: $e',
+          level: LogLevel.error, category: 'LOGGER');
       rethrow;
     }
   }
@@ -210,9 +213,11 @@ class LoggerService {
       for (int i = keepCount; i < files.length; i++) {
         await files[i].delete();
       }
-      log('🧹 Удалено старых логов: ${files.length - keepCount}', category: 'LOGGER');
+      log('🧹 Удалено старых логов: ${files.length - keepCount}',
+          category: 'LOGGER');
     } catch (e) {
-      log('Ошибка очистки логов: $e', level: LogLevel.error, category: 'LOGGER');
+      log('Ошибка очистки логов: $e',
+          level: LogLevel.error, category: 'LOGGER');
     }
   }
 

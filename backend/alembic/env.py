@@ -5,7 +5,9 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).parent.parent))
 
 import os
+
 from dotenv import load_dotenv
+
 
 # Загружаем .env файл
 def load_env():
@@ -23,83 +25,87 @@ def load_env():
         return
     load_dotenv()
 
+
 load_env()
 
-from app.core.database import Base
-from app.core.config import settings
+from logging.config import fileConfig
 
 from alembic import context
+from app.core.config import settings
+from app.core.database import Base
 from sqlalchemy import engine_from_config, pool
-from logging.config import fileConfig
 
 config = context.config
 
-config.set_main_option('sqlalchemy.url', settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Импортируем модели
-from app.modules.deliveries.models import Shift, Order, Delivery
-from app.modules.users.models import User, RefreshToken
+from app.modules.deliveries.models import Delivery, Order, Shift
+from app.modules.users.models import RefreshToken, User
 
 # Список таблиц, которые НЕ нужно трогать (PostGIS и т.д.)
 EXCLUDE_TABLES = [
-    'spatial_ref_sys',
-    'geography_columns',
-    'geometry_columns',
-    'topology',
-    'layer',
-    'topology_id_seq',
-    'loader_platform',
-    'loader_variables',
-    'loader_lookuptables',
-    'geocode_settings',
-    'geocode_settings_default',
-    'pagc_lex',
-    'pagc_gaz',
-    'pagc_rules',
-    'zip_lookup',
-    'zip_lookup_base',
-    'zip_lookup_all',
-    'zip_state',
-    'zip_state_loc',
-    'state_lookup',
-    'county_lookup',
-    'countysub_lookup',
-    'place_lookup',
-    'direction_lookup',
-    'street_type_lookup',
-    'secondary_unit_lookup',
-    'addr',
-    'addrfeat',
-    'edges',
-    'faces',
-    'featnames',
-    'place',
-    'county',
-    'state',
-    'cousub',
-    'tabblock',
-    'tabblock20',
-    'bg',
-    'tract',
-    'zcta5',
-    'shifts_temp',  # если есть временные таблицы
+    "spatial_ref_sys",
+    "geography_columns",
+    "geometry_columns",
+    "topology",
+    "layer",
+    "topology_id_seq",
+    "loader_platform",
+    "loader_variables",
+    "loader_lookuptables",
+    "geocode_settings",
+    "geocode_settings_default",
+    "pagc_lex",
+    "pagc_gaz",
+    "pagc_rules",
+    "zip_lookup",
+    "zip_lookup_base",
+    "zip_lookup_all",
+    "zip_state",
+    "zip_state_loc",
+    "state_lookup",
+    "county_lookup",
+    "countysub_lookup",
+    "place_lookup",
+    "direction_lookup",
+    "street_type_lookup",
+    "secondary_unit_lookup",
+    "addr",
+    "addrfeat",
+    "edges",
+    "faces",
+    "featnames",
+    "place",
+    "county",
+    "state",
+    "cousub",
+    "tabblock",
+    "tabblock20",
+    "bg",
+    "tract",
+    "zcta5",
+    "shifts_temp",  # если есть временные таблицы
 ]
+
 
 def include_object(object, name, type_, reflected, compare_to):
     """Исключаем PostGIS таблицы из миграций"""
     if type_ == "table" and name in EXCLUDE_TABLES:
         return False
     # Исключаем PostGIS индексы и последовательности
-    if type_ == "index" and name.startswith('idx_tiger_'):
+    if type_ == "index" and name.startswith("idx_tiger_"):
         return False
-    if type_ == "index" and name.startswith('tiger_'):
+    if type_ == "index" and name.startswith("tiger_"):
         return False
     return True
 
+
 target_metadata = Base.metadata
+
 
 def run_migrations_offline():
     url = config.get_main_option("sqlalchemy.url")
@@ -112,6 +118,7 @@ def run_migrations_offline():
     )
     with context.begin_transaction():
         context.run_migrations()
+
 
 def run_migrations_online():
     connectable = engine_from_config(
@@ -127,6 +134,7 @@ def run_migrations_online():
         )
         with context.begin_transaction():
             context.run_migrations()
+
 
 if context.is_offline_mode():
     run_migrations_offline()
