@@ -21,7 +21,7 @@ dependencies:
 
   # ===== GPS & LOCATION =====
   geolocator: ^13.0.0
-  permission_handler: ^10.2.0
+  permission_handler: ^11.3.1
   flutter_foreground_task: ^8.17.0
   device_info_plus: ^11.2.2
   shared_preferences: ^2.2.2
