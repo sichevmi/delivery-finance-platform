@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:delivery_app/logger.dart';
 import 'package:delivery_app/core/services/api_service.dart';
 import 'package:delivery_app/features/delivery/providers/gps_provider.dart';
+import 'package:delivery_app/features/delivery/domain/shift_totals.dart';
 import 'package:delivery_app/features/delivery/providers/settings_provider.dart';
 import 'package:delivery_app/features/delivery/services/gps_service.dart';
 import 'package:delivery_app/features/delivery/models/shift.dart';
@@ -783,17 +784,20 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     final settings = _ref.read(settingsProvider);
     final fuelCostPerKm = (settings.fuelConsumption / 100) * settings.fuelPrice;
     final costPerKm = fuelCostPerKm + settings.repairCost;
-    final idleCost = _roundToTwo(distance * costPerKm);
+    final idleCost = distance * costPerKm;
 
-    final newTotalIdleDistance =
-        _roundToTwo(state.totalIdleDistance + distance);
-    final newTotalExpenses = _roundToTwo(state.totalExpenses + idleCost);
-    final newNetProfit = _roundToTwo(state.totalIncome - newTotalExpenses);
+    final update = ShiftTotals.addIdleDistance(
+      totalIdleDistance: state.totalIdleDistance,
+      totalExpenses: state.totalExpenses,
+      totalIncome: state.totalIncome,
+      distanceKm: distance,
+      costPerKm: costPerKm,
+    );
 
     state = state.copyWith(
-      totalIdleDistance: newTotalIdleDistance,
-      totalExpenses: newTotalExpenses,
-      netProfit: newNetProfit,
+      totalIdleDistance: update.totalIdleDistance,
+      totalExpenses: update.totalExpenses,
+      netProfit: update.netProfit,
     );
 
     _syncShiftToServer();

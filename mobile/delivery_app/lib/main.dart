@@ -9,11 +9,11 @@ import 'package:delivery_app/features/delivery/providers/gps_provider.dart';
 import 'package:delivery_app/logger.dart';
 
 void main() async {
-  await LoggerService().init();
-  logMessage('🚀 Приложение запущено', category: 'SYSTEM');
-
   WidgetsFlutterBinding.ensureInitialized();
   logMessage('✅ Flutter инициализирован', category: 'SYSTEM');
+
+  await LoggerService().init();
+  logMessage('🚀 Приложение запущено', category: 'SYSTEM');
 
   final container = ProviderContainer();
   logMessage('✅ Контейнер создан', category: 'SYSTEM');

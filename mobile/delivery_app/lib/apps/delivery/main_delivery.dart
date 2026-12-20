@@ -1,29 +1,9 @@
-import 'package:flutter/material.dart';
-import 'package:delivery_app/logger.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:delivery_app/logger.dart';
-import 'package:delivery_app/core/theme/app_theme.dart';
-import 'package:delivery_app/features/auth/ui/screens/login_screen.dart';
-import 'package:delivery_app/features/delivery/ui/screens/home_screen.dart';
+// Точка входа для сборки APK из CI
+// (.github/workflows/build-apk.yml: -t lib/apps/delivery/main_delivery.dart).
+//
+// Делегирует в основную точку входа `lib/main.dart`, чтобы инициализация
+// (логгер, разрешения геолокации, GPS, контейнер провайдеров) была одинаковой
+// для всех способов запуска приложения.
+import 'package:delivery_app/main.dart' as app;
 
-void main() {
-  runApp(const ProviderScope(child: DeliveryApp()));
-}
-
-class DeliveryApp extends StatelessWidget {
-  const DeliveryApp({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'FinFlow Delivery',
-      theme: AppTheme.dark,
-      debugShowCheckedModeBanner: false,
-      initialRoute: '/',
-      routes: {
-        '/': (context) => const LoginScreen(),
-        '/home': (context) => const HomeScreen(),
-      },
-    );
-  }
-}
+void main() => app.main();
