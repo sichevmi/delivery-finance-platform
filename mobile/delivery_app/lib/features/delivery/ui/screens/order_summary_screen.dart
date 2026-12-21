@@ -86,12 +86,6 @@ class OrderSummaryScreen extends ConsumerWidget {
         );
 
     // ===== РАСЧЁТ РАСХОДОВ (по фактическому пробегу) =====
-    final fuelCostPerKm = TripFinance.fuelCostPerKm(
-      fuelConsumption: settings.fuelConsumption,
-      fuelPrice: settings.fuelPrice,
-    );
-    final totalFuelCost = totalActualDistance * fuelCostPerKm;
-    final totalRepairCost = totalActualDistance * settings.repairCost;
     final totalExpenses = totalExpensesOverride ??
         TripFinance.distanceExpenses(
           distance: totalActualDistance,
@@ -261,52 +255,6 @@ class OrderSummaryScreen extends ConsumerWidget {
                       child: _buildDeliveryCard(d, deliveryCost),
                     );
                   }).toList(),
-
-                  // Дополнительная информация о расходах
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF1E1E1E),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFF2C2C2C)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '📊 Детали расчёта',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        _buildDetailRow('Фактический пробег (расходы)',
-                            '${totalActualDistance.toStringAsFixed(2)} км'),
-                        _buildDetailRow('Платный пробег (доход)',
-                            '${totalPaidDistance.toStringAsFixed(2)} км'),
-                        _buildDetailRow('Стоимость бензина на 1 км',
-                            '${fuelCostPerKm.toStringAsFixed(4)} руб.'),
-                        _buildDetailRow('Стоимость ремонта на 1 км',
-                            '${settings.repairCost.toStringAsFixed(2)} руб.'),
-                        const Divider(color: Color(0xFF2C2C2C), height: 12),
-                        _buildDetailRow('Расход на бензин',
-                            '${totalFuelCost.toStringAsFixed(0)} руб.',
-                            bold: true),
-                        _buildDetailRow('Расход на ремонт',
-                            '${totalRepairCost.toStringAsFixed(0)} руб.',
-                            bold: true),
-                        _buildDetailRow(
-                          'Итого расходы',
-                          '${totalExpenses.toStringAsFixed(0)} руб.',
-                          bold: true,
-                          color: Colors.orange,
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -497,24 +445,6 @@ class OrderSummaryScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  d.clientAddress,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  softWrap: true,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'кв. ${d.apartment}',
-                  style: const TextStyle(
-                    color: Color(0xFF888888),
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(height: 4),
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -575,34 +505,6 @@ class OrderSummaryScreen extends ConsumerWidget {
             style: TextStyle(
               fontSize: size,
               color: const Color(0xFF888888),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDetailRow(String label, String value,
-      {bool bold = false, Color? color}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: const Color(0xFF888888),
-              fontSize: bold ? 13 : 12,
-              fontWeight: bold ? FontWeight.w500 : FontWeight.normal,
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              color: color ?? Colors.white,
-              fontSize: bold ? 14 : 13,
-              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
             ),
           ),
         ],

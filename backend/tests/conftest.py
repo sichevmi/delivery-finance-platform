@@ -186,7 +186,6 @@ def make_shift(db_session):
             net_profit=0.0,
             duration_seconds=0,
             total_order_time_seconds=0,
-            is_synced=True,
             created_at=now,
             updated_at=now,
         )
@@ -220,7 +219,6 @@ def make_order(db_session):
             total_time_seconds=0,
             shop_address="",
             status="completed",
-            is_synced=True,
             created_at=now,
             updated_at=now,
         )
@@ -244,8 +242,6 @@ def make_delivery(db_session):
         defaults = dict(
             order_id=order_id,
             number=1,
-            client_address="ул. Тестовая, 1",
-            apartment="1",
             weight=1.0,
             time_to_shop=60,
             distance_to_shop=1.0,
@@ -255,7 +251,6 @@ def make_delivery(db_session):
             time_delivery=30,
             tip=0.0,
             status="completed",
-            is_synced=True,
             created_at=now,
             updated_at=now,
         )

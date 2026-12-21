@@ -1,37 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/weight_input.dart';
-import 'package:delivery_app/features/delivery/ui/widgets/apartment_input.dart';
 
 class SegmentContent extends StatelessWidget {
   final int currentSegment;
   final double? weight;
   final bool isWeightValid;
-  final String? apartment;
-  final bool isApartmentValid;
-  final bool isPrivateHouse;
   final String? shopAddress;
   final bool showManualShopInput;
   final bool isShopAddressManual;
   final String? manualShopAddress;
-  final String? clientAddress;
-  final bool showManualClientInput;
-  final bool isClientAddressManual;
-  final String? manualClientAddress;
   final double tip;
 
   // ===== ДОБАВЛЯЕМ КОНТРОЛЛЕРЫ =====
   final TextEditingController? shopAddressController;
-  final TextEditingController? clientAddressController;
 
   final ValueChanged<double> onWeightChanged;
-  final ValueChanged<String> onApartmentChanged;
-  final ValueChanged<bool> onPrivateHouseChanged;
   final VoidCallback onRetryGeocode;
   final ValueChanged<String> onManualShopAddressChanged;
   final VoidCallback onManualShopAddressConfirm;
-  final VoidCallback onRetryClientGeocode;
-  final ValueChanged<String> onManualClientAddressChanged;
-  final VoidCallback onManualClientAddressConfirm;
   final ValueChanged<double> onTipChanged;
 
   // ===== ДОБАВЛЯЕМ КОЛБЭК ВОЗВРАТА =====
@@ -42,31 +28,18 @@ class SegmentContent extends StatelessWidget {
     required this.currentSegment,
     this.weight,
     required this.isWeightValid,
-    this.apartment,
-    required this.isApartmentValid,
-    required this.isPrivateHouse,
     this.shopAddress,
     required this.showManualShopInput,
     required this.isShopAddressManual,
     this.manualShopAddress,
-    this.clientAddress,
-    required this.showManualClientInput,
-    required this.isClientAddressManual,
-    this.manualClientAddress,
     required this.tip,
 
     // ===== ДОБАВЛЯЕМ КОНТРОЛЛЕРЫ =====
     this.shopAddressController,
-    this.clientAddressController,
     required this.onWeightChanged,
-    required this.onApartmentChanged,
-    required this.onPrivateHouseChanged,
     required this.onRetryGeocode,
     required this.onManualShopAddressChanged,
     required this.onManualShopAddressConfirm,
-    required this.onRetryClientGeocode,
-    required this.onManualClientAddressChanged,
-    required this.onManualClientAddressConfirm,
     required this.onTipChanged,
 
     // ===== ДОБАВЛЯЕМ КОЛБЭК ВОЗВРАТА =====
@@ -135,67 +108,11 @@ class SegmentContent extends StatelessWidget {
         );
 
       case 2:
-        if (showManualClientInput) {
-          return _AddressInput(
-            title: 'Адрес клиента не определён. Введите адрес вручную:',
-            hintText: 'Введите полный адрес клиента',
-            manualAddress: manualClientAddress,
-            controller: clientAddressController,
-            onChanged: onManualClientAddressChanged,
-            onRetry: onRetryClientGeocode,
-            onConfirm: onManualClientAddressConfirm,
-          );
-        }
-        if (clientAddress != null && clientAddress != 'Адрес не определён') {
-          return _AddressSuccess(
-            label: 'Пробег до клиента (платный)',
-            address: clientAddress!,
-          );
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Пробег до клиента (платный)',
-              style: TextStyle(fontSize: 14, color: Colors.white),
-            ),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: const Color(0xFF1E1E1E),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFF2C2C2C)),
-              ),
-              child: const Row(
-                children: [
-                  Icon(Icons.gps_not_fixed, color: Color(0xFF888888), size: 20),
-                  SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Нажмите "Выдать бандероль", чтобы определить адрес клиента',
-                      style: TextStyle(
-                        color: Color(0xFF888888),
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        );
+        return const SizedBox.shrink();
 
       case 3:
         return Column(
           children: [
-            ApartmentInput(
-              initialApartment: apartment ?? '',
-              initialIsPrivateHouse: isPrivateHouse,
-              onApartmentChanged: onApartmentChanged,
-              onPrivateHouseChanged: onPrivateHouseChanged,
-            ),
-            const SizedBox(height: 12),
             _TipInput(
               tip: tip,
               onTipChanged: onTipChanged,

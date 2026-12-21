@@ -4,8 +4,6 @@ class ActionButtons extends StatelessWidget {
   final int currentSegment;
   final int deliveryNumber;
   final bool isWeightValid;
-  final bool isApartmentValid;
-  final bool isPrivateHouse;
   final VoidCallback onMainAction;
 
   const ActionButtons({
@@ -13,8 +11,6 @@ class ActionButtons extends StatelessWidget {
     required this.currentSegment,
     required this.deliveryNumber,
     required this.isWeightValid,
-    required this.isApartmentValid,
-    required this.isPrivateHouse,
     required this.onMainAction,
   });
 
@@ -40,7 +36,7 @@ class ActionButtons extends StatelessWidget {
         break;
       case 3:
         mainButtonText = 'Завершить доставку$deliveryLabel';
-        isMainEnabled = isPrivateHouse || isApartmentValid;
+        isMainEnabled = true;
         break;
     }
 

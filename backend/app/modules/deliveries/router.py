@@ -124,15 +124,11 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "totalTimeSeconds": order.total_time_seconds,
                     "shopAddress": order.shop_address,
                     "status": order.status,
-                    "isSynced": order.is_synced,
                     "createdAt": order.created_at.isoformat() if order.created_at else None,
                     "deliveries": [
                         {
                             "id": d.id,
-                            "localId": d.local_id,
                             "number": d.number,
-                            "clientAddress": d.client_address,
-                            "apartment": d.apartment,
                             "weight": d.weight,
                             "timeToShop": d.time_to_shop,
                             "distanceToShop": d.distance_to_shop,
@@ -143,7 +139,6 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                             "timeDelivery": d.time_delivery,
                             "tip": d.tip or 0.0,
                             "status": d.status,
-                            "isSynced": d.is_synced,
                         }
                         for d in deliveries
                     ],
@@ -170,7 +165,6 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
             shifts_data.append(
                 {
                     "id": s.id,
-                    "localId": s.local_id,
                     "startTime": s.start_time,
                     "endTime": s.end_time,
                     "durationSeconds": duration,
@@ -182,7 +176,6 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "totalExpenses": s.total_expenses or 0.0,
                     "netProfit": s.net_profit or 0.0,
                     "status": s.status,
-                    "isSynced": s.is_synced,
                     "createdAt": s.created_at.isoformat() if s.created_at else None,
                     "totalIdleTimeSeconds": idle_time,
                     "pausedAt": s.paused_at,
@@ -317,8 +310,6 @@ async def start_shift(db: Session = Depends(get_db), current_user=Depends(get_cu
             net_profit=0.0,
             duration_seconds=0,
             total_order_time_seconds=0,
-            is_synced=True,
-            synced_at=now,
             created_at=now,
             updated_at=now,
         )
@@ -573,8 +564,6 @@ async def create_order(
             total_time_seconds=data.get("totalTimeSeconds", 0),
             shop_address=data.get("shopAddress", ""),
             status="active",
-            is_synced=True,
-            synced_at=now,
             created_at=now,
             updated_at=now,
         )
@@ -587,8 +576,6 @@ async def create_order(
             delivery = Delivery(
                 order_id=order.id,
                 number=d_data.get("number", 0),
-                client_address=d_data.get("clientAddress", ""),
-                apartment=d_data.get("apartment", ""),
                 weight=d_data.get("weight", 0.0),
                 time_to_shop=d_data.get("timeToShop", 0),
                 distance_to_shop=d_data.get("distanceToShop", 0.0),
@@ -599,8 +586,6 @@ async def create_order(
                 time_delivery=d_data.get("timeDelivery", 0),
                 tip=d_data.get("tip", 0.0),
                 status="completed",
-                is_synced=True,
-                synced_at=now,
                 created_at=now,
                 updated_at=now,
             )

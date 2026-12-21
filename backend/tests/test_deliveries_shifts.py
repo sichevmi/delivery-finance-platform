@@ -54,7 +54,6 @@ def test_start_shift_creates_paused_shift(client, auth_headers, auth_user, db_se
     assert shift is not None
     assert shift.user_id == auth_user.id
     assert shift.status == "paused"
-    assert shift.is_synced is True
 
 
 def test_start_shift_returns_existing_active_or_paused(client, auth_headers):

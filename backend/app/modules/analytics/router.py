@@ -287,8 +287,6 @@ async def get_order_details(
             {
                 "id": d.id,
                 "number": d.number,
-                "clientAddress": d.client_address,
-                "apartment": d.apartment,
                 "weight": d.weight,
                 "timeToShop": d.time_to_shop,
                 "distanceToShop": d.distance_to_shop,

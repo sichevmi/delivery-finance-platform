@@ -333,8 +333,6 @@ def test_order_details_returns_order_and_deliveries(
     make_delivery(
         order.id,
         number=1,
-        client_address="ул. Клиентская, 10",
-        apartment="42",
         weight=3.5,
         time_to_shop=60,
         distance_to_shop=1.5,
@@ -367,8 +365,6 @@ def test_order_details_returns_order_and_deliveries(
     assert len(data["deliveries"]) == 1
     delivery = data["deliveries"][0]
     assert delivery["number"] == 1
-    assert delivery["clientAddress"] == "ул. Клиентская, 10"
-    assert delivery["apartment"] == "42"
     assert delivery["weight"] == 3.5
     assert delivery["timeToShop"] == 60
     assert delivery["distanceToShop"] == 1.5

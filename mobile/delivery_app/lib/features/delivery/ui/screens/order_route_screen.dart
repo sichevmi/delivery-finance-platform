@@ -31,15 +31,11 @@ class _OrderRouteState {
   final double gpsDistance;
   final double? weight;
   final String? shopAddress;
-  final String? clientAddress;
-  final String? apartment;
-  final bool isPrivateHouse;
   final bool useGps;
   final bool useBypass; // <-- НОВОЕ
   final double paidDistanceInput; // <-- НОВОЕ
   final bool isPaused;
   final bool isWeightValid;
-  final bool isApartmentValid;
   final List<Delivery> completedDeliveries;
   final double totalAllDistance;
   final double totalCost;
@@ -60,10 +56,7 @@ class _OrderRouteState {
   final String? shopAddressForOrder;
   final bool isShopAddressManual;
   final String? manualShopAddress;
-  final bool isClientAddressManual;
-  final String? manualClientAddress;
   final bool showManualShopInput;
-  final bool showManualClientInput;
   final double tip;
 
   _OrderRouteState({
@@ -74,15 +67,11 @@ class _OrderRouteState {
     this.gpsDistance = 0.0,
     this.weight,
     this.shopAddress,
-    this.clientAddress,
-    this.apartment,
-    this.isPrivateHouse = false,
     this.useGps = true,
     this.useBypass = false,
     this.paidDistanceInput = 0.0,
     this.isPaused = false,
     this.isWeightValid = false,
-    this.isApartmentValid = false,
     this.completedDeliveries = const [],
     this.totalAllDistance = 0.0,
     this.totalCost = 0.0,
@@ -103,10 +92,7 @@ class _OrderRouteState {
     this.shopAddressForOrder,
     this.isShopAddressManual = false,
     this.manualShopAddress,
-    this.isClientAddressManual = false,
-    this.manualClientAddress,
     this.showManualShopInput = false,
-    this.showManualClientInput = false,
     this.tip = 0.0,
   });
 
@@ -118,15 +104,11 @@ class _OrderRouteState {
     double? gpsDistance,
     double? weight,
     String? shopAddress,
-    String? clientAddress,
-    String? apartment,
-    bool? isPrivateHouse,
     bool? useGps,
     bool? useBypass,
     double? paidDistanceInput,
     bool? isPaused,
     bool? isWeightValid,
-    bool? isApartmentValid,
     List<Delivery>? completedDeliveries,
     double? totalAllDistance,
     double? totalCost,
@@ -147,10 +129,7 @@ class _OrderRouteState {
     String? shopAddressForOrder,
     bool? isShopAddressManual,
     String? manualShopAddress,
-    bool? isClientAddressManual,
-    String? manualClientAddress,
     bool? showManualShopInput,
-    bool? showManualClientInput,
     double? tip,
   }) {
     return _OrderRouteState(
@@ -161,15 +140,11 @@ class _OrderRouteState {
       gpsDistance: gpsDistance ?? this.gpsDistance,
       weight: weight ?? this.weight,
       shopAddress: shopAddress ?? this.shopAddress,
-      clientAddress: clientAddress ?? this.clientAddress,
-      apartment: apartment ?? this.apartment,
-      isPrivateHouse: isPrivateHouse ?? this.isPrivateHouse,
       useGps: useGps ?? this.useGps,
       useBypass: useBypass ?? this.useBypass,
       paidDistanceInput: paidDistanceInput ?? this.paidDistanceInput,
       isPaused: isPaused ?? this.isPaused,
       isWeightValid: isWeightValid ?? this.isWeightValid,
-      isApartmentValid: isApartmentValid ?? this.isApartmentValid,
       completedDeliveries: completedDeliveries ?? this.completedDeliveries,
       totalAllDistance: totalAllDistance ?? this.totalAllDistance,
       totalCost: totalCost ?? this.totalCost,
@@ -190,12 +165,7 @@ class _OrderRouteState {
       shopAddressForOrder: shopAddressForOrder ?? this.shopAddressForOrder,
       isShopAddressManual: isShopAddressManual ?? this.isShopAddressManual,
       manualShopAddress: manualShopAddress ?? this.manualShopAddress,
-      isClientAddressManual:
-          isClientAddressManual ?? this.isClientAddressManual,
-      manualClientAddress: manualClientAddress ?? this.manualClientAddress,
       showManualShopInput: showManualShopInput ?? this.showManualShopInput,
-      showManualClientInput:
-          showManualClientInput ?? this.showManualClientInput,
       tip: tip ?? this.tip,
     );
   }
@@ -226,8 +196,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   StreamSubscription<double>? _gpsSubscription;
 
   final TextEditingController _shopAddressController = TextEditingController();
-  final TextEditingController _clientAddressController =
-      TextEditingController();
 
   @override
   void initState() {
@@ -257,7 +225,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   void dispose() {
     _gpsSubscription?.cancel();
     _shopAddressController.dispose();
-    _clientAddressController.dispose();
     super.dispose();
   }
 
@@ -414,71 +381,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     _startSegment();
   }
 
-  void _retryClientGeocode() async {
-    if (_isProcessing) return;
-    _isProcessing = true;
-    final pos = await _getCurrentPosition();
-    if (!mounted) {
-      _isProcessing = false;
-      return;
-    }
-    String? addr;
-    if (pos != null) {
-      addr = await GeocoderService.reverseGeocode(
-        pos.latitude,
-        pos.longitude,
-        onLog: (msg) => logMessage(msg, category: 'GEO'),
-      );
-    }
-    final clientAddr = addr ?? 'Адрес не определён';
-    setState(() {
-      _state = _state.copyWith(
-        clientAddress: clientAddr,
-        isClientAddressManual: false,
-        manualClientAddress: null,
-        showManualClientInput: false,
-      );
-      if (clientAddr != 'Адрес не определён') {
-        _state = _state.copyWith(currentSegment: 3);
-        _startSegment();
-      } else {
-        _state = _state.copyWith(showManualClientInput: true);
-      }
-    });
-    _isProcessing = false;
-  }
-
-  void _onManualClientAddressChanged(String value) {
-    setState(() {
-      _state = _state.copyWith(manualClientAddress: value);
-    });
-  }
-
-  void _onManualClientAddressConfirm() {
-    final address = _clientAddressController.text.trim();
-    if (address.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Введите адрес клиента'),
-              backgroundColor: Colors.orange),
-        );
-      }
-      return;
-    }
-    setState(() {
-      _state = _state.copyWith(
-        clientAddress: address,
-        isClientAddressManual: true,
-        manualClientAddress: null,
-        showManualClientInput: false,
-        currentSegment: 3,
-      );
-    });
-    _clientAddressController.clear();
-    _startSegment();
-  }
-
   // ===== ОСНОВНОЕ ДЕЙСТВИЕ =====
 
   Future<void> _handleMainAction() async {
@@ -560,47 +462,17 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           return;
         }
         setState(() {
-          _state = _state.copyWith(
-            clientAddress: 'Адрес клиента будет определён позже',
-            currentSegment: 2,
-          );
+          _state = _state.copyWith(currentSegment: 2);
         });
         _startSegment();
         _isProcessing = false;
         break;
 
       case 2:
-        final posClient = await _getCurrentPosition();
-        if (!mounted) {
-          _isProcessing = false;
-          return;
-        }
-        String? clientAddr;
-        if (posClient != null) {
-          clientAddr = await GeocoderService.reverseGeocode(
-            posClient.latitude,
-            posClient.longitude,
-            onLog: (msg) => logMessage(msg, category: 'GEO'),
-          );
-        }
-        final clientAddress = clientAddr ?? 'Адрес не определён';
-        if (clientAddress == 'Адрес не определён') {
-          setState(() {
-            _state = _state.copyWith(
-              clientAddress: clientAddress,
-              showManualClientInput: true,
-            );
-          });
-        } else {
-          setState(() {
-            _state = _state.copyWith(
-              clientAddress: clientAddress,
-              showManualClientInput: false,
-              currentSegment: 3,
-            );
-          });
-          _startSegment();
-        }
+        setState(() {
+          _state = _state.copyWith(currentSegment: 3);
+        });
+        _startSegment();
         _isProcessing = false;
         break;
 
@@ -640,13 +512,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       return;
     }
 
-    String apartment = _state.apartment?.trim() ?? '';
-    if (!_state.isPrivateHouse && apartment.isEmpty) {
-      _isProcessing = false;
-      return;
-    }
-    if (_state.isPrivateHouse) apartment = 'частный дом (1)';
-
     // ===== ВАЖНО: Фактический и платный пробег =====
     final actualDistance = _state.distanceToClient;
     final paidDistance = _state.useBypass
@@ -659,8 +524,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final delivery = Delivery(
       id: 0,
       number: _state.deliveryNumber,
-      clientAddress: _state.clientAddress ?? 'Неизвестный адрес',
-      apartment: apartment,
       weight: _state.weight ?? 0.0,
       timeToShop: _state.timeToShop,
       distanceToShop: _state.distanceToShop,
@@ -740,25 +603,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     });
   }
 
-  void _updateApartment(String value) {
-    setState(() {
-      _state = _state.copyWith(
-        apartment: value,
-        isApartmentValid: value.trim().isNotEmpty || _state.isPrivateHouse,
-      );
-    });
-  }
-
-  void _togglePrivateHouse(bool value) {
-    setState(() {
-      _state = _state.copyWith(
-        isPrivateHouse: value,
-        apartment: value ? '1' : '',
-        isApartmentValid: value,
-      );
-    });
-  }
-
   void _addDelivery() {
     final alreadyExists = _state.completedDeliveries
         .any((d) => d.number == _state.deliveryNumber);
@@ -766,9 +610,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     List<Delivery> newCompletedDeliveries =
         List.from(_state.completedDeliveries);
 
-    if (!alreadyExists &&
-        _state.clientAddress != null &&
-        _state.clientAddress != 'Адрес клиента будет определён позже') {
+    if (!alreadyExists) {
       final actualDistance = _state.distanceToClient;
       final paidDistance = _state.useBypass
           ? TripFinance.paidDistance(
@@ -779,8 +621,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       final currentDelivery = Delivery(
         id: 0,
         number: _state.deliveryNumber,
-        clientAddress: _state.clientAddress ?? 'Неизвестный адрес',
-        apartment: _state.apartment ?? '',
         weight: _state.weight ?? 0.0,
         timeToShop: _state.timeToShop,
         distanceToShop: _state.distanceToShop,
@@ -802,10 +642,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         deliveryNumber: _state.deliveryNumber + 1,
         currentSegment: 2,
         weight: null,
-        apartment: null,
         isWeightValid: false,
-        isApartmentValid: false,
-        isPrivateHouse: false,
         distance: 0.0,
         gpsDistance: 0.0,
         showSummary: false,
@@ -818,9 +655,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         timeToClient: 0,
         distanceToClient: 0.0,
         timeDelivery: 0,
-        clientAddress: 'Адрес клиента будет определён позже',
         showManualShopInput: false,
-        showManualClientInput: false,
         tip: 0.0,
       );
     });
@@ -927,8 +762,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final cancelDelivery = Delivery(
       id: 0,
       number: 1,
-      clientAddress: 'Заказ отменён',
-      apartment: '',
       weight: 0,
       timeToShop: totalTime,
       distanceToShop: distanceToShop,
@@ -976,8 +809,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           'deliveries': [
             {
               'number': 1,
-              'clientAddress': 'Заказ отменён',
-              'apartment': '',
               'weight': 0,
               'timeToShop': totalTime,
               'distanceToShop': distanceToShop,
@@ -1055,8 +886,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final returnDelivery = Delivery(
       id: 0,
       number: 1,
-      clientAddress: _state.clientAddress ?? 'Возврат в магазин',
-      apartment: '',
       weight: _state.weight ?? 0,
       timeToShop: _state.timeToShop,
       distanceToShop: distanceToShop,
@@ -1111,8 +940,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             'deliveries': [
               {
                 'number': 1,
-                'clientAddress': _state.clientAddress ?? 'Возврат в магазин',
-                'apartment': '',
                 'weight': _state.weight ?? 0,
                 'timeToShop': _state.timeToShop,
                 'distanceToShop': distanceToShop,
@@ -1219,8 +1046,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             'deliveries': _state.completedDeliveries
                 .map((d) => {
                       'number': d.number,
-                      'clientAddress': d.clientAddress,
-                      'apartment': d.apartment,
                       'weight': d.weight,
                       'timeToShop': d.timeToShop,
                       'distanceToShop': d.distanceToShop,
@@ -1370,7 +1195,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               weight: _state.weight,
               distance: _state.distance,
               shopAddress: _state.shopAddress,
-              clientAddress: _state.clientAddress,
             ),
             const SizedBox(height: 10),
             GpsControl(
@@ -1395,30 +1219,17 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               currentSegment: _state.currentSegment,
               weight: _state.weight,
               isWeightValid: _state.isWeightValid,
-              apartment: _state.apartment,
-              isApartmentValid: _state.isApartmentValid,
-              isPrivateHouse: _state.isPrivateHouse,
               shopAddress: _state.shopAddress,
               showManualShopInput: _state.showManualShopInput,
               isShopAddressManual: _state.isShopAddressManual,
               manualShopAddress: _state.manualShopAddress,
-              clientAddress: _state.clientAddress,
-              showManualClientInput: _state.showManualClientInput,
-              isClientAddressManual: _state.isClientAddressManual,
-              manualClientAddress: _state.manualClientAddress,
               tip: _state.tip,
               shopAddressController: _shopAddressController,
-              clientAddressController: _clientAddressController,
               onReturnToShop: () => _handleReturnToShop(),
               onWeightChanged: _updateWeight,
-              onApartmentChanged: _updateApartment,
-              onPrivateHouseChanged: _togglePrivateHouse,
               onRetryGeocode: _retryGeocode,
               onManualShopAddressChanged: _onManualShopAddressChanged,
               onManualShopAddressConfirm: _onManualShopAddressConfirm,
-              onRetryClientGeocode: _retryClientGeocode,
-              onManualClientAddressChanged: _onManualClientAddressChanged,
-              onManualClientAddressConfirm: _onManualClientAddressConfirm,
               onTipChanged: _updateTip,
             ),
             const SizedBox(height: 20),
@@ -1426,8 +1237,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               currentSegment: _state.currentSegment,
               deliveryNumber: _state.deliveryNumber,
               isWeightValid: _state.isWeightValid,
-              isApartmentValid: _state.isApartmentValid,
-              isPrivateHouse: _state.isPrivateHouse,
               onMainAction: _handleMainAction,
             ),
           ],

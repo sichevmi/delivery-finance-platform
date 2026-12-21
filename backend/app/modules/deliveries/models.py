@@ -9,7 +9,6 @@ class Shift(Base):
     __tablename__ = "shifts"
 
     id = Column(Integer, primary_key=True, index=True)
-    local_id = Column(Integer, nullable=True)
     user_id = Column(Integer, nullable=True)
 
     start_time = Column(String, nullable=True)
@@ -26,8 +25,6 @@ class Shift(Base):
     net_profit = Column(Float, default=0)
     status = Column(String, default="active")
 
-    is_synced = Column(Boolean, default=False)
-    synced_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -53,8 +50,6 @@ class Order(Base):
     shop_address = Column(String(500), nullable=True)
     status = Column(String, default="active")
 
-    is_synced = Column(Boolean, default=False)
-    synced_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -66,12 +61,9 @@ class Delivery(Base):
     __tablename__ = "deliveries"
 
     id = Column(Integer, primary_key=True, index=True)
-    local_id = Column(Integer, nullable=True)
     order_id = Column(Integer, ForeignKey("orders.id"), nullable=True)
 
     number = Column(Integer, default=0)
-    client_address = Column(String, nullable=True)
-    apartment = Column(String, nullable=True)
     weight = Column(Float, default=0)
     time_to_shop = Column(Integer, default=0)
     distance_to_shop = Column(Float, default=0)
@@ -85,8 +77,6 @@ class Delivery(Base):
     tip = Column(Float, default=0.0)
     status = Column(String, default="active")
 
-    is_synced = Column(Boolean, default=False)
-    synced_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

@@ -20,8 +20,6 @@ Delivery _delivery({double? paidDistanceToClient}) {
   return Delivery(
     id: 0,
     number: 1,
-    clientAddress: 'ул. Клиентская, 10',
-    apartment: '42',
     weight: 2.0,
     timeToShop: 60,
     distanceToShop: 2.0,
@@ -66,14 +64,11 @@ void main() {
     expect(find.text('5.00 км'), findsOneWidget);
     expect(find.text('по системе заказчика: 11.00 км'), findsOneWidget);
 
-    // Детали расчёта: раздельные строки факт/платный
-    expect(find.text('Фактический пробег (расходы)'), findsOneWidget);
-    expect(find.text('Платный пробег (доход)'), findsOneWidget);
-    expect(find.text('7.00 км'), findsAtLeastNWidgets(1));
+    // Виджет «Детали расчёта» удалён
+    expect(find.text('📊 Детали расчёта'), findsNothing);
 
     // Итоги
     expect(find.text('695 руб.'), findsOneWidget);
-    expect(find.text('49 руб.'), findsOneWidget);
     expect(find.text('646 руб.'), findsOneWidget);
     // Стоимость доставки посчитана по платному пробегу: 150 + 11*25 = 425
     expect(find.text('425 руб.'), findsOneWidget);
@@ -102,14 +97,11 @@ void main() {
     );
 
     // Без объезда платный пробег = фактический (5 км)
-    expect(find.text('Платный пробег (доход)'), findsOneWidget);
     expect(find.text('5.00 км'), findsAtLeastNWidgets(1));
     expect(find.text('по системе заказчика: 11.00 км'), findsNothing);
 
     // Стоимость доставки: 150 + 5*25 = 275
     expect(find.text('275 руб.'), findsOneWidget);
-    // Расходы считаются внутри экрана: 7 км * 7 ₽/км = 49 ₽
-    expect(find.text('49 руб.'), findsOneWidget);
     // Прибыль: 545 − 49 = 496
     expect(find.text('496 руб.'), findsOneWidget);
   });

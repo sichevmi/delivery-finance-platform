@@ -10,7 +10,6 @@ class OrderCard extends ConsumerWidget {
   final double? weight;
   final double distance;
   final String? shopAddress;
-  final String? clientAddress;
 
   const OrderCard({
     super.key,
@@ -21,7 +20,6 @@ class OrderCard extends ConsumerWidget {
     this.weight,
     this.distance = 0.0,
     this.shopAddress,
-    this.clientAddress,
   });
 
   @override
@@ -77,8 +75,6 @@ class OrderCard extends ConsumerWidget {
           const SizedBox(height: 6),
           if (shopAddress != null)
             _buildInfoLine(Icons.storefront, 'Магазин', shopAddress!),
-          if (clientAddress != null && currentSegment >= 2)
-            _buildInfoLine(Icons.location_on, 'Клиент', clientAddress!),
           if (weight != null)
             _buildInfoLine(Icons.fitness_center, 'Вес',
                 '${weight!.toStringAsFixed(1)} кг'),

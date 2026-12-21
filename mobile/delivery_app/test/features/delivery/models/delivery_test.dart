@@ -5,8 +5,6 @@ Delivery _delivery({double? paidDistanceToClient}) {
   return Delivery(
     id: 0,
     number: 1,
-    clientAddress: 'ул. Клиентская, 10',
-    apartment: '42',
     weight: 2.0,
     timeToShop: 60,
     distanceToShop: 2.0,
@@ -38,8 +36,6 @@ void main() {
       final delivery = Delivery.fromJson({
         'id': 1,
         'number': 2,
-        'clientAddress': 'ул. Клиентская, 10',
-        'apartment': '42',
         'weight': 2.0,
         'timeToShop': 60,
         'distanceToShop': 2.0,

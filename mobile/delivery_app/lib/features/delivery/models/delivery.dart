@@ -1,8 +1,6 @@
 class Delivery {
   final int id;
   final int number;
-  final String clientAddress;
-  final String apartment;
   final double weight;
   final int timeToShop;
   final double distanceToShop;
@@ -17,8 +15,6 @@ class Delivery {
   Delivery({
     required this.id,
     required this.number,
-    required this.clientAddress,
-    required this.apartment,
     required this.weight,
     required this.timeToShop,
     required this.distanceToShop,
@@ -34,8 +30,6 @@ class Delivery {
   Delivery copyWith({
     int? id,
     int? number,
-    String? clientAddress,
-    String? apartment,
     double? weight,
     int? timeToShop,
     double? distanceToShop,
@@ -50,8 +44,6 @@ class Delivery {
     return Delivery(
       id: id ?? this.id,
       number: number ?? this.number,
-      clientAddress: clientAddress ?? this.clientAddress,
-      apartment: apartment ?? this.apartment,
       weight: weight ?? this.weight,
       timeToShop: timeToShop ?? this.timeToShop,
       distanceToShop: distanceToShop ?? this.distanceToShop,
@@ -69,8 +61,6 @@ class Delivery {
     return Delivery(
       id: json['id'] ?? 0,
       number: json['number'] ?? 0,
-      clientAddress: json['clientAddress'] ?? '',
-      apartment: json['apartment'] ?? '',
       weight: ((json['weight'] ?? 0.0) as num).toDouble(),
       timeToShop: json['timeToShop'] ?? 0,
       distanceToShop: ((json['distanceToShop'] ?? 0.0) as num).toDouble(),
@@ -89,8 +79,6 @@ class Delivery {
     return {
       'id': id,
       'number': number,
-      'clientAddress': clientAddress,
-      'apartment': apartment,
       'weight': weight,
       'timeToShop': timeToShop,
       'distanceToShop': distanceToShop,

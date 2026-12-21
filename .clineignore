@@ -19,3 +19,33 @@ yarn.lock
 secrets/
 *.pem
 credentials*
+
+# Flutter ephemeral / plugin symlinks
+**/ephemeral/
+**/.plugin_symlinks/
+**/flutter/ephemeral/
+**/flutter/ephemeral.plugin_symlinks/
+
+# Flutter build artifacts
+**/build/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+
+# Android/Gradle
+**/.gradle/
+**/android/.gradle/
+**/android/build/
+
+# Linux/Windows/macOS runner build
+**/linux/flutter/ephemeral/
+**/windows/flutter/ephemeral/
+**/macos/Flutter/ephemeral/
+
+mobile/delivery_app/linux/
+mobile/delivery_app/windows/
+mobile/delivery_app/macos/
+
+**/.pytest_cache/
+**/htmlcov/
+**/__pycache__/

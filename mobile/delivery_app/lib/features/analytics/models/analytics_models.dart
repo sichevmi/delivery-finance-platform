@@ -175,8 +175,6 @@ class OrderDetails {
 class OrderDeliveryItem {
   final int? id;
   final int? number;
-  final String? clientAddress;
-  final String? apartment;
   final double? weight;
   final int? timeToShop;
   final double? distanceToShop;
@@ -191,8 +189,6 @@ class OrderDeliveryItem {
   OrderDeliveryItem({
     this.id,
     this.number,
-    this.clientAddress,
-    this.apartment,
     this.weight,
     this.timeToShop,
     this.distanceToShop,
@@ -209,8 +205,6 @@ class OrderDeliveryItem {
       OrderDeliveryItem(
         id: json['id'] as int?,
         number: json['number'] as int?,
-        clientAddress: json['clientAddress'] as String?,
-        apartment: json['apartment'] as String?,
         weight: (json['weight'] as num?)?.toDouble(),
         timeToShop: json['timeToShop'] as int?,
         distanceToShop: (json['distanceToShop'] as num?)?.toDouble(),

@@ -137,12 +137,6 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             ),
           ),
           const SizedBox(height: 4),
-          if (d.clientAddress != null)
-            Text('Адрес: ${d.clientAddress}',
-                style: const TextStyle(color: Color(0xFF888888), fontSize: 12)),
-          if (d.apartment != null)
-            Text('Кв: ${d.apartment}',
-                style: const TextStyle(color: Color(0xFF888888), fontSize: 12)),
           if (d.weight != null)
             Text('Вес: ${d.weight} кг',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12)),

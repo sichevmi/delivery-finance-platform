@@ -98,15 +98,12 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     assert order is not None
     assert order.user_id == auth_user.id
     assert order.shift_id == shift_id
-    assert order.is_synced is True
     assert order.status == "active"
 
     deliveries = db_session.query(Delivery).filter(Delivery.order_id == order.id).all()
     assert len(deliveries) == 2
     by_number = {d.number: d for d in deliveries}
     first = by_number[1]
-    assert first.client_address == "ул. Клиентская, 10"
-    assert first.apartment == "42"
     assert first.weight == 3.5
     assert first.time_to_shop == 60
     assert first.distance_to_shop == 1.5
@@ -117,7 +114,6 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     assert first.time_delivery == 30
     assert first.tip == 100.0
     assert first.status == "completed"
-    assert first.is_synced is True
 
     # Платный пробег не передан — остаётся NULL (обычный режим)
     second = by_number[2]

@@ -64,8 +64,6 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     make_delivery(
         order.id,
         number=1,
-        client_address="ул. Клиентская, 10",
-        apartment="42",
         weight=3.5,
         time_to_shop=60,
         distance_to_shop=1.5,
@@ -128,8 +126,6 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert len(o["deliveries"]) == 1
     d = o["deliveries"][0]
     assert d["number"] == 1
-    assert d["clientAddress"] == "ул. Клиентская, 10"
-    assert d["apartment"] == "42"
     assert d["weight"] == 3.5
     assert d["timeToShop"] == 60
     assert d["distanceToShop"] == 1.5

@@ -29,8 +29,6 @@ OrderDetails _details({double? paidDistanceToClient}) {
       OrderDeliveryItem(
         id: 1,
         number: 1,
-        clientAddress: 'ул. Клиентская, 10',
-        apartment: '42',
         weight: 2.0,
         distanceToShop: 2.0,
         distanceToClient: 5.0,
@@ -50,7 +48,8 @@ Widget _buildScreen(OrderDetails details) {
 }
 
 void main() {
-  testWidgets('детали заказа показывают фактический и платный пробег до клиента',
+  testWidgets(
+      'детали заказа показывают фактический и платный пробег до клиента',
       (tester) async {
     await tester.pumpWidget(
       _buildScreen(_details(paidDistanceToClient: 11.0)),
