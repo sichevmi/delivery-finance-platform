@@ -17,10 +17,10 @@ MONTH_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Ию
 
 
 def _order_duration_seconds(order: Order) -> int:
-    """Длительность заказа: end_at - start_at, иначе legacy total_time_seconds."""
+    """Длительность заказа: end_at - start_at (0, если таймстампы не заполнены)."""
     if order.start_at and order.end_at:
         return max(0, int((order.end_at - order.start_at).total_seconds()))
-    return order.total_time_seconds or 0
+    return 0
 
 
 def _month_bounds(year: int, month: int):
@@ -228,10 +228,10 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
         db.query(Order)
         .filter(
             Order.user_id == user_id,
-            Order.created_at >= start,
-            Order.created_at < end,
+            Order.start_at >= start,
+            Order.start_at < end,
         )
-        .order_by(Order.created_at.desc())
+        .order_by(Order.start_at.desc())
         .all()
     )
 
@@ -246,8 +246,8 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
                 "serviceName": o.service_name or "Заказ",
                 "profit": round(o.total_income or 0.0, 2),
                 "deliveriesCount": deliveries_count,
-                "startDate": o.created_at.isoformat() if o.created_at else None,
-                "endDate": o.created_at.isoformat() if o.created_at else None,
+                "startDate": o.start_at.isoformat() if o.start_at else None,
+                "endDate": o.end_at.isoformat() if o.end_at else None,
             }
         )
 
@@ -289,7 +289,6 @@ async def get_order_details(
         "totalTimeSeconds": _order_duration_seconds(order),
         "shopAddress": order.shop_address,
         "status": order.status,
-        "createdAt": order.created_at.isoformat() if order.created_at else None,
         "startAt": order.start_at.isoformat() if order.start_at else None,
         "endAt": order.end_at.isoformat() if order.end_at else None,
         "deliveries": [
@@ -297,13 +296,9 @@ async def get_order_details(
                 "id": d.id,
                 "number": d.number,
                 "weight": d.weight,
-                "timeToShop": d.time_to_shop,
                 "distanceToShop": d.distance_to_shop,
-                "timeReceiving": d.time_receiving,
-                "timeToClient": d.time_to_client,
                 "distanceToClient": d.distance_to_client,
                 "paidDistanceToClient": d.paid_distance_to_client,
-                "timeDelivery": d.time_delivery,
                 "tip": d.tip,
                 "status": d.status,
                 "startAt": d.start_at.isoformat() if d.start_at else None,

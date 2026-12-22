@@ -2,13 +2,9 @@ class Delivery {
   final int id;
   final int number;
   final double weight;
-  final int timeToShop;
   final double distanceToShop;
-  final int timeReceiving;
-  final int timeToClient;
   final double distanceToClient; // фактический (для расходов)
   final double? paidDistanceToClient; // платный (для дохода)
-  final int timeDelivery;
   final double tip;
   final String status;
   final DateTime? startAt;
@@ -18,13 +14,9 @@ class Delivery {
     required this.id,
     required this.number,
     required this.weight,
-    required this.timeToShop,
     required this.distanceToShop,
-    required this.timeReceiving,
-    required this.timeToClient,
     required this.distanceToClient,
     this.paidDistanceToClient,
-    required this.timeDelivery,
     this.tip = 0.0,
     this.status = 'active',
     this.startAt,
@@ -35,13 +27,9 @@ class Delivery {
     int? id,
     int? number,
     double? weight,
-    int? timeToShop,
     double? distanceToShop,
-    int? timeReceiving,
-    int? timeToClient,
     double? distanceToClient,
     double? paidDistanceToClient,
-    int? timeDelivery,
     double? tip,
     String? status,
     DateTime? startAt,
@@ -51,13 +39,9 @@ class Delivery {
       id: id ?? this.id,
       number: number ?? this.number,
       weight: weight ?? this.weight,
-      timeToShop: timeToShop ?? this.timeToShop,
       distanceToShop: distanceToShop ?? this.distanceToShop,
-      timeReceiving: timeReceiving ?? this.timeReceiving,
-      timeToClient: timeToClient ?? this.timeToClient,
       distanceToClient: distanceToClient ?? this.distanceToClient,
       paidDistanceToClient: paidDistanceToClient ?? this.paidDistanceToClient,
-      timeDelivery: timeDelivery ?? this.timeDelivery,
       tip: tip ?? this.tip,
       status: status ?? this.status,
       startAt: startAt ?? this.startAt,
@@ -70,15 +54,11 @@ class Delivery {
       id: json['id'] ?? 0,
       number: json['number'] ?? 0,
       weight: ((json['weight'] ?? 0.0) as num).toDouble(),
-      timeToShop: json['timeToShop'] ?? 0,
       distanceToShop: ((json['distanceToShop'] ?? 0.0) as num).toDouble(),
-      timeReceiving: json['timeReceiving'] ?? 0,
-      timeToClient: json['timeToClient'] ?? 0,
       distanceToClient: ((json['distanceToClient'] ?? 0.0) as num).toDouble(),
       paidDistanceToClient: json['paidDistanceToClient'] != null
           ? ((json['paidDistanceToClient']) as num).toDouble()
           : null,
-      timeDelivery: json['timeDelivery'] ?? 0,
       tip: ((json['tip'] ?? 0.0) as num).toDouble(),
       status: json['status'] ?? 'active',
       startAt: _parseLocalOrNull(json['startAt']),
@@ -90,13 +70,9 @@ class Delivery {
       'id': id,
       'number': number,
       'weight': weight,
-      'timeToShop': timeToShop,
       'distanceToShop': distanceToShop,
-      'timeReceiving': timeReceiving,
-      'timeToClient': timeToClient,
       'distanceToClient': distanceToClient,
       'paidDistanceToClient': paidDistanceToClient,
-      'timeDelivery': timeDelivery,
       'tip': tip,
       'status': status,
       'startAt': startAt?.toIso8601String(),

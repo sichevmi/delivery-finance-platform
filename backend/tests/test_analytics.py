@@ -260,7 +260,7 @@ def test_analytics_day_tiles_are_orders(
     )
     order1 = make_order(
         auth_user.id,
-        created_at=datetime(2025, 3, 15, 9, 0),
+        start_at=datetime(2025, 3, 15, 9, 0),
         service_name="Самокат",
         total_income=400.0,
     )
@@ -268,13 +268,13 @@ def test_analytics_day_tiles_are_orders(
     make_delivery(order1.id, number=2)
     order2 = make_order(
         auth_user.id,
-        created_at=datetime(2025, 3, 15, 12, 0),
+        start_at=datetime(2025, 3, 15, 12, 0),
         service_name="Купер",
         total_income=600.123,
     )
     # Заказ другого дня, заказ другого пользователя — не попадают
-    make_order(auth_user.id, created_at=datetime(2025, 3, 14, 23, 59), total_income=111.0)
-    make_order(second_user.id, created_at=datetime(2025, 3, 15, 10, 0), total_income=222.0)
+    make_order(auth_user.id, start_at=datetime(2025, 3, 14, 23, 59), total_income=111.0)
+    make_order(second_user.id, start_at=datetime(2025, 3, 15, 10, 0), total_income=222.0)
 
     response = client.get(
         "/api/v1/analytics",
@@ -294,7 +294,7 @@ def test_analytics_day_tiles_are_orders(
 
     tiles = data["periodTiles"]
     assert len(tiles) == 2
-    # Сортировка по createdAt desc
+    # Сортировка по startAt desc
     assert tiles[0]["orderId"] == order2.id
     assert tiles[0]["serviceName"] == "Купер"
     assert tiles[0]["profit"] == 600.12
@@ -325,22 +325,18 @@ def test_order_details_returns_order_and_deliveries(
         total_income=1500.0,
         total_expenses=400.0,
         net_profit=1100.0,
-        total_time_seconds=3600,
         shop_address="ул. Складская, 5",
         status="active",
-        created_at=datetime(2025, 3, 15, 10, 0),
+        start_at=datetime(2025, 3, 15, 9, 0),
+        end_at=datetime(2025, 3, 15, 10, 0),
     )
     make_delivery(
         order.id,
         number=1,
         weight=3.5,
-        time_to_shop=60,
         distance_to_shop=1.5,
-        time_receiving=30,
-        time_to_client=180,
         distance_to_client=2.5,
         paid_distance_to_client=11.0,
-        time_delivery=30,
         tip=100.0,
         status="completed",
     )
@@ -360,21 +356,23 @@ def test_order_details_returns_order_and_deliveries(
     assert data["totalTimeSeconds"] == 3600
     assert data["shopAddress"] == "ул. Складская, 5"
     assert data["status"] == "active"
-    assert data["createdAt"] == "2025-03-15T10:00:00"
+    assert data["startAt"] == "2025-03-15T09:00:00"
+    assert data["endAt"] == "2025-03-15T10:00:00"
+    assert "createdAt" not in data
 
     assert len(data["deliveries"]) == 1
     delivery = data["deliveries"][0]
     assert delivery["number"] == 1
     assert delivery["weight"] == 3.5
-    assert delivery["timeToShop"] == 60
     assert delivery["distanceToShop"] == 1.5
-    assert delivery["timeReceiving"] == 30
-    assert delivery["timeToClient"] == 180
     assert delivery["distanceToClient"] == 2.5
     assert delivery["paidDistanceToClient"] == 11.0
-    assert delivery["timeDelivery"] == 30
     assert delivery["tip"] == 100.0
     assert delivery["status"] == "completed"
+    assert "timeToShop" not in delivery
+    assert "timeReceiving" not in delivery
+    assert "timeToClient" not in delivery
+    assert "timeDelivery" not in delivery
 
 
 def test_order_details_not_found_returns_404(client, auth_headers):
@@ -399,9 +397,7 @@ def test_order_details_uses_start_end_at_for_total_time(
 ):
     order = make_order(
         auth_user.id,
-        total_time_seconds=9999,
         status="completed",
-        created_at=datetime(2026, 1, 10, 10, 0),
         start_at=datetime(2026, 1, 10, 9, 0),
         end_at=datetime(2026, 1, 10, 9, 45),
     )

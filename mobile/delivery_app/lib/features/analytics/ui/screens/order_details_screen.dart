@@ -86,7 +86,8 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
             _row('Статус', o.status ?? '—'),
             _row('Коэффициент', o.coefficient?.toStringAsFixed(2) ?? '—'),
             _row('Магазин', o.shopAddress ?? '—'),
-            _row('Создан', o.createdAt?.toLocal().toString() ?? '—'),
+            _row('Начало', o.startAt?.toLocal().toString() ?? '—'),
+            _row('Завершение', o.endAt?.toLocal().toString() ?? '—'),
           ]),
           const SizedBox(height: 16),
           _section('Финансы', [

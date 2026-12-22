@@ -107,13 +107,9 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     by_number = {d.number: d for d in deliveries}
     first = by_number[1]
     assert first.weight == 3.5
-    assert first.time_to_shop == 60
     assert first.distance_to_shop == 1.5
-    assert first.time_receiving == 30
-    assert first.time_to_client == 180
     assert first.distance_to_client == 2.5
     assert first.paid_distance_to_client == 11.0
-    assert first.time_delivery == 30
     assert first.tip == 100.0
     assert first.status == "completed"
 

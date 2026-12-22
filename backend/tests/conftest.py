@@ -205,7 +205,8 @@ def make_order(db_session):
     from app.modules.deliveries.models import Order
 
     def _make(user_id, **kwargs):
-        now = kwargs.pop("created_at", datetime.utcnow())
+        now = datetime.utcnow()
+        start_at = kwargs.pop("start_at", now)
         defaults = dict(
             user_id=user_id,
             shift_id=kwargs.pop("shift_id", None),
@@ -216,10 +217,10 @@ def make_order(db_session):
             total_income=0.0,
             total_expenses=0.0,
             net_profit=0.0,
-            total_time_seconds=0,
             shop_address="",
             status="completed",
-            created_at=now,
+            start_at=start_at,
+            end_at=kwargs.pop("end_at", start_at),
             updated_at=now,
         )
         defaults.update(kwargs)
@@ -243,15 +244,10 @@ def make_delivery(db_session):
             order_id=order_id,
             number=1,
             weight=1.0,
-            time_to_shop=60,
             distance_to_shop=1.0,
-            time_receiving=30,
-            time_to_client=120,
             distance_to_client=2.0,
-            time_delivery=30,
             tip=0.0,
             status="completed",
-            created_at=now,
             updated_at=now,
         )
         defaults.update(kwargs)

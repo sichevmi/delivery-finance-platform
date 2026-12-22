@@ -6,13 +6,9 @@ Delivery _delivery({double? paidDistanceToClient}) {
     id: 0,
     number: 1,
     weight: 2.0,
-    timeToShop: 60,
     distanceToShop: 2.0,
-    timeReceiving: 30,
-    timeToClient: 180,
     distanceToClient: 5.0,
     paidDistanceToClient: paidDistanceToClient,
-    timeDelivery: 30,
   );
 }
 
@@ -37,13 +33,9 @@ void main() {
         'id': 1,
         'number': 2,
         'weight': 2.0,
-        'timeToShop': 60,
         'distanceToShop': 2.0,
-        'timeReceiving': 30,
-        'timeToClient': 180,
         'distanceToClient': 5.0,
         'paidDistanceToClient': 11.0,
-        'timeDelivery': 30,
       });
 
       expect(delivery.distanceToClient, 5.0);

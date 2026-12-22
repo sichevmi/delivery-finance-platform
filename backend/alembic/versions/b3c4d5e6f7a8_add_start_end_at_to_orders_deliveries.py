@@ -33,7 +33,6 @@ COLUMNS_TO_ADD = {
 }
 
 
-
 def upgrade() -> None:
     conn = op.get_bind()
     inspector = inspect(conn)
@@ -47,7 +46,6 @@ def upgrade() -> None:
     order_indexes = {idx["name"] for idx in inspector.get_indexes("orders")}
     if "ix_orders_start_at" not in order_indexes:
         op.create_index("ix_orders_start_at", "orders", ["start_at"])
-
 
 
 def downgrade() -> None:

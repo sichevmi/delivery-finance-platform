@@ -130,7 +130,8 @@ class OrderDetails {
   final int totalTimeSeconds;
   final String? shopAddress;
   final String? status;
-  final DateTime? createdAt;
+  final DateTime? startAt;
+  final DateTime? endAt;
   final List<OrderDeliveryItem> deliveries;
 
   OrderDetails({
@@ -146,7 +147,8 @@ class OrderDetails {
     required this.totalTimeSeconds,
     this.shopAddress,
     this.status,
-    this.createdAt,
+    this.startAt,
+    this.endAt,
     required this.deliveries,
   });
 
@@ -163,9 +165,9 @@ class OrderDetails {
         totalTimeSeconds: (json['totalTimeSeconds'] ?? 0) as int,
         shopAddress: json['shopAddress'] as String?,
         status: json['status'] as String?,
-        createdAt: json['createdAt'] != null
-            ? DateTime.tryParse(json['createdAt'])
-            : null,
+        startAt:
+            json['startAt'] != null ? DateTime.tryParse(json['startAt']) : null,
+        endAt: json['endAt'] != null ? DateTime.tryParse(json['endAt']) : null,
         deliveries: (json['deliveries'] as List? ?? [])
             .map((e) => OrderDeliveryItem.fromJson(e as Map<String, dynamic>))
             .toList(),
@@ -176,13 +178,9 @@ class OrderDeliveryItem {
   final int? id;
   final int? number;
   final double? weight;
-  final int? timeToShop;
   final double? distanceToShop;
-  final int? timeReceiving;
-  final int? timeToClient;
   final double? distanceToClient;
   final double? paidDistanceToClient;
-  final int? timeDelivery;
   final double? tip;
   final String? status;
 
@@ -190,13 +188,9 @@ class OrderDeliveryItem {
     this.id,
     this.number,
     this.weight,
-    this.timeToShop,
     this.distanceToShop,
-    this.timeReceiving,
-    this.timeToClient,
     this.distanceToClient,
     this.paidDistanceToClient,
-    this.timeDelivery,
     this.tip,
     this.status,
   });
@@ -206,14 +200,10 @@ class OrderDeliveryItem {
         id: json['id'] as int?,
         number: json['number'] as int?,
         weight: (json['weight'] as num?)?.toDouble(),
-        timeToShop: json['timeToShop'] as int?,
         distanceToShop: (json['distanceToShop'] as num?)?.toDouble(),
-        timeReceiving: json['timeReceiving'] as int?,
-        timeToClient: json['timeToClient'] as int?,
         distanceToClient: (json['distanceToClient'] as num?)?.toDouble(),
         paidDistanceToClient:
             (json['paidDistanceToClient'] as num?)?.toDouble(),
-        timeDelivery: json['timeDelivery'] as int?,
         tip: (json['tip'] as num?)?.toDouble(),
         status: json['status'] as String?,
       );

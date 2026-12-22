@@ -73,10 +73,10 @@ def _parse_dt(value: Any):
 
 
 def _order_duration_seconds(order: Order) -> int:
-    """Длительность заказа: end_at - start_at, иначе legacy total_time_seconds."""
+    """Длительность заказа: end_at - start_at (0, если таймстампы не заполнены)."""
     if order.start_at and order.end_at:
         return max(0, int((order.end_at - order.start_at).total_seconds()))
-    return order.total_time_seconds or 0
+    return 0
 
 
 # ============================================================
@@ -112,10 +112,10 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     Order.user_id == current_user.id,
                     or_(
                         Order.shift_id.in_(active_shift_ids),
-                        func.date(Order.created_at) == today,
+                        func.date(Order.start_at) == today,
                     ),
                 )
-                .order_by(Order.created_at.desc())
+                .order_by(Order.start_at.desc())
                 .all()
             )
         else:
@@ -123,9 +123,9 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                 db.query(Order)
                 .filter(
                     Order.user_id == current_user.id,
-                    func.date(Order.created_at) == today,
+                    func.date(Order.start_at) == today,
                 )
-                .order_by(Order.created_at.desc())
+                .order_by(Order.start_at.desc())
                 .all()
             )
 
@@ -147,7 +147,6 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "totalTimeSeconds": _order_duration_seconds(order),
                     "shopAddress": order.shop_address,
                     "status": order.status,
-                    "createdAt": order.created_at.isoformat() if order.created_at else None,
                     "startAt": order.start_at.isoformat() if order.start_at else None,
                     "endAt": order.end_at.isoformat() if order.end_at else None,
                     "deliveries": [
@@ -155,13 +154,9 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                             "id": d.id,
                             "number": d.number,
                             "weight": d.weight,
-                            "timeToShop": d.time_to_shop,
                             "distanceToShop": d.distance_to_shop,
-                            "timeReceiving": d.time_receiving,
-                            "timeToClient": d.time_to_client,
                             "distanceToClient": d.distance_to_client,
                             "paidDistanceToClient": d.paid_distance_to_client,
-                            "timeDelivery": d.time_delivery,
                             "tip": d.tip or 0.0,
                             "status": d.status,
                             "startAt": d.start_at.isoformat() if d.start_at else None,
@@ -180,12 +175,7 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
             if order_time == 0 and s.id:
                 shift_orders = db.query(Order).filter(Order.shift_id == s.id).all()
                 for o in shift_orders:
-                    deliveries = db.query(Delivery).filter(Delivery.order_id == o.id).all()
-                    if deliveries:
-                        first = deliveries[0]
-                        order_time += first.time_to_shop + first.time_receiving
-                        for d in deliveries:
-                            order_time += d.time_to_client + d.time_delivery
+                    order_time += _order_duration_seconds(o)
 
             idle_time = max(0, duration - order_time)
 
@@ -598,12 +588,10 @@ async def create_order(
             total_income=data.get("totalIncome", 0.0),
             total_expenses=data.get("totalExpenses", 0.0),
             net_profit=data.get("netProfit", 0.0),
-            total_time_seconds=data.get("totalTimeSeconds", 0),
             shop_address=data.get("shopAddress", ""),
             status="active",
             start_at=order_start_at,
             end_at=order_end_at,
-            created_at=now,
             updated_at=now,
         )
         db.add(order)
@@ -616,18 +604,13 @@ async def create_order(
                 order_id=order.id,
                 number=d_data.get("number", 0),
                 weight=d_data.get("weight", 0.0),
-                time_to_shop=d_data.get("timeToShop", 0),
                 distance_to_shop=d_data.get("distanceToShop", 0.0),
-                time_receiving=d_data.get("timeReceiving", 0),
-                time_to_client=d_data.get("timeToClient", 0),
                 distance_to_client=d_data.get("distanceToClient", 0.0),
                 paid_distance_to_client=d_data.get("paidDistanceToClient"),
-                time_delivery=d_data.get("timeDelivery", 0),
                 tip=d_data.get("tip", 0.0),
                 status="completed",
                 start_at=_parse_dt(d_data.get("startAt")),
                 end_at=_parse_dt(d_data.get("endAt")),
-                created_at=now,
                 updated_at=now,
             )
             db.add(delivery)

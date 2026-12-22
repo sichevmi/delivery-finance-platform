@@ -46,11 +46,9 @@ class Order(Base):
     total_income = Column(Float, default=0)
     total_expenses = Column(Float, default=0)
     net_profit = Column(Float, default=0)
-    total_time_seconds = Column(Integer, default=0)
     shop_address = Column(String(500), nullable=True)
     status = Column(String, default="active")
 
-    created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # start_at - начало заказа (старт маршрута), end_at - завершение заказа.
@@ -69,19 +67,14 @@ class Delivery(Base):
 
     number = Column(Integer, default=0)
     weight = Column(Float, default=0)
-    time_to_shop = Column(Integer, default=0)
     distance_to_shop = Column(Float, default=0)
-    time_receiving = Column(Integer, default=0)
-    time_to_client = Column(Integer, default=0)
     distance_to_client = Column(Float, default=0)
     # Платный пробег до клиента (км по системе заказчика, режим «Объезд»).
     # NULL — обычный режим, используется фактический distance_to_client.
     paid_distance_to_client = Column(Float, nullable=True)
-    time_delivery = Column(Integer, default=0)
     tip = Column(Float, default=0.0)
     status = Column(String, default="active")
 
-    created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # start_at - начало сегмента «К клиенту», end_at - завершение доставки.

@@ -47,9 +47,7 @@ class Order {
       totalIncome: _roundToTwo((json['totalIncome'] ?? 0).toDouble()),
       totalExpenses: _roundToTwo((json['totalExpenses'] ?? 0).toDouble()),
       netProfit: _roundToTwo((json['netProfit'] ?? 0).toDouble()),
-      totalTime: json['totalTimeSeconds'] != null
-          ? Duration(seconds: json['totalTimeSeconds'])
-          : Duration.zero,
+      totalTime: _parseTotalTime(json),
       shopAddress: json['shopAddress'],
       status: json['status'] ?? 'active',
       startAt: _parseLocalOrNull(json['startAt']),
@@ -72,13 +70,26 @@ class Order {
       'totalIncome': _roundToTwo(totalIncome),
       'totalExpenses': _roundToTwo(totalExpenses),
       'netProfit': _roundToTwo(netProfit),
-      'totalTimeSeconds': totalTime.inSeconds,
       'shopAddress': shopAddress,
       'status': status,
       'startAt': startAt?.toIso8601String(),
       'endAt': endAt?.toIso8601String(),
       'deliveries': deliveries.map((d) => d.toJson()).toList(),
     };
+  }
+
+  /// Длительность заказа: endAt - startAt (fallback на totalTimeSeconds из API).
+  static Duration _parseTotalTime(Map<String, dynamic> json) {
+    final start = _parseLocalOrNull(json['startAt']);
+    final end = _parseLocalOrNull(json['endAt']);
+    if (start != null && end != null) {
+      final diff = end.difference(start);
+      return diff.isNegative ? Duration.zero : diff;
+    }
+    if (json['totalTimeSeconds'] != null) {
+      return Duration(seconds: json['totalTimeSeconds']);
+    }
+    return Duration.zero;
   }
 
   static DateTime? _parseLocalOrNull(dynamic value) {

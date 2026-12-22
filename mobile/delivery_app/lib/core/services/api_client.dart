@@ -246,7 +246,6 @@ class ApiClient {
         'totalIncome': data['totalIncome'],
         'totalExpenses': data['totalExpenses'],
         'netProfit': data['netProfit'],
-        'totalTimeSeconds': data['totalTimeSeconds'],
         'startAt': data['startAt'],
         'endAt': data['endAt'],
         'shopAddress': data['shopAddress'] ?? '',
