@@ -59,6 +59,19 @@ def _create_order(client, headers, payload=None):
     )
 
 
+def _order_payload(**overrides):
+    payload = dict(ORDER_PAYLOAD)
+    payload.update(overrides)
+    return payload
+
+
+def _create_in_progress_order(client, headers, client_uuid="11111111-2222-4333-8444-555555555555"):
+    payload = _order_payload(clientUuid=client_uuid, status="in_progress")
+    response = _create_order(client, headers, payload)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
 # ============================================================
 # СОЗДАНИЕ ЗАКАЗА
 # ============================================================
@@ -93,14 +106,16 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     assert data["netProfit"] == 1100.0
     assert data["totalTimeSeconds"] == 3600
     assert data["shopAddress"] == "ул. Складская, 5"
-    assert data["status"] == "active"
+    # Legacy-заказ без clientUuid создаётся сразу завершённым
+    assert data["status"] == "completed"
 
     db_session.expire_all()
     order = db_session.query(Order).filter(Order.id == data["id"]).first()
     assert order is not None
     assert order.user_id == auth_user.id
     assert order.shift_id == shift_id
-    assert order.status == "active"
+    assert order.status == "completed"
+    assert order.client_uuid is None
 
     deliveries = db_session.query(Delivery).filter(Delivery.order_id == order.id).all()
     assert len(deliveries) == 2
@@ -150,7 +165,7 @@ def test_create_order_defaults(client, auth_headers):
     assert data["netProfit"] == 0.0
     assert data["totalTimeSeconds"] == 0
     assert data["shopAddress"] == ""
-    assert data["status"] == "active"
+    assert data["status"] == "completed"
 
 
 def test_create_order_requires_auth(client):
@@ -165,7 +180,7 @@ def test_create_order_requires_auth(client):
 
 def test_complete_order_marks_completed(client, auth_headers, db_session):
     _active_shift_id(client, auth_headers)
-    order_id = _create_order(client, auth_headers).json()["id"]
+    order_id = _create_in_progress_order(client, auth_headers)["id"]
 
     response = client.post(f"/api/v1/orders/{order_id}/complete", headers=auth_headers)
     assert response.status_code == 200
@@ -176,10 +191,43 @@ def test_complete_order_marks_completed(client, auth_headers, db_session):
     assert order.status == "completed"
 
 
+def test_complete_order_accrues_shift_once(client, auth_headers, db_session):
+    shift_id = _active_shift_id(client, auth_headers)
+    _create_in_progress_order(client, auth_headers)
+
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    # in_progress заказ в смену не начисляется
+    assert shift.orders_count == 0
+    assert shift.total_income == 0.0
+
+    order_id = _create_in_progress_order(
+        client, auth_headers, client_uuid="22222222-3333-4444-8555-666666666666"
+    )["id"]
+    response = client.post(f"/api/v1/orders/{order_id}/complete", headers=auth_headers)
+    assert response.status_code == 200
+
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    assert shift.orders_count == 1
+    assert shift.total_income == 1500.0
+    assert shift.total_expenses == 400.0
+    assert shift.net_profit == 1100.0
+    assert shift.total_distance == 12.5
+
+    # Повторное завершение — 400, смена повторно не начисляется
+    again = client.post(f"/api/v1/orders/{order_id}/complete", headers=auth_headers)
+    assert again.status_code == 400
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    assert shift.orders_count == 1
+    assert shift.total_income == 1500.0
+
+
 def test_complete_order_twice_returns_400(client, auth_headers):
     """Повторное завершение заказа — 400 (не 500)."""
     _active_shift_id(client, auth_headers)
-    order_id = _create_order(client, auth_headers).json()["id"]
+    order_id = _create_in_progress_order(client, auth_headers)["id"]
 
     first = client.post(f"/api/v1/orders/{order_id}/complete", headers=auth_headers)
     assert first.status_code == 200
@@ -194,7 +242,7 @@ def test_complete_order_not_found_returns_404(client, auth_headers):
 
 def test_other_user_cannot_complete_order(client, auth_headers, second_user_headers):
     _active_shift_id(client, auth_headers)
-    order_id = _create_order(client, auth_headers).json()["id"]
+    order_id = _create_in_progress_order(client, auth_headers)["id"]
 
     response = client.post(f"/api/v1/orders/{order_id}/complete", headers=second_user_headers)
     assert response.status_code == 404
@@ -277,7 +325,7 @@ def test_complete_order_sets_end_at_when_missing(
     _active_shift_id(client, auth_headers)
     order = make_order(
         auth_user.id,
-        status="active",
+        status="in_progress",
         start_at=datetime(2026, 1, 10, 9, 0),
         end_at=None,
     )
@@ -296,7 +344,7 @@ def test_complete_order_keeps_existing_end_at(
     fixed_end = datetime(2026, 1, 10, 10, 0)
     order = make_order(
         auth_user.id,
-        status="active",
+        status="in_progress",
         start_at=datetime(2026, 1, 10, 9, 0),
         end_at=fixed_end,
     )
@@ -306,3 +354,384 @@ def test_complete_order_keeps_existing_end_at(
     db_session.expire_all()
     updated = db_session.query(Order).filter(Order.id == order.id).first()
     assert updated.end_at == fixed_end
+
+
+# ============================================================
+# UPSERT ЗАКАЗА ПО clientUuid (план B)
+# ============================================================
+
+
+def test_create_order_with_client_uuid_defaults_to_in_progress(client, auth_headers, db_session):
+    shift_id = _active_shift_id(client, auth_headers)
+    payload = _order_payload(clientUuid="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["status"] == "in_progress"
+    assert data["clientUuid"] == "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+    # in_progress не начисляется в смену
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    assert shift.orders_count == 0
+    assert shift.total_income == 0.0
+
+
+def test_upsert_order_by_client_uuid_is_idempotent(client, auth_headers, db_session):
+    _active_shift_id(client, auth_headers)
+    client_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    payload = _order_payload(clientUuid=client_uuid, status="in_progress")
+
+    first = _create_order(client, auth_headers, payload)
+    assert first.status_code == 200
+
+    updated = _order_payload(
+        clientUuid=client_uuid,
+        status="in_progress",
+        totalIncome=1700.0,
+        deliveries=[dict(ORDER_PAYLOAD["deliveries"][0], status="cancelled")],
+    )
+    second = _create_order(client, auth_headers, updated)
+    assert second.status_code == 200
+
+    db_session.expire_all()
+    orders = db_session.query(Order).filter(Order.client_uuid == client_uuid).all()
+    assert len(orders) == 1
+    order = orders[0]
+    assert order.total_income == 1700.0
+
+    deliveries = db_session.query(Delivery).filter(Delivery.order_id == order.id).all()
+    # Доставка 2 отсутствует во втором payload — не удаляется (частичный upsert)
+    assert len(deliveries) == 2
+    by_number = {d.number: d for d in deliveries}
+    assert by_number[1].status == "cancelled"
+    assert by_number[2].weight == 2.0
+
+
+def test_upsert_order_completed_accrues_shift_once(client, auth_headers, db_session):
+    shift_id = _active_shift_id(client, auth_headers)
+    client_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+    in_progress = _order_payload(clientUuid=client_uuid, status="in_progress")
+    assert _create_order(client, auth_headers, in_progress).status_code == 200
+
+    completed = _order_payload(clientUuid=client_uuid, status="completed")
+    first_complete = _create_order(client, auth_headers, completed)
+    assert first_complete.status_code == 200
+    repeat_complete = _create_order(client, auth_headers, completed)
+    assert repeat_complete.status_code == 200  # идемпотентно
+
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    assert shift.orders_count == 1
+    assert shift.total_income == 1500.0
+    assert shift.total_expenses == 400.0
+    assert shift.net_profit == 1100.0
+    assert shift.total_distance == 12.5
+
+
+def test_upsert_order_cancelled_not_accrued(client, auth_headers, db_session):
+    shift_id = _active_shift_id(client, auth_headers)
+    client_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    payload = _order_payload(clientUuid=client_uuid, status="in_progress")
+    assert _create_order(client, auth_headers, payload).status_code == 200
+
+    cancelled = _order_payload(clientUuid=client_uuid, status="cancelled")
+    response = _create_order(client, auth_headers, cancelled)
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    assert shift.orders_count == 0
+    assert shift.total_income == 0.0
+
+
+def test_upsert_order_terminal_transitions_return_400(client, auth_headers):
+    _active_shift_id(client, auth_headers)
+    client_uuid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+    completed = _order_payload(clientUuid=client_uuid, status="completed")
+    assert _create_order(client, auth_headers, completed).status_code == 200
+
+    back = _create_order(
+        client, auth_headers, _order_payload(clientUuid=client_uuid, status="in_progress")
+    )
+    assert back.status_code == 400
+    cancelled = _create_order(
+        client, auth_headers, _order_payload(clientUuid=client_uuid, status="cancelled")
+    )
+    assert cancelled.status_code == 400
+
+
+def test_upsert_cancelled_cannot_be_completed(client, auth_headers):
+    _active_shift_id(client, auth_headers)
+    client_uuid = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff"
+    payload = _order_payload(clientUuid=client_uuid, status="in_progress")
+    assert _create_order(client, auth_headers, payload).status_code == 200
+    cancelled = _order_payload(clientUuid=client_uuid, status="cancelled")
+    assert _create_order(client, auth_headers, cancelled).status_code == 200
+
+    completed = _order_payload(clientUuid=client_uuid, status="completed")
+    response = _create_order(client, auth_headers, completed)
+    assert response.status_code == 400
+
+
+def test_create_order_invalid_status_returns_400(client, auth_headers):
+    _active_shift_id(client, auth_headers)
+    payload = _order_payload(clientUuid="cccccccc-dddd-4eee-8fff-000000000000", status="done")
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 400
+
+
+def test_delivery_status_is_saved_from_payload(client, auth_headers):
+    _active_shift_id(client, auth_headers)
+    payload = _order_payload(
+        clientUuid="dddddddd-eeee-4fff-8000-111111111111",
+        status="in_progress",
+        deliveries=[
+            {"number": 1, "weight": 1.0, "status": "in_progress"},
+            {"number": 2, "weight": 2.0, "status": "cancelled"},
+        ],
+    )
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200, response.text
+    by_number = {d["number"]: d for d in response.json()["deliveries"]}
+    assert by_number[1]["status"] == "in_progress"
+    assert by_number[2]["status"] == "cancelled"
+
+
+def test_delivery_invalid_status_returns_400(client, auth_headers):
+    _active_shift_id(client, auth_headers)
+    payload = _order_payload(
+        clientUuid="eeeeeeee-ffff-4aaa-8bbb-222222222222",
+        status="in_progress",
+        deliveries=[{"number": 1, "status": "lost"}],
+    )
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 400
+
+
+def test_upsert_order_without_active_shift_allowed_for_existing(client, auth_headers, db_session):
+    shift_id = _active_shift_id(client, auth_headers)
+    client_uuid = "ffffffff-0000-4111-8222-333333333333"
+    payload = _order_payload(clientUuid=client_uuid, status="in_progress")
+    assert _create_order(client, auth_headers, payload).status_code == 200
+
+    # Завершаем смену (как автозакрытие в полночь)
+    done = client.post(f"/api/v1/shifts/{shift_id}/complete", json={}, headers=auth_headers)
+    assert done.status_code == 200
+
+    # Завершение существующего заказа при завершённой смене разрешено
+    response = _create_order(
+        client, auth_headers, _order_payload(clientUuid=client_uuid, status="completed")
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "completed"
+    assert response.json()["shiftId"] == shift_id
+
+    db_session.expire_all()
+    shift = db_session.query(Shift).filter(Shift.id == shift_id).first()
+    assert shift.orders_count == 1
+    assert shift.total_income == 1500.0
+
+
+def test_complete_order_with_completed_shift_accrues(
+    client, auth_headers, auth_user, make_shift, make_order, db_session
+):
+    shift = make_shift(auth_user.id, status="completed")
+    order = make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="in_progress",
+        total_income=500.0,
+        total_expenses=100.0,
+        net_profit=400.0,
+        total_distance=5.0,
+    )
+    response = client.post(f"/api/v1/orders/{order.id}/complete", headers=auth_headers)
+    assert response.status_code == 200
+
+    db_session.expire_all()
+    updated_shift = db_session.query(Shift).filter(Shift.id == shift.id).first()
+    assert updated_shift.orders_count == 1
+    assert updated_shift.total_income == 500.0
+
+
+# ============================================================
+# GET /orders (история и незавершённые)
+# ============================================================
+
+
+def test_list_orders_default_returns_history_only(client, auth_headers, auth_user, make_order):
+    make_order(auth_user.id, status="completed", service_name="Завершённый")
+    make_order(auth_user.id, status="cancelled", service_name="Отменённый")
+    make_order(auth_user.id, status="in_progress", service_name="В работе")
+    make_order(auth_user.id, status="paused", service_name="На паузе")
+
+    response = client.get("/api/v1/orders", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "success"
+    assert data["total"] == 2
+    names = {o["serviceName"] for o in data["orders"]}
+    assert names == {"Завершённый", "Отменённый"}
+
+
+def test_list_orders_filter_unfinished(client, auth_headers, auth_user, make_order):
+    make_order(auth_user.id, status="completed")
+    make_order(
+        auth_user.id,
+        status="in_progress",
+        client_uuid="11111111-1111-4111-8111-111111111111",
+    )
+    make_order(auth_user.id, status="paused")
+
+    response = client.get(
+        "/api/v1/orders",
+        params={"status": "in_progress,paused"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 2
+    assert all(o["status"] in ("in_progress", "paused") for o in data["orders"])
+
+
+def test_list_orders_pagination(client, auth_headers, auth_user, make_order):
+    for i in range(5):
+        make_order(
+            auth_user.id,
+            status="completed",
+            start_at=datetime(2026, 1, 10, 9 + i, 0),
+        )
+
+    first = client.get("/api/v1/orders", params={"limit": 2, "offset": 0}, headers=auth_headers)
+    assert first.status_code == 200
+    assert first.json()["total"] == 5
+    assert len(first.json()["orders"]) == 2
+
+    second = client.get("/api/v1/orders", params={"limit": 2, "offset": 4}, headers=auth_headers)
+    assert second.status_code == 200
+    assert len(second.json()["orders"]) == 1
+
+
+def test_list_orders_isolates_other_users(client, auth_headers, auth_user, second_user, make_order):
+    make_order(auth_user.id, status="completed")
+    make_order(second_user.id, status="completed")
+    response = client.get("/api/v1/orders", headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+
+
+def test_list_orders_invalid_status_returns_400(client, auth_headers):
+    response = client.get("/api/v1/orders", params={"status": "unknown"}, headers=auth_headers)
+    assert response.status_code == 400
+
+
+def test_list_orders_requires_auth(client):
+    response = client.get("/api/v1/orders")
+    assert response.status_code in (401, 403)
+
+
+# ============================================================
+# PATCH /orders/{order_id} — смена статуса
+# ============================================================
+
+
+def test_patch_order_cancel_does_not_accrue(
+    client, auth_headers, auth_user, make_shift, make_order, db_session
+):
+    shift = make_shift(auth_user.id, status="active")
+    order = make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="in_progress",
+        total_income=1500.0,
+    )
+    response = client.patch(
+        f"/api/v1/orders/{order.id}",
+        json={"status": "cancelled"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelled"
+
+    db_session.expire_all()
+    updated_shift = db_session.query(Shift).filter(Shift.id == shift.id).first()
+    assert updated_shift.orders_count == 0
+    assert updated_shift.total_income == 0.0
+
+
+def test_patch_order_completed_accrues_once_idempotently(
+    client, auth_headers, auth_user, make_shift, make_order, db_session
+):
+    shift = make_shift(auth_user.id, status="active")
+    order = make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="in_progress",
+        total_income=800.0,
+        total_expenses=100.0,
+        net_profit=700.0,
+        total_distance=4.0,
+    )
+    first = client.patch(
+        f"/api/v1/orders/{order.id}", json={"status": "completed"}, headers=auth_headers
+    )
+    assert first.status_code == 200
+    second = client.patch(
+        f"/api/v1/orders/{order.id}", json={"status": "completed"}, headers=auth_headers
+    )
+    assert second.status_code == 200
+
+    db_session.expire_all()
+    updated_shift = db_session.query(Shift).filter(Shift.id == shift.id).first()
+    assert updated_shift.orders_count == 1
+    assert updated_shift.total_income == 800.0
+
+
+def test_patch_order_invalid_transitions_return_400(client, auth_headers, auth_user, make_order):
+    completed = make_order(auth_user.id, status="completed")
+    cancelled = make_order(auth_user.id, status="cancelled")
+
+    for order, new_status in (
+        (completed, "in_progress"),
+        (completed, "cancelled"),
+        (cancelled, "completed"),
+        (cancelled, "in_progress"),
+    ):
+        response = client.patch(
+            f"/api/v1/orders/{order.id}",
+            json={"status": new_status},
+            headers=auth_headers,
+        )
+        assert response.status_code == 400
+
+
+def test_patch_order_unknown_status_returns_400(client, auth_headers, auth_user, make_order):
+    order = make_order(auth_user.id, status="in_progress")
+    response = client.patch(
+        f"/api/v1/orders/{order.id}", json={"status": "done"}, headers=auth_headers
+    )
+    assert response.status_code == 400
+    missing = client.patch(f"/api/v1/orders/{order.id}", json={}, headers=auth_headers)
+    assert missing.status_code == 400
+
+
+def test_patch_order_other_user_returns_404(
+    client, auth_headers, second_user_headers, auth_user, make_order
+):
+    order = make_order(auth_user.id, status="in_progress")
+    response = client.patch(
+        f"/api/v1/orders/{order.id}",
+        json={"status": "cancelled"},
+        headers=second_user_headers,
+    )
+    assert response.status_code == 404
+
+
+def test_patch_order_not_found_returns_404(client, auth_headers):
+    response = client.patch(
+        "/api/v1/orders/999999", json={"status": "cancelled"}, headers=auth_headers
+    )
+    assert response.status_code == 404

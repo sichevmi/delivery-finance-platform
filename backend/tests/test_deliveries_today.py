@@ -59,7 +59,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
         total_expenses=400.0,
         net_profit=1100.0,
         shop_address="ул. Складская, 5",
-        status="active",
+        status="completed",
     )
     make_delivery(
         order.id,
@@ -69,7 +69,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
         distance_to_client=2.5,
         paid_distance_no_bypass=11.0,
         tip=0.0,
-        status="active",
+        status="completed",
     )
 
     # Прошлая смена (completed, вчера) — не попадает в сегодняшние данные
@@ -116,7 +116,8 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert o["netProfit"] == 1100.0
     assert o["totalTimeSeconds"] == 3600
     assert o["shopAddress"] == "ул. Складская, 5"
-    assert o["status"] == "active"
+    assert o["status"] == "completed"
+    assert o["clientUuid"] is None
     # Legacy-поля удалены из ответа
     assert "createdAt" not in o
 
@@ -128,7 +129,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert d["distanceToClient"] == 2.5
     assert d["paidDistanceNoBypass"] == 11.0
     assert d["tip"] == 0.0
-    assert d["status"] == "active"
+    assert d["status"] == "completed"
     assert "timeToShop" not in d
     assert "timeReceiving" not in d
     assert "timeToClient" not in d
@@ -210,3 +211,50 @@ def test_today_returns_start_end_at_and_computed_total_time(
     d = o["deliveries"][0]
     assert d["startAt"] == "2026-01-10T09:05:00"
     assert d["endAt"] == "2026-01-10T09:25:00"
+
+
+def test_today_excludes_unfinished_orders(client, auth_headers, auth_user, make_shift, make_order):
+    """in_progress/paused заказы не отдаются в /sync/today (только история)."""
+    now = datetime.utcnow()
+    shift = make_shift(auth_user.id, status="active", created_at=now)
+    make_order(auth_user.id, shift_id=shift.id, status="in_progress", start_at=now)
+    make_order(auth_user.id, shift_id=shift.id, status="paused", start_at=now)
+    completed = make_order(auth_user.id, shift_id=shift.id, status="completed", start_at=now)
+
+    response = client.get("/api/v1/sync/today", headers=auth_headers)
+    assert response.status_code == 200
+    orders = response.json()["orders"]
+    assert [o["id"] for o in orders] == [completed.id]
+
+
+def test_today_order_time_fallback_excludes_unfinished(
+    client, auth_headers, auth_user, make_shift, make_order
+):
+    """Fallback totalOrderTimeSeconds суммирует только завершённые заказы смены."""
+    now = datetime.utcnow()
+    shift = make_shift(
+        auth_user.id,
+        status="active",
+        created_at=now,
+        duration_seconds=3600,
+        total_order_time_seconds=0,
+    )
+    make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="in_progress",
+        start_at=now - timedelta(seconds=1800),
+        end_at=now,
+    )
+    make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="completed",
+        start_at=now - timedelta(seconds=600),
+        end_at=now,
+    )
+
+    response = client.get("/api/v1/sync/today", headers=auth_headers)
+    assert response.status_code == 200
+    shift_data = response.json()["shifts"][0]
+    assert shift_data["totalOrderTimeSeconds"] == 600

@@ -259,14 +259,23 @@ class ApiService {
     try {
       final response = await _apiClient.createOrder(data);
       final order = Order.fromJson(response);
-      _cache.todayOrders.add(order);
+      // Upsert: заменяем заказ в кэше, если он уже там (тот же clientUuid/id),
+      // иначе добавляем — иначе один заказ задвоится в кэше.
+      final existingIndex =
+          _cache.todayOrders.indexWhere((o) => o.id == order.id);
+      if (existingIndex >= 0) {
+        _cache.todayOrders[existingIndex] = order;
+      } else {
+        _cache.todayOrders.add(order);
+      }
       final deliveries = data['deliveries'] as List?;
       if (deliveries != null) {
         logMessage(
             '📦 Создано ${deliveries.length} доставок для заказа ${order.id}',
             category: 'API');
       }
-      logMessage('✅ [API] Заказ создан', category: 'API');
+      logMessage('✅ [API] Заказ создан (status=${order.status})',
+          category: 'API');
       return order;
     } catch (e) {
       logMessage('❌ [API] Ошибка создания заказа: $e',
@@ -282,6 +291,46 @@ class ApiService {
       logMessage('✅ [API] Заказ завершён', category: 'API');
     } catch (e) {
       logMessage('❌ [API] Ошибка завершения заказа: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
+  }
+
+  /// Заказы пользователя с сервера (GET /orders).
+  ///
+  /// [status] — CSV статусов: 'in_progress,paused' для незавершённых,
+  /// 'completed,cancelled' (или null) для истории.
+  Future<List<Order>> getOrders({
+    String? status,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    try {
+      final response = await _apiClient.getOrders(
+        status: status,
+        limit: limit,
+        offset: offset,
+      );
+      final list = response['orders'] as List? ?? [];
+      return list
+          .whereType<Map>()
+          .map((o) => Order.fromJson(Map<String, dynamic>.from(o)))
+          .toList();
+    } catch (e) {
+      logMessage('❌ [API] Ошибка получения заказов: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
+  }
+
+  /// Сменить статус заказа (PATCH /orders/{id}).
+  Future<Order?> updateOrderStatus(int orderId, String status) async {
+    try {
+      final response = await _apiClient.updateOrderStatus(orderId, status);
+      if (response['id'] == null) return null;
+      return Order.fromJson(response);
+    } catch (e) {
+      logMessage('❌ [API] Ошибка смены статуса заказа: $e',
           category: 'API', level: LogLevel.error);
       rethrow;
     }

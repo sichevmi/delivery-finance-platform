@@ -2,6 +2,9 @@ import 'package:delivery_app/features/delivery/models/delivery.dart';
 
 class Order {
   final int id;
+
+  /// Идемпотентный ключ заказа на сервере (совпадает с draftId черновика).
+  final String? clientUuid;
   final int? shiftId;
   final String serviceName;
   final double coefficient;
@@ -19,6 +22,7 @@ class Order {
 
   Order({
     required this.id,
+    this.clientUuid,
     this.shiftId,
     required this.serviceName,
     this.coefficient = 1.0,
@@ -38,6 +42,7 @@ class Order {
   factory Order.fromJson(Map<String, dynamic> json) {
     return Order(
       id: json['id'],
+      clientUuid: json['clientUuid']?.toString(),
       shiftId: json['shiftId'],
       serviceName: json['serviceName'] ?? '',
       coefficient: _roundToTwo((json['coefficient'] ?? 1.0).toDouble()),
@@ -61,6 +66,7 @@ class Order {
   Map<String, dynamic> toJson() {
     return {
       'id': id,
+      'clientUuid': clientUuid,
       'shiftId': shiftId,
       'serviceName': serviceName,
       'coefficient': _roundToTwo(coefficient),

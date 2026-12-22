@@ -237,7 +237,7 @@ class ApiClient {
 
   Future<Map<String, dynamic>> createOrder(Map<String, dynamic> data) async {
     try {
-      final requestData = {
+      final requestData = <String, dynamic>{
         'serviceName': data['serviceName'],
         'coefficient': data['coefficient'],
         'deliveryNumber': data['deliveryNumber'],
@@ -250,8 +250,16 @@ class ApiClient {
         'shopAddress': data['shopAddress'] ?? '',
         'deliveries': data['deliveries'] ?? [],
       };
+      // clientUuid — идемпотентный ключ upsert'а (draftId черновика).
+      if (data['clientUuid'] != null) {
+        requestData['clientUuid'] = data['clientUuid'];
+      }
+      if (data['status'] != null) {
+        requestData['status'] = data['status'];
+      }
 
-      logMessage('📤 [API] Создание заказа', category: 'API');
+      logMessage('📤 [API] Создание заказа (status=${data['status']})',
+          category: 'API');
 
       final response = await _dio.post(
         '/orders',
@@ -260,6 +268,50 @@ class ApiClient {
       return response.data;
     } catch (e) {
       logMessage('⚠️ Ошибка создания заказа: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> getOrders({
+    String? status,
+    int limit = 50,
+    int offset = 0,
+  }) async {
+    try {
+      final query = <String, dynamic>{
+        'limit': limit,
+        'offset': offset,
+      };
+      if (status != null && status.isNotEmpty) {
+        query['status'] = status;
+      }
+      final response = await _dio.get(
+        '/orders',
+        queryParameters: query,
+      );
+      return response.data;
+    } catch (e) {
+      logMessage('⚠️ Ошибка getOrders: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> updateOrderStatus(
+    int orderId,
+    String status,
+  ) async {
+    try {
+      logMessage('🔄 [API] Смена статуса заказа $orderId -> $status',
+          category: 'API');
+      final response = await _dio.patch(
+        '/orders/$orderId',
+        data: {'status': status},
+      );
+      return response.data;
+    } catch (e) {
+      logMessage('⚠️ Ошибка смены статуса заказа: $e',
           category: 'API', level: LogLevel.error);
       rethrow;
     }

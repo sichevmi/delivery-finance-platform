@@ -1,131 +1,316 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:delivery_app/logger.dart';
+import 'package:delivery_app/core/services/api_service.dart';
+import 'package:delivery_app/features/delivery/models/order.dart';
 import 'package:delivery_app/features/delivery/providers/shift_provider.dart';
 import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
 import '../screens/order_creation_screen.dart';
 import '../screens/order_route_screen.dart';
 
-class OrdersTab extends StatelessWidget {
+class OrdersTab extends ConsumerStatefulWidget {
   const OrdersTab({super.key});
 
-  final List<Order> _orders = const [
-    Order(
-      id: '№ 1',
-      group: 'Группа Х5',
-      status: OrderStatus.completed,
-      dateTime: '01.01.2001 19:35',
-    ),
-    Order(
-      id: '№ 2',
-      group: 'Вайлдберриз',
-      status: OrderStatus.inProgress,
-      dateTime: '01.01.2001 18:20',
-    ),
-    Order(
-      id: '№ 3',
-      group: 'Яндекс',
-      status: OrderStatus.pending,
-      dateTime: '01.01.2001 17:45',
-    ),
-    Order(
-      id: '№ 4',
-      group: 'Другое',
-      status: OrderStatus.cancelled,
-      dateTime: '01.01.2001 16:10',
-    ),
-    Order(
-      id: '№ 5',
-      group: 'Группа Х5',
-      status: OrderStatus.completed,
-      dateTime: '01.01.2001 15:30',
-    ),
-  ];
+  @override
+  ConsumerState<OrdersTab> createState() => _OrdersTabState();
+}
+
+class _OrdersTabState extends ConsumerState<OrdersTab> {
+  final GlobalKey<_DraftBannerState> _draftBannerKey =
+      GlobalKey<_DraftBannerState>();
+
+  List<Order> _unfinished = [];
+  List<Order> _history = [];
+  bool _loading = true;
+  String? _error;
+
+  static final DateFormat _dateFormat = DateFormat('dd.MM.yyyy HH:mm');
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrders();
+  }
+
+  /// Загрузка заказов с сервера: незавершённые (in_progress/paused) и история.
+  Future<void> _loadOrders() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final api = ApiService();
+      final results = await Future.wait([
+        api.getOrders(status: 'in_progress,paused'),
+        api.getOrders(status: 'completed,cancelled'),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _unfinished = results[0];
+        _history = results[1];
+        _loading = false;
+      });
+    } catch (e) {
+      logMessage('⚠️ [ORDERS] Ошибка загрузки заказов: $e',
+          category: 'ORDER', level: LogLevel.error);
+      if (!mounted) return;
+      setState(() {
+        _error = 'Не удалось загрузить заказы';
+        _loading = false;
+      });
+    }
+  }
+
+  String _formatDateTime(DateTime? dt) =>
+      dt == null ? '—' : _dateFormat.format(dt.toLocal());
+
+  int _completedDeliveriesCount(Order order) =>
+      order.deliveries.where((d) => d.status != 'cancelled').length;
+
+  String _statusLabel(String status) {
+    switch (status) {
+      case 'in_progress':
+        return 'В работе';
+      case 'paused':
+        return 'На паузе';
+      case 'completed':
+        return 'Завершён';
+      case 'cancelled':
+        return 'Отменён';
+      default:
+        return status;
+    }
+  }
+
+  Color _statusColor(String status) {
+    switch (status) {
+      case 'in_progress':
+        return Colors.orange;
+      case 'paused':
+        return Colors.grey;
+      case 'completed':
+        return Colors.green;
+      case 'cancelled':
+        return Colors.red;
+      default:
+        return Colors.grey;
+    }
+  }
+
+  /// «Продолжить» серверный заказ: локальный черновик того же clientUuid
+  /// или черновик, восстановленный из серверного заказа.
+  Future<void> _resumeOrder(Order order) async {
+    final draftService = ref.read(orderDraftServiceProvider);
+    final localDraft = await draftService.load();
+    final OrderDraft draft;
+    if (localDraft != null &&
+        order.clientUuid != null &&
+        localDraft.draftId == order.clientUuid) {
+      draft = localDraft;
+    } else {
+      draft = OrderDraft.fromServerOrder(order);
+      await draftService.save(draft);
+    }
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => OrderRouteScreen(
+          serviceName: draft.serviceName,
+          coefficient: draft.coefficient,
+          segmentIndex: draft.currentSegment,
+          initialDraft: draft,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _draftBannerKey.currentState?.reload();
+    await _loadOrders();
+  }
+
+  /// «Отменить» серверный заказ (PATCH /orders/{id} → cancelled).
+  Future<void> _cancelOrder(Order order) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E1E),
+        title:
+            const Text('Отмена заказа', style: TextStyle(color: Colors.white)),
+        content: Text(
+          'Отменить незавершённый заказ '
+          '«${order.serviceName.isEmpty ? 'Заказ' : order.serviceName}»?',
+          style: const TextStyle(color: Color(0xFFB0B0B0)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child:
+                const Text('Нет', style: TextStyle(color: Color(0xFF888888))),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            child:
+                const Text('Отменить', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await ApiService().updateOrderStatus(order.id, 'cancelled');
+      // Локальный черновик этого заказа больше не актуален.
+      final draftService = ref.read(orderDraftServiceProvider);
+      final localDraft = await draftService.load();
+      if (localDraft != null &&
+          order.clientUuid != null &&
+          localDraft.draftId == order.clientUuid) {
+        await draftService.clear();
+      }
+      if (!mounted) return;
+      _draftBannerKey.currentState?.reload();
+      await _loadOrders();
+    } catch (e) {
+      logMessage('⚠️ [ORDERS] Ошибка отмены заказа: $e',
+          category: 'ORDER', level: LogLevel.error);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось отменить заказ'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const _DraftBanner(),
-          const Text(
-            'Создать заказ',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 12),
-          GridView.count(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            crossAxisCount: 2,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-            childAspectRatio: 2.8,
-            children: [
-              _buildServiceButton(
-                context: context,
-                icon: Icons.storefront,
-                label: 'Группа Х5',
-                color: Colors.orange,
-                gradient: const LinearGradient(
-                  colors: [Colors.orange, Colors.deepOrange],
+    return RefreshIndicator(
+      onRefresh: _loadOrders,
+      child: SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _DraftBanner(key: _draftBannerKey),
+            if (_unfinished.isNotEmpty) ...[
+              const Text(
+                'Незавершённые заказы',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              _buildServiceButton(
-                context: context,
-                icon: Icons.shopping_bag,
-                label: 'Вайлдберриз',
-                color: Colors.deepPurple,
-                gradient: const LinearGradient(
-                  colors: [Colors.deepPurple, Colors.purple],
-                ),
-              ),
-              _buildServiceButton(
-                context: context,
-                icon: Icons.local_taxi,
-                label: 'Яндекс',
-                color: Colors.blue.shade700,
-                gradient: const LinearGradient(
-                  colors: [Colors.blue, Colors.lightBlue],
-                ),
-              ),
-              _buildServiceButton(
-                context: context,
-                icon: Icons.more_horiz,
-                label: 'Другое',
-                color: Colors.grey.shade600,
-                gradient: const LinearGradient(
-                  colors: [Colors.grey, Colors.blueGrey],
-                ),
-              ),
+              const SizedBox(height: 12),
+              ..._unfinished.map(_buildUnfinishedCard),
+              const SizedBox(height: 24),
             ],
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'История заказов',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
+            const Text(
+              'Создать заказ',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: _orders.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              return _buildOrderCard(
-                context: context,
-                order: _orders[index],
-              );
-            },
-          ),
-        ],
+            const SizedBox(height: 12),
+            GridView.count(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: 2.8,
+              children: [
+                _buildServiceButton(
+                  context: context,
+                  icon: Icons.storefront,
+                  label: 'Группа Х5',
+                  color: Colors.orange,
+                  gradient: const LinearGradient(
+                    colors: [Colors.orange, Colors.deepOrange],
+                  ),
+                ),
+                _buildServiceButton(
+                  context: context,
+                  icon: Icons.shopping_bag,
+                  label: 'Вайлдберриз',
+                  color: Colors.deepPurple,
+                  gradient: const LinearGradient(
+                    colors: [Colors.deepPurple, Colors.purple],
+                  ),
+                ),
+                _buildServiceButton(
+                  context: context,
+                  icon: Icons.local_taxi,
+                  label: 'Яндекс',
+                  color: Colors.blue.shade700,
+                  gradient: const LinearGradient(
+                    colors: [Colors.blue, Colors.lightBlue],
+                  ),
+                ),
+                _buildServiceButton(
+                  context: context,
+                  icon: Icons.more_horiz,
+                  label: 'Другое',
+                  color: Colors.grey.shade600,
+                  gradient: const LinearGradient(
+                    colors: [Colors.grey, Colors.blueGrey],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'История заказов',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Column(
+                  children: [
+                    Text(
+                      _error!,
+                      style: const TextStyle(color: Color(0xFF888888)),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton(
+                      onPressed: _loadOrders,
+                      child: const Text('Повторить'),
+                    ),
+                  ],
+                ),
+              )
+            else if (_history.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Text(
+                  'Заказов пока нет',
+                  style: TextStyle(color: Color(0xFF888888)),
+                ),
+              )
+            else
+              ListView.separated(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: _history.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) =>
+                    _buildHistoryCard(_history[index]),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -150,9 +335,8 @@ class OrdersTab extends StatelessWidget {
         ],
       ),
       child: ElevatedButton.icon(
-        // В orders_tab.dart, внутри _buildServiceButton:
-        onPressed: () {
-          Navigator.push(
+        onPressed: () async {
+          await Navigator.push(
             context,
             MaterialPageRoute(
               builder: (context) => OrderCreationScreen(
@@ -160,6 +344,9 @@ class OrdersTab extends StatelessWidget {
               ),
             ),
           );
+          if (!mounted) return;
+          _draftBannerKey.currentState?.reload();
+          await _loadOrders();
         },
         icon: Icon(
           icon,
@@ -187,172 +374,175 @@ class OrdersTab extends StatelessWidget {
     );
   }
 
-  Widget _buildOrderCard({
-    required BuildContext context,
-    required Order order,
-  }) {
+  /// Карточка незавершённого заказа (сервер: in_progress/paused).
+  Widget _buildUnfinishedCard(Order order) {
+    final serviceName = order.serviceName.isEmpty ? 'Заказ' : order.serviceName;
+    final color = _statusColor(order.status);
     return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: const Color(0xFF1E1E1E),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: const Color(0xFF2C2C2C),
-          width: 1,
-        ),
+        border: Border.all(color: const Color(0xFF2C2C2C), width: 1),
       ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Открыт заказ ${order.id}'),
-                backgroundColor: const Color(0xFF6C63FF),
-              ),
-            );
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: _getStatusColor(order.status).withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Center(
-                    child: Text(
-                      order.id.replaceAll('№ ', ''),
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: _getStatusColor(order.status),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            order.id,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: Colors.white,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _getStatusColor(order.status)
-                                  .withOpacity(0.15),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              order.statusLabel,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: _getStatusColor(order.status),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        order.group,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF6C63FF),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Text(
-                  order.dateTime,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.pending_actions, size: 20, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  serviceName,
                   style: const TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF888888),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
                   ),
                 ),
-                const SizedBox(width: 4),
-                const Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: Color(0xFF444444),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: color.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-              ],
-            ),
+                child: Text(
+                  _statusLabel(order.status),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: color,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ),
-        ),
+          const SizedBox(height: 6),
+          Text(
+            'Начат: ${_formatDateTime(order.startAt)}',
+            style: const TextStyle(fontSize: 13, color: Color(0xFFB0B0B0)),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Доставок: ${_completedDeliveriesCount(order)}',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF888888)),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton(
+                onPressed: () => _cancelOrder(order),
+                child: const Text(
+                  'Отменить',
+                  style: TextStyle(color: Color(0xFFE57373)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: () => _resumeOrder(order),
+                child: const Text(
+                  'Продолжить',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
 
-  Color _getStatusColor(OrderStatus status) {
-    switch (status) {
-      case OrderStatus.completed:
-        return Colors.green;
-      case OrderStatus.inProgress:
-        return Colors.orange;
-      case OrderStatus.pending:
-        return Colors.grey;
-      case OrderStatus.cancelled:
-        return Colors.red;
-    }
+  /// Карточка истории (сервер: completed/cancelled).
+  Widget _buildHistoryCard(Order order) {
+    final serviceName = order.serviceName.isEmpty ? 'Заказ' : order.serviceName;
+    final color = _statusColor(order.status);
+    final deliveries = _completedDeliveriesCount(order);
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E1E1E),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFF2C2C2C), width: 1),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.15),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Center(
+              child: Icon(Icons.receipt_long, size: 20, color: color),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        serviceName,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: color.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        _statusLabel(order.status),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: color,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${_formatDateTime(order.startAt)} • доставок: $deliveries',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF888888),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Доход: ${order.totalIncome.toStringAsFixed(2)} • '
+                  'Расход: ${order.totalExpenses.toStringAsFixed(2)} • '
+                  'Прибыль: ${order.netProfit.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF6C63FF),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
-}
-
-enum OrderStatus {
-  completed,
-  inProgress,
-  pending,
-  cancelled,
-}
-
-extension OrderStatusExtension on OrderStatus {
-  String get label {
-    switch (this) {
-      case OrderStatus.completed:
-        return 'Завершен';
-      case OrderStatus.inProgress:
-        return 'В пути';
-      case OrderStatus.pending:
-        return 'Ожидает';
-      case OrderStatus.cancelled:
-        return 'Отменен';
-    }
-  }
-}
-
-class Order {
-  final String id;
-  final String group;
-  final OrderStatus status;
-  final String dateTime;
-
-  const Order({
-    required this.id,
-    required this.group,
-    required this.status,
-    required this.dateTime,
-  });
-
-  String get statusLabel => status.label;
 }
 
 /// Баннер «Незавершённый заказ» вверху вкладки «Заказы».
@@ -362,7 +552,7 @@ class Order {
 /// ([evaluateOrderDraft]): та же активная смена → «Продолжить»/«Удалить»,
 /// осиротевший черновик → «Оставить»/«Удалить» (не восстанавливаем).
 class _DraftBanner extends ConsumerStatefulWidget {
-  const _DraftBanner();
+  const _DraftBanner({super.key});
 
   @override
   ConsumerState<_DraftBanner> createState() => _DraftBannerState();
@@ -378,6 +568,9 @@ class _DraftBannerState extends ConsumerState<_DraftBanner> {
     super.initState();
     _loadDraft();
   }
+
+  /// Публичное обновление баннера (например, после отмены заказа в списке).
+  Future<void> reload() => _loadDraft();
 
   Future<void> _loadDraft() async {
     try {

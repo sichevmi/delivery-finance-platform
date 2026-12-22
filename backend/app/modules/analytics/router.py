@@ -223,13 +223,14 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
     )
     summary = _summary_from_shifts(shifts)
 
-    # Плашки — по заказам за день
+    # Плашки — по заказам за день (незавершённые заказы не показываем)
     orders = (
         db.query(Order)
         .filter(
             Order.user_id == user_id,
             Order.start_at >= start,
             Order.start_at < end,
+            Order.status.notin_(("in_progress", "paused")),
         )
         .order_by(Order.start_at.desc())
         .all()

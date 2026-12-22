@@ -311,6 +311,13 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
   }
 
   // ===== СИНХРОНИЗАЦИЯ С СЕРВЕРОМ =====
+  /// Явная синхронизация смены с сервером (PATCH /shifts/{id}/state).
+  ///
+  /// При завершении заказа вызывается после `POST /orders` (upsert completed):
+  /// сервер сначала начисляет заказ в смену, затем PATCH перезаписывает totals
+  /// теми же значениями, поэтому двойного учёта нет.
+  Future<void> syncShiftToServer() => _syncShiftToServer();
+
   Future<void> _syncShiftToServer() async {
     if (!state.isActive || state.isCompleted || state.shiftId == null) return;
     if (_isLoading) return;
@@ -725,8 +732,9 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       processedIdleDistance: state.totalIdleDistance, // Просто фиксируем
     );
 
-    _syncShiftToServer();
-
+    // Синхронизацию смены запускает экран заказа после успешного upsert
+    // завершённого заказа (POST /orders → syncShiftToServer), чтобы не было
+    // двойного начисления: иначе PATCH мог бы уйти раньше POST.
     logMessage('✅ [SHIFT] Заказ завершён', category: 'SHIFT');
   }
 

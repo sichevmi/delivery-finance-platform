@@ -1,7 +1,16 @@
 from datetime import datetime
 
 from app.core.database import Base
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+)
 from sqlalchemy.orm import relationship
 
 
@@ -33,9 +42,16 @@ class Shift(Base):
 
 class Order(Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        Index("uq_orders_user_client_uuid", "user_id", "client_uuid", unique=True),
+        Index("ix_orders_user_status", "user_id", "status"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     local_id = Column(Integer, nullable=True)
+    # Идемпотентный ключ upsert'а заказа (совпадает с draftId на mobile).
+    # NULL у legacy-заказов: в unique-индексе NULL не конфликтует.
+    client_uuid = Column(String(36), nullable=True)
     user_id = Column(Integer, nullable=True)
     shift_id = Column(Integer, ForeignKey("shifts.id"), nullable=True)
 
@@ -74,7 +90,7 @@ class Delivery(Base):
     # фактический distance_to_client.
     paid_distance_no_bypass = Column(Float, nullable=True)
     tip = Column(Float, default=0.0)
-    status = Column(String, default="active")
+    status = Column(String, default="completed")
 
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

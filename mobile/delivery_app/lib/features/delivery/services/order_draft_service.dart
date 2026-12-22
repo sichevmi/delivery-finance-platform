@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:delivery_app/features/delivery/models/delivery.dart';
+import 'package:delivery_app/features/delivery/models/order.dart';
 
 /// Локальный черновик незавершённого заказа (вариант A).
 ///
@@ -84,6 +85,38 @@ class OrderDraft {
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-'
         '${hex.substring(20, 32)}';
+  }
+
+  /// Восстановить черновик из серверного заказа (GET /orders).
+  ///
+  /// Используется для «Продолжить», когда локального черновика нет:
+  /// [draftId] = clientUuid заказа (тот же ключ upsert'а), завершённые
+  /// доставки переносятся в [completedDeliveries], GPS-пробег обнуляется.
+  /// После завершённых доставок маршрут продолжается с сегмента «К клиенту»
+  /// (2), нумерация — со следующей доставки.
+  factory OrderDraft.fromServerOrder(Order order) {
+    final completed = order.deliveries
+        .where((d) => d.status == 'completed')
+        .toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
+    final nextDeliveryNumber =
+        completed.isEmpty ? 1 : completed.last.number + 1;
+    return OrderDraft(
+      draftId: order.clientUuid ?? generateDraftId(),
+      shiftId: order.shiftId,
+      serviceName: order.serviceName,
+      coefficient: order.coefficient,
+      orderStartAt: order.startAt ?? DateTime.now(),
+      savedAt: DateTime.now(),
+      currentSegment: completed.isEmpty ? 0 : 2,
+      deliveryNumber: nextDeliveryNumber,
+      distanceToShop: 0.0,
+      distanceToClient: 0.0,
+      gpsDistance: 0.0,
+      shopAddress: order.shopAddress,
+      shopAddressForOrder: order.shopAddress,
+      completedDeliveries: completed,
+    );
   }
 
   factory OrderDraft.fromJson(Map<String, dynamic> json) {

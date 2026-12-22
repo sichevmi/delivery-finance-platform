@@ -308,6 +308,36 @@ def test_analytics_day_tiles_are_orders(
     assert tiles[1]["deliveriesCount"] == 2
 
 
+def test_analytics_day_excludes_unfinished_orders(client, auth_headers, auth_user, make_order):
+    make_order(
+        auth_user.id,
+        status="in_progress",
+        start_at=datetime(2025, 3, 15, 10, 0),
+        total_income=500.0,
+    )
+    make_order(
+        auth_user.id,
+        status="paused",
+        start_at=datetime(2025, 3, 15, 11, 0),
+        total_income=600.0,
+    )
+    completed = make_order(
+        auth_user.id,
+        status="completed",
+        start_at=datetime(2025, 3, 15, 12, 0),
+        total_income=700.0,
+    )
+
+    response = client.get(
+        "/api/v1/analytics",
+        params={"year": 2025, "period": "day", "month": 3, "day": 15},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    tiles = response.json()["periodTiles"]
+    assert [t["orderId"] for t in tiles] == [completed.id]
+
+
 # ============================================================
 # API: GET /api/v1/analytics/order/{order_id}
 # ============================================================

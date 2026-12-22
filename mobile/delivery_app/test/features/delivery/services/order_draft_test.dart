@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:delivery_app/features/delivery/models/delivery.dart';
+import 'package:delivery_app/features/delivery/models/order.dart';
 import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -155,6 +156,81 @@ void main() {
         jsonEncode(restored.toJson()),
         jsonEncode(draft.toJson()),
       );
+    });
+  });
+
+  group('OrderDraft.fromServerOrder', () {
+    test('восстанавливает черновик из серверного заказа', () {
+      final start = DateTime(2026, 1, 10, 9, 0);
+      final order = Order(
+        id: 5,
+        clientUuid: '11111111-2222-4333-8444-555555555555',
+        shiftId: 42,
+        serviceName: 'Яндекс Еда',
+        coefficient: 1.5,
+        totalIncome: 1500.0,
+        status: 'in_progress',
+        startAt: start,
+        shopAddress: 'ул. Складская, 5',
+        deliveries: [
+          Delivery(
+            id: 1,
+            number: 1,
+            weight: 2.0,
+            distanceToShop: 2.0,
+            distanceToClient: 5.0,
+            status: 'completed',
+          ),
+          Delivery(
+            id: 2,
+            number: 2,
+            weight: 1.0,
+            distanceToShop: 1.0,
+            distanceToClient: 3.0,
+            status: 'in_progress',
+          ),
+        ],
+      );
+
+      final draft = OrderDraft.fromServerOrder(order);
+
+      expect(draft.draftId, order.clientUuid);
+      expect(draft.shiftId, 42);
+      expect(draft.serviceName, 'Яндекс Еда');
+      expect(draft.coefficient, 1.5);
+      expect(draft.orderStartAt.isAtSameMomentAs(start), isTrue);
+      expect(draft.shopAddress, 'ул. Складская, 5');
+      expect(draft.shopAddressForOrder, 'ул. Складская, 5');
+      expect(draft.gpsDistance, 0.0);
+      // Только завершённые доставки переносятся, нумерация — со следующей.
+      expect(draft.completedDeliveries, hasLength(1));
+      expect(draft.completedDeliveries.first.number, 1);
+      expect(draft.deliveryNumber, 2);
+      expect(draft.currentSegment, 2);
+    });
+
+    test('заказ без завершённых доставок — сегмент 0, доставка №1', () {
+      final order = Order(
+        id: 1,
+        clientUuid: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        serviceName: 'Заказ',
+        status: 'in_progress',
+        startAt: DateTime(2026, 1, 10, 9, 0),
+      );
+
+      final draft = OrderDraft.fromServerOrder(order);
+
+      expect(draft.currentSegment, 0);
+      expect(draft.deliveryNumber, 1);
+      expect(draft.completedDeliveries, isEmpty);
+    });
+
+    test('без clientUuid генерируется новый draftId', () {
+      final order = Order(id: 1, serviceName: 'Заказ', status: 'in_progress');
+
+      final draft = OrderDraft.fromServerOrder(order);
+
+      expect(draft.draftId, isNotEmpty);
     });
   });
 

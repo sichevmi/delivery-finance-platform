@@ -1,6 +1,6 @@
 import logging
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from app.core.database import get_db
 from app.modules.deliveries.models import (
@@ -12,8 +12,9 @@ from app.modules.deliveries.models import (
     X5Settings,
 )
 from app.modules.users.dependencies import get_current_user
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,111 @@ def _order_duration_seconds(order: Order) -> int:
 
 
 # ============================================================
+# СТАТУСЫ ЗАКАЗА И ДОСТАВКИ
+# ============================================================
+
+ORDER_STATUSES = {"in_progress", "paused", "completed", "cancelled"}
+DELIVERY_STATUSES = {"in_progress", "completed", "cancelled"}
+# Незавершённые заказы — не попадают в историю/сегодняшние агрегаты
+UNFINISHED_ORDER_STATUSES = ("in_progress", "paused")
+DEFAULT_HISTORY_STATUSES = ("completed", "cancelled")
+
+
+def _validate_order_status(status: Any) -> None:
+    """Проверить статус заказа по whitelist (400 при невалидном)."""
+    if status not in ORDER_STATUSES:
+        raise HTTPException(status_code=400, detail=f"Недопустимый статус заказа: {status}")
+
+
+def _validate_delivery_statuses(deliveries_data) -> None:
+    """Проверить статусы доставок из payload (только переданные)."""
+    for d_data in deliveries_data:
+        d_status = d_data.get("status")
+        if d_status is not None and d_status not in DELIVERY_STATUSES:
+            raise HTTPException(status_code=400, detail=f"Недопустимый статус доставки: {d_status}")
+
+
+def _check_order_transition(order: Order, new_status: str) -> None:
+    """Проверить допустимость перехода статуса заказа.
+
+    Терминальные статусы (completed/cancelled) необратимы: повтор того же
+    статуса разрешён (идемпотентно), любой другой переход — 400.
+    """
+    _validate_order_status(new_status)
+    current = order.status or "in_progress"
+    if current == new_status:
+        return
+    if current == "completed":
+        raise HTTPException(status_code=400, detail="Заказ уже завершён")
+    if current == "cancelled":
+        raise HTTPException(status_code=400, detail="Заказ уже отменён")
+
+
+def _delivery_payload(delivery: Delivery) -> Dict[str, Any]:
+    """Сериализация доставки для ответов API."""
+    return {
+        "id": delivery.id,
+        "number": delivery.number,
+        "weight": delivery.weight,
+        "distanceToShop": delivery.distance_to_shop,
+        "distanceToClient": delivery.distance_to_client,
+        "paidDistanceNoBypass": delivery.paid_distance_no_bypass,
+        "tip": delivery.tip or 0.0,
+        "status": delivery.status,
+        "startAt": delivery.start_at.isoformat() if delivery.start_at else None,
+        "endAt": delivery.end_at.isoformat() if delivery.end_at else None,
+    }
+
+
+def _order_payload(order: Order, deliveries) -> Dict[str, Any]:
+    """Сериализация заказа с доставками (единый формат для всех эндпоинтов)."""
+    return {
+        "id": order.id,
+        "localId": order.local_id,
+        "clientUuid": order.client_uuid,
+        "shiftId": order.shift_id,
+        "serviceName": order.service_name,
+        "coefficient": order.coefficient,
+        "deliveryNumber": order.delivery_number,
+        "totalDistance": order.total_distance,
+        "totalIncome": order.total_income,
+        "totalExpenses": order.total_expenses,
+        "netProfit": order.net_profit,
+        "totalTimeSeconds": _order_duration_seconds(order),
+        "shopAddress": order.shop_address,
+        "status": order.status,
+        "startAt": order.start_at.isoformat() if order.start_at else None,
+        "endAt": order.end_at.isoformat() if order.end_at else None,
+        "deliveries": [_delivery_payload(d) for d in deliveries],
+    }
+
+
+def _accrue_order_to_shift(db: Session, order: Order, now: datetime) -> None:
+    """Начислить завершённый заказ в смену заказа (ровно один раз на переходе в completed)."""
+    if not order.shift_id:
+        return
+    shift = db.query(Shift).filter(Shift.id == order.shift_id).first()
+    if not shift:
+        return
+    shift.orders_count = (shift.orders_count or 0) + 1
+    shift.total_income = (shift.total_income or 0.0) + (order.total_income or 0.0)
+    shift.total_expenses = (shift.total_expenses or 0.0) + (order.total_expenses or 0.0)
+    shift.net_profit = (shift.net_profit or 0.0) + (order.net_profit or 0.0)
+    shift.total_distance = (shift.total_distance or 0.0) + (order.total_distance or 0.0)
+    shift.updated_at = now
+
+
+def _order_deliveries(db: Session, order_id: int):
+    """Доставки заказа, упорядоченные по номеру."""
+    return (
+        db.query(Delivery)
+        .filter(Delivery.order_id == order_id)
+        .order_by(Delivery.number, Delivery.id)
+        .all()
+    )
+
+
+# ============================================================
 # ЭНДПОИНТЫ ДЛЯ ЗАГРУЗКИ ДАННЫХ
 # ============================================================
 
@@ -110,6 +216,7 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                 db.query(Order)
                 .filter(
                     Order.user_id == current_user.id,
+                    Order.status.notin_(UNFINISHED_ORDER_STATUSES),
                     or_(
                         Order.shift_id.in_(active_shift_ids),
                         func.date(Order.start_at) == today,
@@ -123,6 +230,7 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                 db.query(Order)
                 .filter(
                     Order.user_id == current_user.id,
+                    Order.status.notin_(UNFINISHED_ORDER_STATUSES),
                     func.date(Order.start_at) == today,
                 )
                 .order_by(Order.start_at.desc())
@@ -131,41 +239,8 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
 
         orders_data = []
         for order in orders:
-            deliveries = db.query(Delivery).filter(Delivery.order_id == order.id).all()
-            orders_data.append(
-                {
-                    "id": order.id,
-                    "localId": order.local_id,
-                    "shiftId": order.shift_id,
-                    "serviceName": order.service_name,
-                    "coefficient": order.coefficient,
-                    "deliveryNumber": order.delivery_number,
-                    "totalDistance": order.total_distance,
-                    "totalIncome": order.total_income,
-                    "totalExpenses": order.total_expenses,
-                    "netProfit": order.net_profit,
-                    "totalTimeSeconds": _order_duration_seconds(order),
-                    "shopAddress": order.shop_address,
-                    "status": order.status,
-                    "startAt": order.start_at.isoformat() if order.start_at else None,
-                    "endAt": order.end_at.isoformat() if order.end_at else None,
-                    "deliveries": [
-                        {
-                            "id": d.id,
-                            "number": d.number,
-                            "weight": d.weight,
-                            "distanceToShop": d.distance_to_shop,
-                            "distanceToClient": d.distance_to_client,
-                            "paidDistanceNoBypass": d.paid_distance_no_bypass,
-                            "tip": d.tip or 0.0,
-                            "status": d.status,
-                            "startAt": d.start_at.isoformat() if d.start_at else None,
-                            "endAt": d.end_at.isoformat() if d.end_at else None,
-                        }
-                        for d in deliveries
-                    ],
-                }
-            )
+            deliveries = _order_deliveries(db, order.id)
+            orders_data.append(_order_payload(order, deliveries))
 
         shifts_data = []
         for s in shifts:
@@ -173,7 +248,14 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
             order_time = s.total_order_time_seconds or 0
 
             if order_time == 0 and s.id:
-                shift_orders = db.query(Order).filter(Order.shift_id == s.id).all()
+                shift_orders = (
+                    db.query(Order)
+                    .filter(
+                        Order.shift_id == s.id,
+                        Order.status.notin_(UNFINISHED_ORDER_STATUSES),
+                    )
+                    .all()
+                )
                 for o in shift_orders:
                     order_time += _order_duration_seconds(o)
 
@@ -549,98 +631,212 @@ async def complete_shift(
 # ============================================================
 
 
-@router.post("/orders")
-async def create_order(
-    data: Dict[str, Any], db: Session = Depends(get_db), current_user=Depends(get_current_user)
-):
-    """Создать новый заказ с доставками"""
-    try:
-        shift = (
-            db.query(Shift)
-            .filter(
-                Shift.user_id == current_user.id,
-                Shift.status == "active",
-            )
-            .first()
-        )
-        if not shift:
-            raise HTTPException(status_code=400, detail="Нет активной смены")
+ORDER_FIELD_MAP = {
+    "serviceName": "service_name",
+    "coefficient": "coefficient",
+    "deliveryNumber": "delivery_number",
+    "totalDistance": "total_distance",
+    "totalIncome": "total_income",
+    "totalExpenses": "total_expenses",
+    "netProfit": "net_profit",
+    "shopAddress": "shop_address",
+}
 
-        now = datetime.now(timezone.utc)
-        now_naive = now.replace(tzinfo=None)
 
-        order_end_at = _parse_dt(data.get("endAt")) or now_naive
-        order_start_at = _parse_dt(data.get("startAt"))
-        if order_start_at is None:
-            legacy_total = data.get("totalTimeSeconds", 0) or 0
-            if legacy_total > 0:
-                order_start_at = order_end_at - timedelta(seconds=legacy_total)
-            else:
-                order_start_at = order_end_at
+def _resolve_order_timestamps(data: Dict[str, Any], now_naive: datetime):
+    """Таймстампы нового заказа: startAt/endAt или fallback (totalTimeSeconds / now)."""
+    order_end_at = _parse_dt(data.get("endAt")) or now_naive
+    order_start_at = _parse_dt(data.get("startAt"))
+    if order_start_at is None:
+        legacy_total = data.get("totalTimeSeconds", 0) or 0
+        if legacy_total > 0:
+            order_start_at = order_end_at - timedelta(seconds=legacy_total)
+        else:
+            order_start_at = order_end_at
+    return order_start_at, order_end_at
 
-        order = Order(
-            user_id=current_user.id,
-            shift_id=shift.id,
-            service_name=data.get("serviceName", "Заказ"),
-            coefficient=data.get("coefficient", 1.0),
-            delivery_number=data.get("deliveryNumber", 1),
-            total_distance=data.get("totalDistance", 0.0),
-            total_income=data.get("totalIncome", 0.0),
-            total_expenses=data.get("totalExpenses", 0.0),
-            net_profit=data.get("netProfit", 0.0),
-            shop_address=data.get("shopAddress", ""),
-            status="active",
-            start_at=order_start_at,
-            end_at=order_end_at,
-            updated_at=now,
-        )
-        db.add(order)
-        db.commit()
-        db.refresh(order)
 
-        deliveries_data = data.get("deliveries", [])
-        for d_data in deliveries_data:
+def _apply_order_fields(
+    order: Order, data: Dict[str, Any], now_naive: datetime, new_status: str
+) -> None:
+    """Обновить поля существующего заказа только по переданным в payload ключам."""
+    for api_key, attr in ORDER_FIELD_MAP.items():
+        if api_key in data:
+            setattr(order, attr, data[api_key])
+
+    start_at = _parse_dt(data.get("startAt"))
+    if start_at is not None:
+        order.start_at = start_at
+    end_at = _parse_dt(data.get("endAt"))
+    if end_at is not None:
+        order.end_at = end_at
+    elif new_status == "completed" and order.end_at is None:
+        order.end_at = now_naive
+
+    if order.start_at is None:
+        legacy_total = data.get("totalTimeSeconds", 0) or 0
+        base_end = order.end_at or now_naive
+        if legacy_total > 0:
+            order.start_at = base_end - timedelta(seconds=legacy_total)
+        else:
+            order.start_at = base_end
+
+
+def _upsert_deliveries(db: Session, order: Order, deliveries_data, now: datetime) -> None:
+    """Upsert доставок заказа по (order_id, number). Отсутствующие в payload не удаляются."""
+    existing = {d.number: d for d in _order_deliveries(db, order.id)}
+    for d_data in deliveries_data:
+        number = d_data.get("number", 0)
+        d_status = d_data.get("status") or "completed"
+        start_at = _parse_dt(d_data.get("startAt"))
+        end_at = _parse_dt(d_data.get("endAt"))
+        delivery = existing.get(number)
+        if delivery is None:
             delivery = Delivery(
                 order_id=order.id,
-                number=d_data.get("number", 0),
+                number=number,
                 weight=d_data.get("weight", 0.0),
                 distance_to_shop=d_data.get("distanceToShop", 0.0),
                 distance_to_client=d_data.get("distanceToClient", 0.0),
                 paid_distance_no_bypass=d_data.get("paidDistanceNoBypass"),
                 tip=d_data.get("tip", 0.0),
-                status="completed",
-                start_at=_parse_dt(d_data.get("startAt")),
-                end_at=_parse_dt(d_data.get("endAt")),
+                status=d_status,
+                start_at=start_at,
+                end_at=end_at,
                 updated_at=now,
             )
             db.add(delivery)
+            existing[number] = delivery
+            continue
 
-        shift.orders_count += 1
-        shift.total_income += order.total_income
-        shift.total_expenses += order.total_expenses
-        shift.net_profit += order.net_profit
-        shift.total_distance += order.total_distance
-        shift.updated_at = now
+        if "weight" in d_data:
+            delivery.weight = d_data["weight"]
+        if "distanceToShop" in d_data:
+            delivery.distance_to_shop = d_data["distanceToShop"]
+        if "distanceToClient" in d_data:
+            delivery.distance_to_client = d_data["distanceToClient"]
+        if "paidDistanceNoBypass" in d_data:
+            delivery.paid_distance_no_bypass = d_data["paidDistanceNoBypass"]
+        if "tip" in d_data:
+            delivery.tip = d_data["tip"]
+        delivery.status = d_status
+        if start_at is not None:
+            delivery.start_at = start_at
+        if end_at is not None:
+            delivery.end_at = end_at
+        delivery.updated_at = now
+
+
+@router.post("/orders")
+async def create_order(
+    data: Dict[str, Any], db: Session = Depends(get_db), current_user=Depends(get_current_user)
+):
+    """Создать заказ или обновить существующий (upsert по clientUuid)."""
+    try:
+        client_uuid = data.get("clientUuid")
+        if client_uuid is not None:
+            client_uuid = str(client_uuid).strip() or None
+        if client_uuid is not None and len(client_uuid) > 36:
+            raise HTTPException(status_code=400, detail="clientUuid слишком длинный")
+
+        requested_status = data.get("status")
+        if requested_status is not None:
+            _validate_order_status(requested_status)
+
+        deliveries_data = data.get("deliveries", []) or []
+        _validate_delivery_statuses(deliveries_data)
+
+        now = datetime.now(timezone.utc)
+        now_naive = now.replace(tzinfo=None)
+
+        order = None
+        if client_uuid:
+            order = (
+                db.query(Order)
+                .filter(Order.user_id == current_user.id, Order.client_uuid == client_uuid)
+                .first()
+            )
+
+        created = False
+        old_status = None
+        if order is None:
+            # ---- создание нового заказа ----
+            # Legacy-клиент (без clientUuid) создаёт сразу завершённый заказ
+            new_status = requested_status or ("completed" if client_uuid is None else "in_progress")
+            _validate_order_status(new_status)
+
+            shift = (
+                db.query(Shift)
+                .filter(
+                    Shift.user_id == current_user.id,
+                    Shift.status == "active",
+                )
+                .first()
+            )
+            if not shift:
+                raise HTTPException(status_code=400, detail="Нет активной смены")
+
+            order_start_at, order_end_at = _resolve_order_timestamps(data, now_naive)
+            order = Order(
+                user_id=current_user.id,
+                shift_id=shift.id,
+                client_uuid=client_uuid,
+                service_name=data.get("serviceName", "Заказ"),
+                coefficient=data.get("coefficient", 1.0),
+                delivery_number=data.get("deliveryNumber", 1),
+                total_distance=data.get("totalDistance", 0.0),
+                total_income=data.get("totalIncome", 0.0),
+                total_expenses=data.get("totalExpenses", 0.0),
+                net_profit=data.get("netProfit", 0.0),
+                shop_address=data.get("shopAddress", ""),
+                status=new_status,
+                start_at=order_start_at,
+                end_at=order_end_at,
+                updated_at=now,
+            )
+            db.add(order)
+            try:
+                db.commit()
+                db.refresh(order)
+                created = True
+            except IntegrityError:
+                # Гонка: параллельный запрос уже создал заказ с этим clientUuid
+                db.rollback()
+                order = (
+                    db.query(Order)
+                    .filter(Order.user_id == current_user.id, Order.client_uuid == client_uuid)
+                    .first()
+                )
+                if order is None:
+                    logger.error(f"❌ Не удалось создать заказ client_uuid={client_uuid}")
+                    raise HTTPException(status_code=500, detail="Не удалось создать заказ")
+
+        if not created:
+            # ---- обновление существующего заказа ----
+            old_status = order.status or "in_progress"
+            new_status = requested_status or old_status
+            _validate_order_status(new_status)
+            _check_order_transition(order, new_status)
+            _apply_order_fields(order, data, now_naive, new_status)
+            order.status = new_status
+
+        _upsert_deliveries(db, order, deliveries_data, now)
+
+        # Начисление в смену — ровно один раз, на переходе в completed
+        if old_status != "completed" and new_status == "completed":
+            _accrue_order_to_shift(db, order, now)
+
+        order.updated_at = now
         db.commit()
+        db.refresh(order)
 
-        logger.info(f"✅ Заказ создан: id={order.id}, доставок={len(deliveries_data)}")
+        deliveries = _order_deliveries(db, order.id)
+        logger.info(
+            f"✅ Заказ {'создан' if created else 'обновлён'}: id={order.id}, "
+            f"status={order.status}, доставок={len(deliveries)}"
+        )
 
-        return {
-            "id": order.id,
-            "shiftId": order.shift_id,
-            "serviceName": order.service_name,
-            "coefficient": order.coefficient,
-            "deliveryNumber": order.delivery_number,
-            "totalDistance": order.total_distance,
-            "totalIncome": order.total_income,
-            "totalExpenses": order.total_expenses,
-            "netProfit": order.net_profit,
-            "totalTimeSeconds": _order_duration_seconds(order),
-            "startAt": order.start_at.isoformat() if order.start_at else None,
-            "endAt": order.end_at.isoformat() if order.end_at else None,
-            "shopAddress": order.shop_address,
-            "status": order.status,
-        }
+        return _order_payload(order, deliveries)
     except HTTPException:
         raise
     except Exception as e:
@@ -666,25 +862,137 @@ async def complete_order(
             raise HTTPException(status_code=404, detail="Заказ не найден")
         if order.status == "completed":
             raise HTTPException(status_code=400, detail="Заказ уже завершён")
+        if order.status == "cancelled":
+            raise HTTPException(status_code=400, detail="Заказ уже отменён")
 
+        old_status = order.status
         now = datetime.now(timezone.utc)
         order.status = "completed"
         if order.end_at is None:
             order.end_at = now
         order.updated_at = now
+
+        if old_status != "completed":
+            _accrue_order_to_shift(db, order, now)
+
         db.commit()
         db.refresh(order)
-
-        shift = db.query(Shift).filter(Shift.id == order.shift_id).first()
-        if shift:
-            shift.updated_at = now
-            db.commit()
 
         return {"status": "ok", "order": {"id": order.id, "status": "completed"}}
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"❌ Ошибка завершения заказа: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/orders")
+async def list_orders(
+    status: Optional[str] = Query(
+        None,
+        description="CSV статусов (in_progress,paused,completed,cancelled). "
+        "По умолчанию — история: completed,cancelled",
+    ),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Список заказов пользователя с фильтром по статусам и пагинацией."""
+    try:
+        if status:
+            statuses = [s.strip() for s in status.split(",") if s.strip()]
+            if not statuses:
+                raise HTTPException(status_code=400, detail="Пустой фильтр статусов")
+            for s in statuses:
+                _validate_order_status(s)
+        else:
+            statuses = list(DEFAULT_HISTORY_STATUSES)
+
+        query = db.query(Order).filter(Order.user_id == current_user.id, Order.status.in_(statuses))
+        total = query.count()
+        orders = (
+            query.order_by(Order.start_at.desc(), Order.id.desc()).limit(limit).offset(offset).all()
+        )
+
+        deliveries_by_order: Dict[int, list] = {}
+        order_ids = [o.id for o in orders]
+        if order_ids:
+            deliveries = (
+                db.query(Delivery)
+                .filter(Delivery.order_id.in_(order_ids))
+                .order_by(Delivery.number, Delivery.id)
+                .all()
+            )
+            for d in deliveries:
+                deliveries_by_order.setdefault(d.order_id, []).append(d)
+
+        return {
+            "status": "success",
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "orders": [_order_payload(o, deliveries_by_order.get(o.id, [])) for o in orders],
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Ошибка получения заказов: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.patch("/orders/{order_id}")
+async def update_order_status(
+    order_id: int,
+    data: Dict[str, Any],
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Изменить статус заказа (пауза/возобновление/отмена/завершение)."""
+    try:
+        new_status = data.get("status")
+        if new_status is None:
+            raise HTTPException(status_code=400, detail="Не указан статус")
+        _validate_order_status(new_status)
+
+        order = (
+            db.query(Order)
+            .filter(
+                Order.id == order_id,
+                Order.user_id == current_user.id,
+            )
+            .first()
+        )
+        if not order:
+            raise HTTPException(status_code=404, detail="Заказ не найден")
+
+        old_status = order.status or "in_progress"
+        _check_order_transition(order, new_status)
+
+        if old_status == new_status:
+            # Идемпотентный повтор: без изменений и без повторного начисления
+            return _order_payload(order, _order_deliveries(db, order.id))
+
+        now = datetime.now(timezone.utc)
+        order.status = new_status
+        if new_status == "completed" and order.end_at is None:
+            order.end_at = now.replace(tzinfo=None)
+        order.updated_at = now
+
+        # Начисление в смену — только при переходе в completed (отмена не начисляет)
+        if old_status != "completed" and new_status == "completed":
+            _accrue_order_to_shift(db, order, now)
+
+        db.commit()
+        db.refresh(order)
+
+        logger.info(f"🔄 Статус заказа изменён: id={order.id}, {old_status} -> {new_status}")
+
+        return _order_payload(order, _order_deliveries(db, order.id))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"❌ Ошибка изменения статуса заказа: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 

@@ -259,7 +259,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     _draftTimer?.cancel();
     _draftTimer = Timer.periodic(
       const Duration(seconds: 12),
-      (_) => _saveDraftNow(),
+      (_) {
+        _saveDraftNow();
+        // Повторный upsert текущего заказа (страховка от сетевых сбоев).
+        _syncOrderToServer(
+          status: _state.isPaused ? 'paused' : 'in_progress',
+          includeDeliveries: true,
+        );
+      },
     );
   }
 
@@ -320,6 +327,86 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     await _draftService.clear();
   }
 
+  // ===== СИНХРОНИЗАЦИЯ ЗАКАЗА С СЕРВЕРОМ (upsert по clientUuid = draftId) =====
+
+  /// Статус доставки для API: legacy-значение 'active' трактуем как completed.
+  static String _deliveryStatusForApi(String status) {
+    switch (status) {
+      case 'in_progress':
+      case 'completed':
+      case 'cancelled':
+        return status;
+      default:
+        return 'completed';
+    }
+  }
+
+  /// Upsert заказа на сервере: POST /orders с `clientUuid = _draftId`.
+  ///
+  /// Сервер начисляет заказ в смену только при переходе в `completed`,
+  /// поэтому `in_progress`/`paused`/`cancelled` смену не меняют.
+  Future<bool> _syncOrderToServer({
+    required String status,
+    String? serviceName,
+    double? totalDistance,
+    double? totalIncome,
+    double? totalExpenses,
+    double? netProfit,
+    List<Delivery>? deliveries,
+    bool includeDeliveries = false,
+    DateTime? endAt,
+    int? deliveryNumber,
+  }) async {
+    if (_draftId.isEmpty) {
+      _draftId = OrderDraft.generateDraftId();
+    }
+    final payload = <String, dynamic>{
+      'clientUuid': _draftId,
+      'status': status,
+      'serviceName': serviceName ?? widget.serviceName,
+      'coefficient': _state.coefficient,
+      'deliveryNumber': deliveryNumber ?? _state.deliveryNumber,
+      'totalDistance': totalDistance ?? _state.distance,
+      'totalIncome': totalIncome ?? 0.0,
+      'totalExpenses': totalExpenses ?? 0.0,
+      'netProfit': netProfit ?? 0.0,
+      'startAt': _state.orderStartAt?.toIso8601String(),
+      'endAt': (endAt ?? DateTime.now()).toIso8601String(),
+      'shopAddress': _state.shopAddressForOrder ?? '',
+    };
+    if (includeDeliveries || deliveries != null) {
+      final list = deliveries ?? _state.completedDeliveries;
+      payload['deliveries'] = list
+          .map((d) => {
+                'number': d.number,
+                'weight': d.weight,
+                'startAt': d.startAt?.toIso8601String(),
+                'endAt': d.endAt?.toIso8601String(),
+                'distanceToShop': d.distanceToShop,
+                'distanceToClient': d.distanceToClient,
+                'paidDistanceNoBypass': d.paidDistanceNoBypass,
+                'tip': d.tip,
+                'status': _deliveryStatusForApi(d.status),
+              })
+          .toList();
+    }
+    try {
+      await ApiService().createOrder(payload);
+      logMessage(
+        '✅ [ORDER] Заказ синхронизирован: clientUuid=$_draftId, status=$status',
+        category: 'ORDER',
+      );
+      return true;
+    } catch (e) {
+      logMessage(
+        '⚠️ [ORDER] Ошибка синхронизации заказа ($status): $e',
+        category: 'ORDER',
+        level: LogLevel.error,
+      );
+      return false;
+    }
+  }
+
   void _initOrderRoute() {
     logMessage('🟢 OrderRouteScreen._initOrderRoute()');
     _draftId = OrderDraft.generateDraftId();
@@ -339,6 +426,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     _gpsService.resetDistance();
     _startSegment();
     _saveDraftNow();
+    // Заказ появляется на сервере сразу (in_progress), чтобы его можно было
+    // продолжить/отменить с вкладки «Заказы».
+    _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
   }
 
   void _restoreFromDraft(OrderDraft draft) {
@@ -381,6 +471,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     // Новый отсчёт GPS без скачка: gpsDistanceBase уже содержит накопленное,
     // resetDistance() обнуляет внутренний счётчик GpsService и эмитит 0.0.
     _gpsService.resetDistance();
+    // Подстраховка: если заказ ещё не создан на сервере — создаём с тем же id.
+    _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
   }
 
   void _startSegment() {
@@ -665,9 +757,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       distanceToShop: _state.distanceToShop,
       distanceToClient: actualDistance,
       paidDistanceNoBypass: paidDistance,
+      tip: _state.tip,
+      status: 'completed',
       startAt: _state.deliveryStartAt ?? _state.orderStartAt,
       endAt: _state.segmentEndTime ?? DateTime.now(),
-      tip: _state.tip,
     );
 
     final updatedList = List<Delivery>.from(_state.completedDeliveries)
@@ -735,6 +828,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       });
     }
     _scheduleDraftSave();
+    _syncOrderToServer(
+      status: _state.isPaused ? 'paused' : 'in_progress',
+      includeDeliveries: true,
+    );
   }
 
   void _updateWeight(double value) {
@@ -761,9 +858,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         distanceToShop: _state.distanceToShop,
         distanceToClient: actualDistance,
         paidDistanceNoBypass: paidDistance,
+        tip: _state.tip,
+        status: 'completed',
         startAt: _state.deliveryStartAt ?? _state.orderStartAt,
         endAt: _state.segmentEndTime ?? DateTime.now(),
-        tip: _state.tip,
       );
       newCompletedDeliveries.add(currentDelivery);
     }
@@ -794,6 +892,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
     _gpsService.resetDistance();
     _startSegment();
+    // Сообщаем серверу о завершённой доставке (upsert, статус заказа прежний).
+    _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
   }
 
   // ===== ОТМЕНА =====
@@ -902,6 +1002,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       distanceToClient: 0,
       paidDistanceNoBypass: null,
       tip: 0,
+      status: 'cancelled',
     );
 
     Navigator.push(
@@ -925,36 +1026,21 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         _isProcessing = false;
         return;
       }
-      try {
-        final apiService = ApiService();
-        await apiService.createOrder({
-          'serviceName': 'Отмена заказа',
-          'coefficient': _state.coefficient,
-          'deliveryNumber': 1,
-          'totalDistance': totalDistance,
-          'totalIncome': orderCost,
-          'totalExpenses': totalExpenses,
-          'netProfit': netProfit,
-          'startAt': _state.orderStartAt?.toIso8601String(),
-          'endAt': end.toIso8601String(),
-          'shopAddress': _state.shopAddressForOrder ?? '',
-          'deliveries': [
-            {
-              'number': 1,
-              'weight': 0,
-              'startAt': _state.orderStartAt?.toIso8601String(),
-              'endAt': end.toIso8601String(),
-              'distanceToShop': distanceToShop,
-              'distanceToClient': 0,
-              'paidDistanceNoBypass': null,
-              'tip': 0,
-              'status': 'cancelled',
-            }
-          ],
-        });
-      } catch (e) {
-        logMessage('❌ Ошибка создания заказа-отмены: $e', category: 'ORDER');
-      }
+      // Отмена = перевод того же заказа в cancelled (без начисления в смену).
+      await _syncOrderToServer(
+        status: 'cancelled',
+        serviceName: widget.serviceName,
+        totalDistance: totalDistance,
+        totalIncome: orderCost,
+        totalExpenses: totalExpenses,
+        netProfit: netProfit,
+        deliveries: [cancelDelivery],
+        includeDeliveries: true,
+        endAt: end,
+        deliveryNumber: 1,
+      );
+      // Сначала POST /orders, затем PATCH смены (перезапись totals).
+      await ref.read(shiftProvider.notifier).syncShiftToServer();
       await _clearDraftAndDisable();
       if (mounted) {
         setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
@@ -1025,6 +1111,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       distanceToClient: distanceToClient,
       paidDistanceNoBypass: null,
       tip: 0,
+      status: 'completed',
     );
 
     Navigator.push(
@@ -1056,36 +1143,21 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
         }
       } else {
-        try {
-          final apiService = ApiService();
-          await apiService.createOrder({
-            'serviceName': 'Возврат в магазин',
-            'coefficient': _state.coefficient,
-            'deliveryNumber': _state.deliveryNumber,
-            'totalDistance': totalDistance,
-            'totalIncome': orderCost,
-            'totalExpenses': totalExpenses,
-            'netProfit': netProfit,
-            'startAt': _state.orderStartAt?.toIso8601String(),
-            'endAt': end.toIso8601String(),
-            'shopAddress': _state.shopAddressForOrder ?? '',
-            'deliveries': [
-              {
-                'number': 1,
-                'weight': _state.weight ?? 0,
-                'startAt': _state.deliveryStartAt?.toIso8601String(),
-                'endAt': end.toIso8601String(),
-                'distanceToShop': distanceToShop,
-                'distanceToClient': distanceToClient,
-                'paidDistanceNoBypass': null,
-                'tip': 0,
-                'status': 'completed',
-              }
-            ],
-          });
-        } catch (e) {
-          logMessage('❌ Ошибка создания заказа возврата: $e');
-        }
+        // Возврат в магазин = завершение того же заказа (completed, 1 доставка).
+        await _syncOrderToServer(
+          status: 'completed',
+          serviceName: widget.serviceName,
+          totalDistance: totalDistance,
+          totalIncome: orderCost,
+          totalExpenses: totalExpenses,
+          netProfit: netProfit,
+          deliveries: [returnDelivery],
+          includeDeliveries: true,
+          endAt: end,
+          deliveryNumber: 1,
+        );
+        // Сначала POST /orders (сервер +=), затем PATCH смены (перезапись totals).
+        await ref.read(shiftProvider.notifier).syncShiftToServer();
         await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
@@ -1163,36 +1235,19 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             await ref.refreshStats();
           } catch (_) {}
         }
-        try {
-          final apiService = ApiService();
-          await apiService.createOrder({
-            'serviceName': widget.serviceName,
-            'coefficient': _state.coefficient,
-            'deliveryNumber': _state.deliveryNumber,
-            'totalDistance': actualTotalDistance,
-            'totalIncome': totalCost,
-            'totalExpenses': totalExpenses,
-            'netProfit': netProfit,
-            'startAt': _state.orderStartAt?.toIso8601String(),
-            'endAt': end.toIso8601String(),
-            'shopAddress': _state.shopAddressForOrder ?? '',
-            'deliveries': _state.completedDeliveries
-                .map((d) => {
-                      'number': d.number,
-                      'weight': d.weight,
-                      'startAt': d.startAt?.toIso8601String(),
-                      'endAt': d.endAt?.toIso8601String(),
-                      'distanceToShop': d.distanceToShop,
-                      'distanceToClient': d.distanceToClient,
-                      'paidDistanceNoBypass': d.paidDistanceNoBypass,
-                      'tip': d.tip,
-                      'status': d.status,
-                    })
-                .toList(),
-          });
-        } catch (e) {
-          logMessage('❌ Ошибка создания заказа: $e');
-        }
+        // Завершение заказа: сервер начисляет заказ в смену при переходе
+        // в completed; PATCH смены отправляется только после успешного POST.
+        await _syncOrderToServer(
+          status: 'completed',
+          totalDistance: actualTotalDistance,
+          totalIncome: totalCost,
+          totalExpenses: totalExpenses,
+          netProfit: netProfit,
+          deliveries: _state.completedDeliveries,
+          includeDeliveries: true,
+          endAt: end,
+        );
+        await ref.read(shiftProvider.notifier).syncShiftToServer();
         await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
