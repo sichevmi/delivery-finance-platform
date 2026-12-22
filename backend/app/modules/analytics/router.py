@@ -16,6 +16,13 @@ router = APIRouter(prefix="/analytics", tags=["analytics"])
 MONTH_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
 
 
+def _order_duration_seconds(order: Order) -> int:
+    """Длительность заказа: end_at - start_at, иначе legacy total_time_seconds."""
+    if order.start_at and order.end_at:
+        return max(0, int((order.end_at - order.start_at).total_seconds()))
+    return order.total_time_seconds or 0
+
+
 def _month_bounds(year: int, month: int):
     start = datetime(year, month, 1)
     end = datetime(year + 1, 1, 1) if month == 12 else datetime(year, month + 1, 1)
@@ -279,10 +286,12 @@ async def get_order_details(
         "totalIncome": order.total_income,
         "totalExpenses": order.total_expenses,
         "netProfit": order.net_profit,
-        "totalTimeSeconds": order.total_time_seconds,
+        "totalTimeSeconds": _order_duration_seconds(order),
         "shopAddress": order.shop_address,
         "status": order.status,
         "createdAt": order.created_at.isoformat() if order.created_at else None,
+        "startAt": order.start_at.isoformat() if order.start_at else None,
+        "endAt": order.end_at.isoformat() if order.end_at else None,
         "deliveries": [
             {
                 "id": d.id,
@@ -297,6 +306,8 @@ async def get_order_details(
                 "timeDelivery": d.time_delivery,
                 "tip": d.tip,
                 "status": d.status,
+                "startAt": d.start_at.isoformat() if d.start_at else None,
+                "endAt": d.end_at.isoformat() if d.end_at else None,
             }
             for d in deliveries
         ],

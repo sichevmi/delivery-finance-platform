@@ -392,3 +392,31 @@ def test_order_details_requires_auth(client, auth_user, make_order):
     order = make_order(auth_user.id)
     response = client.get(f"/api/v1/analytics/order/{order.id}")
     assert response.status_code in (401, 403)
+
+
+def test_order_details_uses_start_end_at_for_total_time(
+    client, auth_headers, auth_user, make_order, make_delivery
+):
+    order = make_order(
+        auth_user.id,
+        total_time_seconds=9999,
+        status="completed",
+        created_at=datetime(2026, 1, 10, 10, 0),
+        start_at=datetime(2026, 1, 10, 9, 0),
+        end_at=datetime(2026, 1, 10, 9, 45),
+    )
+    make_delivery(
+        order.id,
+        start_at=datetime(2026, 1, 10, 9, 10),
+        end_at=datetime(2026, 1, 10, 9, 40),
+    )
+
+    response = client.get(f"/api/v1/analytics/order/{order.id}", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["startAt"] == "2026-01-10T09:00:00"
+    assert data["endAt"] == "2026-01-10T09:45:00"
+    assert data["totalTimeSeconds"] == 2700
+    delivery = data["deliveries"][0]
+    assert delivery["startAt"] == "2026-01-10T09:10:00"
+    assert delivery["endAt"] == "2026-01-10T09:40:00"

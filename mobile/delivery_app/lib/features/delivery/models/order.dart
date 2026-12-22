@@ -13,6 +13,8 @@ class Order {
   final Duration totalTime;
   final String? shopAddress;
   final String status;
+  final DateTime? startAt;
+  final DateTime? endAt;
   final List<Delivery> deliveries;
 
   Order({
@@ -29,6 +31,8 @@ class Order {
     this.shopAddress,
     this.status = 'active',
     this.deliveries = const [],
+    this.startAt,
+    this.endAt,
   });
 
   factory Order.fromJson(Map<String, dynamic> json) {
@@ -48,6 +52,8 @@ class Order {
           : Duration.zero,
       shopAddress: json['shopAddress'],
       status: json['status'] ?? 'active',
+      startAt: _parseLocalOrNull(json['startAt']),
+      endAt: _parseLocalOrNull(json['endAt']),
       deliveries: (json['deliveries'] as List?)
               ?.map((d) => Delivery.fromJson(d))
               .toList() ??
@@ -69,8 +75,33 @@ class Order {
       'totalTimeSeconds': totalTime.inSeconds,
       'shopAddress': shopAddress,
       'status': status,
+      'startAt': startAt?.toIso8601String(),
+      'endAt': endAt?.toIso8601String(),
       'deliveries': deliveries.map((d) => d.toJson()).toList(),
     };
+  }
+
+  static DateTime? _parseLocalOrNull(dynamic value) {
+    if (value == null) return null;
+    if (value is DateTime) return value.toLocal();
+    final s = value.toString();
+    final parsed = DateTime.tryParse(s);
+    if (parsed == null) return null;
+    var hasTz = false;
+    if (s.contains('Z')) hasTz = true;
+    if (s.contains('+')) hasTz = true;
+    if (RegExp(r'-\d{2}:\d{2}$').hasMatch(s)) hasTz = true;
+    if (hasTz) return parsed.toLocal();
+    return DateTime.utc(
+      parsed.year,
+      parsed.month,
+      parsed.day,
+      parsed.hour,
+      parsed.minute,
+      parsed.second,
+      parsed.millisecond,
+      parsed.microsecond,
+    ).toLocal();
   }
 
   static double _roundToTwo(double value) {

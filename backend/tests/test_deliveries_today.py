@@ -184,3 +184,34 @@ def test_today_idle_time_never_negative(client, auth_headers, auth_user, make_sh
     response = client.get("/api/v1/sync/today", headers=auth_headers)
     assert response.status_code == 200
     assert response.json()["shifts"][0]["totalIdleTimeSeconds"] == 0
+
+
+def test_today_returns_start_end_at_and_computed_total_time(
+    client, auth_headers, auth_user, make_shift, make_order, make_delivery
+):
+    now = datetime.utcnow()
+    shift = make_shift(auth_user.id, status="active", created_at=now)
+    order = make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        created_at=now,
+        start_at=datetime(2026, 1, 10, 9, 0),
+        end_at=datetime(2026, 1, 10, 9, 30),
+        total_time_seconds=0,
+    )
+    make_delivery(
+        order.id,
+        start_at=datetime(2026, 1, 10, 9, 5),
+        end_at=datetime(2026, 1, 10, 9, 25),
+    )
+
+    response = client.get("/api/v1/sync/today", headers=auth_headers)
+    assert response.status_code == 200
+    o = response.json()["orders"][0]
+    assert o["startAt"] == "2026-01-10T09:00:00"
+    assert o["endAt"] == "2026-01-10T09:30:00"
+    # Длительность берётся из end_at - start_at, а не из total_time_seconds
+    assert o["totalTimeSeconds"] == 1800
+    d = o["deliveries"][0]
+    assert d["startAt"] == "2026-01-10T09:05:00"
+    assert d["endAt"] == "2026-01-10T09:25:00"

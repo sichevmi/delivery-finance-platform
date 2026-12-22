@@ -19,6 +19,7 @@ repos:
     hooks:
       - id: flake8
         files: ^backend/
+        exclude: ^backend/alembic/(env\.py|versions/)
         args: [--max-line-length=100, --extend-ignore=E203]
 
   # Flutter / Dart

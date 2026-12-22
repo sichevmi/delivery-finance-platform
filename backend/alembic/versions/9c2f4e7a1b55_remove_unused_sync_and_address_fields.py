@@ -66,9 +66,7 @@ def downgrade() -> None:
     if "is_synced" not in shift_columns:
         op.add_column(
             "shifts",
-            sa.Column(
-                "is_synced", sa.Boolean(), server_default="false", nullable=True
-            ),
+            sa.Column("is_synced", sa.Boolean(), server_default="false", nullable=True),
         )
     if "synced_at" not in shift_columns:
         op.add_column("shifts", sa.Column("synced_at", sa.DateTime(), nullable=True))
@@ -81,9 +79,7 @@ def downgrade() -> None:
     if "is_synced" not in order_columns:
         op.add_column(
             "orders",
-            sa.Column(
-                "is_synced", sa.Boolean(), server_default="false", nullable=True
-            ),
+            sa.Column("is_synced", sa.Boolean(), server_default="false", nullable=True),
         )
     if "synced_at" not in order_columns:
         op.add_column("orders", sa.Column("synced_at", sa.DateTime(), nullable=True))
@@ -105,11 +101,7 @@ def downgrade() -> None:
     if "is_synced" not in delivery_columns:
         op.add_column(
             "deliveries",
-            sa.Column(
-                "is_synced", sa.Boolean(), server_default="false", nullable=True
-            ),
+            sa.Column("is_synced", sa.Boolean(), server_default="false", nullable=True),
         )
     if "synced_at" not in delivery_columns:
-        op.add_column(
-            "deliveries", sa.Column("synced_at", sa.DateTime(), nullable=True)
-        )
+        op.add_column("deliveries", sa.Column("synced_at", sa.DateTime(), nullable=True))

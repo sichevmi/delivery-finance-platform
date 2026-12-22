@@ -1,5 +1,5 @@
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict
 
 from app.core.database import get_db
@@ -54,6 +54,29 @@ def _apply_shift_stats(shift: Shift, data: Dict[str, Any]) -> None:
     for api_key, attr in SHIFT_STAT_FIELDS.items():
         if api_key in data:
             setattr(shift, attr, data[api_key])
+
+
+def _parse_dt(value: Any):
+    """Парсит ISO-строку или datetime в naive UTC (или None)."""
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _order_duration_seconds(order: Order) -> int:
+    """Длительность заказа: end_at - start_at, иначе legacy total_time_seconds."""
+    if order.start_at and order.end_at:
+        return max(0, int((order.end_at - order.start_at).total_seconds()))
+    return order.total_time_seconds or 0
 
 
 # ============================================================
@@ -121,10 +144,12 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "totalIncome": order.total_income,
                     "totalExpenses": order.total_expenses,
                     "netProfit": order.net_profit,
-                    "totalTimeSeconds": order.total_time_seconds,
+                    "totalTimeSeconds": _order_duration_seconds(order),
                     "shopAddress": order.shop_address,
                     "status": order.status,
                     "createdAt": order.created_at.isoformat() if order.created_at else None,
+                    "startAt": order.start_at.isoformat() if order.start_at else None,
+                    "endAt": order.end_at.isoformat() if order.end_at else None,
                     "deliveries": [
                         {
                             "id": d.id,
@@ -139,6 +164,8 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                             "timeDelivery": d.time_delivery,
                             "tip": d.tip or 0.0,
                             "status": d.status,
+                            "startAt": d.start_at.isoformat() if d.start_at else None,
+                            "endAt": d.end_at.isoformat() if d.end_at else None,
                         }
                         for d in deliveries
                     ],
@@ -550,6 +577,16 @@ async def create_order(
             raise HTTPException(status_code=400, detail="Нет активной смены")
 
         now = datetime.now(timezone.utc)
+        now_naive = now.replace(tzinfo=None)
+
+        order_end_at = _parse_dt(data.get("endAt")) or now_naive
+        order_start_at = _parse_dt(data.get("startAt"))
+        if order_start_at is None:
+            legacy_total = data.get("totalTimeSeconds", 0) or 0
+            if legacy_total > 0:
+                order_start_at = order_end_at - timedelta(seconds=legacy_total)
+            else:
+                order_start_at = order_end_at
 
         order = Order(
             user_id=current_user.id,
@@ -564,6 +601,8 @@ async def create_order(
             total_time_seconds=data.get("totalTimeSeconds", 0),
             shop_address=data.get("shopAddress", ""),
             status="active",
+            start_at=order_start_at,
+            end_at=order_end_at,
             created_at=now,
             updated_at=now,
         )
@@ -586,6 +625,8 @@ async def create_order(
                 time_delivery=d_data.get("timeDelivery", 0),
                 tip=d_data.get("tip", 0.0),
                 status="completed",
+                start_at=_parse_dt(d_data.get("startAt")),
+                end_at=_parse_dt(d_data.get("endAt")),
                 created_at=now,
                 updated_at=now,
             )
@@ -611,7 +652,9 @@ async def create_order(
             "totalIncome": order.total_income,
             "totalExpenses": order.total_expenses,
             "netProfit": order.net_profit,
-            "totalTimeSeconds": order.total_time_seconds,
+            "totalTimeSeconds": _order_duration_seconds(order),
+            "startAt": order.start_at.isoformat() if order.start_at else None,
+            "endAt": order.end_at.isoformat() if order.end_at else None,
             "shopAddress": order.shop_address,
             "status": order.status,
         }
@@ -643,6 +686,8 @@ async def complete_order(
 
         now = datetime.now(timezone.utc)
         order.status = "completed"
+        if order.end_at is None:
+            order.end_at = now
         order.updated_at = now
         db.commit()
         db.refresh(order)

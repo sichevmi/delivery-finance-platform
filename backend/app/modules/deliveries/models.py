@@ -53,6 +53,10 @@ class Order(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
+    # start_at - начало заказа (старт маршрута), end_at - завершение заказа.
+    start_at = Column(DateTime, nullable=True)
+    end_at = Column(DateTime, nullable=True)
+
     shift = relationship("Shift", back_populates="orders")
     deliveries = relationship("Delivery", back_populates="order", cascade="all, delete-orphan")
 
@@ -79,6 +83,10 @@ class Delivery(Base):
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    # start_at - начало сегмента «К клиенту», end_at - завершение доставки.
+    start_at = Column(DateTime, nullable=True)
+    end_at = Column(DateTime, nullable=True)
 
     order = relationship("Order", back_populates="deliveries")
 

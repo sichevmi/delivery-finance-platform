@@ -59,4 +59,38 @@ void main() {
       expect(delivery.paidDistanceToClient, isNull);
     });
   });
+  group('Delivery.startAt/endAt', () {
+    test('fromJson читает startAt/endAt (naive UTC)', () {
+      final delivery = Delivery.fromJson({
+        'id': 1,
+        'startAt': '2026-01-10T09:20:00',
+        'endAt': '2026-01-10T09:50:00',
+      });
+
+      expect(delivery.startAt, isNotNull);
+      expect(delivery.endAt, isNotNull);
+      expect(delivery.startAt!.toUtc(), DateTime.utc(2026, 1, 10, 9, 20));
+      expect(delivery.endAt!.toUtc(), DateTime.utc(2026, 1, 10, 9, 50));
+    });
+
+    test('toJson передаёт startAt/endAt в ISO', () {
+      final json = _delivery()
+          .copyWith(
+            startAt: DateTime.utc(2026, 1, 10, 9, 20),
+            endAt: DateTime.utc(2026, 1, 10, 9, 50),
+          )
+          .toJson();
+
+      expect(
+          json['startAt'], DateTime.utc(2026, 1, 10, 9, 20).toIso8601String());
+      expect(json['endAt'], DateTime.utc(2026, 1, 10, 9, 50).toIso8601String());
+    });
+
+    test('fromJson без startAt/endAt даёт null', () {
+      final delivery = Delivery.fromJson({'id': 1});
+
+      expect(delivery.startAt, isNull);
+      expect(delivery.endAt, isNull);
+    });
+  });
 }

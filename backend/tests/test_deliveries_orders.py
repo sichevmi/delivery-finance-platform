@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from app.modules.deliveries.models import Delivery, Order, Shift
 
 ORDER_PAYLOAD = {
@@ -200,3 +202,111 @@ def test_other_user_cannot_complete_order(client, auth_headers, second_user_head
 
     response = client.post(f"/api/v1/orders/{order_id}/complete", headers=second_user_headers)
     assert response.status_code == 404
+
+
+# ============================================================
+# ТАЙМСТАМПЫ ЗАКАЗА И ДОСТАВОК (start_at / end_at)
+# ============================================================
+
+
+def test_create_order_stores_start_end_at(client, auth_headers, db_session):
+    _active_shift_id(client, auth_headers)
+    payload = dict(ORDER_PAYLOAD)
+    payload["startAt"] = "2026-01-10T09:00:00+00:00"
+    payload["endAt"] = "2026-01-10T10:00:00+00:00"
+    payload["deliveries"] = [
+        {
+            "number": 1,
+            "weight": 3.5,
+            "distanceToShop": 1.5,
+            "distanceToClient": 2.5,
+            "startAt": "2026-01-10T09:20:00+00:00",
+            "endAt": "2026-01-10T09:50:00+00:00",
+        },
+        {
+            "number": 2,
+            "weight": 2.0,
+            "distanceToShop": 1.0,
+            "distanceToClient": 1.0,
+        },
+    ]
+
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["startAt"] == "2026-01-10T09:00:00"
+    assert data["endAt"] == "2026-01-10T10:00:00"
+    # Длительность считается из таймстампов: 1 час == 3600 сек
+    assert data["totalTimeSeconds"] == 3600
+
+    db_session.expire_all()
+    order = db_session.query(Order).filter(Order.id == data["id"]).first()
+    # naive UTC
+    assert order.start_at == datetime(2026, 1, 10, 9, 0)
+    assert order.end_at == datetime(2026, 1, 10, 10, 0)
+
+    by_number = {
+        d.number: d for d in db_session.query(Delivery).filter(Delivery.order_id == order.id).all()
+    }
+    assert by_number[1].start_at == datetime(2026, 1, 10, 9, 20)
+    assert by_number[1].end_at == datetime(2026, 1, 10, 9, 50)
+    # Вторая доставка без startAt/endAt — таймстампы остаются NULL
+    assert by_number[2].start_at is None
+    assert by_number[2].end_at is None
+
+
+def test_create_order_start_at_falls_back_to_total_time_seconds(client, auth_headers, db_session):
+    _active_shift_id(client, auth_headers)
+    payload = {
+        "totalTimeSeconds": 600,
+        "deliveries": [],
+        "endAt": "2026-01-10T12:00:00+00:00",
+    }
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["endAt"] == "2026-01-10T12:00:00"
+    assert data["startAt"] == "2026-01-10T11:50:00"
+    assert data["totalTimeSeconds"] == 600
+
+    db_session.expire_all()
+    order = db_session.query(Order).filter(Order.id == data["id"]).first()
+    assert order.start_at == datetime(2026, 1, 10, 11, 50)
+    assert order.end_at == datetime(2026, 1, 10, 12, 0)
+
+
+def test_complete_order_sets_end_at_when_missing(
+    client, auth_headers, auth_user, make_order, db_session
+):
+    _active_shift_id(client, auth_headers)
+    order = make_order(
+        auth_user.id,
+        status="active",
+        start_at=datetime(2026, 1, 10, 9, 0),
+        end_at=None,
+    )
+    response = client.post(f"/api/v1/orders/{order.id}/complete", headers=auth_headers)
+    assert response.status_code == 200
+
+    db_session.expire_all()
+    updated = db_session.query(Order).filter(Order.id == order.id).first()
+    assert updated.end_at is not None
+
+
+def test_complete_order_keeps_existing_end_at(
+    client, auth_headers, auth_user, make_order, db_session
+):
+    _active_shift_id(client, auth_headers)
+    fixed_end = datetime(2026, 1, 10, 10, 0)
+    order = make_order(
+        auth_user.id,
+        status="active",
+        start_at=datetime(2026, 1, 10, 9, 0),
+        end_at=fixed_end,
+    )
+    response = client.post(f"/api/v1/orders/{order.id}/complete", headers=auth_headers)
+    assert response.status_code == 200
+
+    db_session.expire_all()
+    updated = db_session.query(Order).filter(Order.id == order.id).first()
+    assert updated.end_at == fixed_end

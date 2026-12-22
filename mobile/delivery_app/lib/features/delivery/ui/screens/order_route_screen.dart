@@ -58,6 +58,8 @@ class _OrderRouteState {
   final String? manualShopAddress;
   final bool showManualShopInput;
   final double tip;
+  final DateTime? orderStartAt;
+  final DateTime? deliveryStartAt;
 
   _OrderRouteState({
     this.currentSegment = 0,
@@ -94,6 +96,8 @@ class _OrderRouteState {
     this.manualShopAddress,
     this.showManualShopInput = false,
     this.tip = 0.0,
+    this.orderStartAt,
+    this.deliveryStartAt,
   });
 
   _OrderRouteState copyWith({
@@ -131,6 +135,8 @@ class _OrderRouteState {
     String? manualShopAddress,
     bool? showManualShopInput,
     double? tip,
+    DateTime? orderStartAt,
+    DateTime? deliveryStartAt,
   }) {
     return _OrderRouteState(
       currentSegment: currentSegment ?? this.currentSegment,
@@ -167,6 +173,8 @@ class _OrderRouteState {
       manualShopAddress: manualShopAddress ?? this.manualShopAddress,
       showManualShopInput: showManualShopInput ?? this.showManualShopInput,
       tip: tip ?? this.tip,
+      orderStartAt: orderStartAt ?? this.orderStartAt,
+      deliveryStartAt: deliveryStartAt ?? this.deliveryStartAt,
     );
   }
 }
@@ -240,6 +248,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         paidDistanceInput: 0.0,
         distance: 0.0,
         gpsDistance: 0.0,
+        orderStartAt: DateTime.now(),
       );
     });
     _gpsService.resetDistance();
@@ -248,10 +257,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   void _startSegment() {
     logMessage('🟢 _startSegment() сегмент ${_state.currentSegment}');
+    final segmentStartedAt = DateTime.now();
     setState(() {
       _state = _state.copyWith(
-        segmentStartTime: DateTime.now(),
+        segmentStartTime: segmentStartedAt,
         segmentEndTime: null,
+        deliveryStartAt: _state.currentSegment == 2
+            ? segmentStartedAt
+            : _state.deliveryStartAt,
         totalPauseDuration: Duration.zero,
         isPaused: false,
         pauseStartTime: null,
@@ -531,6 +544,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       timeToClient: _state.timeToClient,
       distanceToClient: actualDistance,
       paidDistanceToClient: paidDistance,
+      startAt: _state.deliveryStartAt ?? _state.orderStartAt,
+      endAt: _state.segmentEndTime ?? DateTime.now(),
       timeDelivery: _state.timeDelivery,
       tip: _state.tip,
     );
@@ -628,6 +643,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         timeToClient: _state.timeToClient,
         distanceToClient: actualDistance,
         paidDistanceToClient: paidDistance,
+        startAt: _state.deliveryStartAt ?? _state.orderStartAt,
+        endAt: _state.segmentEndTime ?? DateTime.now(),
         timeDelivery: _state.timeDelivery,
         tip: _state.tip,
       );
@@ -749,7 +766,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final totalExpenses = _roundToTwo(totalDistance * totalCostPerKm);
     const orderCost = 0.0;
     final netProfit = _roundToTwo(orderCost - totalExpenses);
-    final totalTime = _getSegmentTime();
+    final totalTime = _calculateTotalTime();
 
     final shiftNotifier = ref.read(shiftProvider.notifier);
     shiftNotifier.finishOrder(
@@ -763,6 +780,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       id: 0,
       number: 1,
       weight: 0,
+      startAt: _state.orderStartAt,
+      endAt: end,
       timeToShop: totalTime,
       distanceToShop: distanceToShop,
       timeReceiving: 0,
@@ -805,11 +824,15 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           'totalExpenses': totalExpenses,
           'netProfit': netProfit,
           'totalTimeSeconds': totalTime,
+          'startAt': _state.orderStartAt?.toIso8601String(),
+          'endAt': end.toIso8601String(),
           'shopAddress': _state.shopAddressForOrder ?? '',
           'deliveries': [
             {
               'number': 1,
               'weight': 0,
+              'startAt': _state.orderStartAt?.toIso8601String(),
+              'endAt': end.toIso8601String(),
               'timeToShop': totalTime,
               'distanceToShop': distanceToShop,
               'timeReceiving': 0,
@@ -874,6 +897,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final totalExpenses = _roundToTwo(totalDistance * totalCostPerKm);
     const orderCost = 175.0;
     final netProfit = _roundToTwo(orderCost - totalExpenses);
+    final end = DateTime.now();
     final totalTime = _calculateTotalTime();
 
     ref.read(shiftProvider.notifier).finishOrder(
@@ -887,6 +911,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       id: 0,
       number: 1,
       weight: _state.weight ?? 0,
+      startAt: _state.deliveryStartAt ?? _state.orderStartAt,
+      endAt: end,
       timeToShop: _state.timeToShop,
       distanceToShop: distanceToShop,
       timeReceiving: _state.timeReceiving,
@@ -936,11 +962,15 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             'totalExpenses': totalExpenses,
             'netProfit': netProfit,
             'totalTimeSeconds': totalTime,
+            'startAt': _state.orderStartAt?.toIso8601String(),
+            'endAt': end.toIso8601String(),
             'shopAddress': _state.shopAddressForOrder ?? '',
             'deliveries': [
               {
                 'number': 1,
                 'weight': _state.weight ?? 0,
+                'startAt': _state.deliveryStartAt?.toIso8601String(),
+                'endAt': end.toIso8601String(),
                 'timeToShop': _state.timeToShop,
                 'distanceToShop': distanceToShop,
                 'timeReceiving': _state.timeReceiving,
@@ -973,6 +1003,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     final pricing = ref.read(pricingProvider);
     final settings = ref.read(settingsProvider);
 
+    final end = DateTime.now();
     final totalTime = _calculateTotalTime();
     // Фактический пробег (магазин + до клиентов) — база для расходов
     final actualTotalDistance = _calculateTotalDistance();
@@ -1042,11 +1073,15 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             'totalExpenses': totalExpenses,
             'netProfit': netProfit,
             'totalTimeSeconds': totalTime,
+            'startAt': _state.orderStartAt?.toIso8601String(),
+            'endAt': end.toIso8601String(),
             'shopAddress': _state.shopAddressForOrder ?? '',
             'deliveries': _state.completedDeliveries
                 .map((d) => {
                       'number': d.number,
                       'weight': d.weight,
+                      'startAt': d.startAt?.toIso8601String(),
+                      'endAt': d.endAt?.toIso8601String(),
                       'timeToShop': d.timeToShop,
                       'distanceToShop': d.distanceToShop,
                       'timeReceiving': d.timeReceiving,
@@ -1071,13 +1106,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   }
 
   int _calculateTotalTime() {
-    if (_state.completedDeliveries.isEmpty) return 0;
-    final first = _state.completedDeliveries.first;
-    int total = first.timeToShop + first.timeReceiving;
-    for (final d in _state.completedDeliveries) {
-      total += d.timeToClient + d.timeDelivery;
-    }
-    return total;
+    final start = _state.orderStartAt;
+    if (start == null) return 0;
+    return DateTime.now().difference(start).inSeconds.clamp(0, 86400).toInt();
   }
 
   double _calculateTotalDistance() {
