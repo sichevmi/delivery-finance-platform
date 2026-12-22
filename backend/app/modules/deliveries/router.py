@@ -687,7 +687,6 @@ ORDER_FIELD_MAP = {
     "serviceName": "service_name",
     "coefficient": "coefficient",
     "deliveryNumber": "delivery_number",
-    "totalDistance": "total_distance",
     "totalIncome": "total_income",
     "totalExpenses": "total_expenses",
     "netProfit": "net_profit",
@@ -695,17 +694,26 @@ ORDER_FIELD_MAP = {
 }
 
 
-def _resolve_order_timestamps(data: Dict[str, Any], now_naive: datetime):
-    """Таймстампы нового заказа: startAt/endAt или fallback (totalTimeSeconds / now)."""
-    order_end_at = _parse_dt(data.get("endAt")) or now_naive
-    order_start_at = _parse_dt(data.get("startAt"))
-    if order_start_at is None:
+def _resolve_order_timestamps(data: Dict[str, Any], now_naive: datetime, new_status: str) -> tuple:
+    """Таймстампы нового заказа.
+
+    Незавершённый заказ (in_progress/paused): end_at = None (момент завершения
+    ещё не наступил), start_at = startAt или now.
+    Терминальный (completed/cancelled): end_at = endAt или now, start_at =
+    startAt или fallback (endAt - totalTimeSeconds / endAt).
+    """
+    start_at = _parse_dt(data.get("startAt"))
+    if new_status in UNFINISHED_ORDER_STATUSES:
+        return (start_at or now_naive), None
+
+    end_at = _parse_dt(data.get("endAt")) or now_naive
+    if start_at is None:
         legacy_total = data.get("totalTimeSeconds", 0) or 0
         if legacy_total > 0:
-            order_start_at = order_end_at - timedelta(seconds=legacy_total)
+            start_at = end_at - timedelta(seconds=legacy_total)
         else:
-            order_start_at = order_end_at
-    return order_start_at, order_end_at
+            start_at = end_at
+    return start_at, end_at
 
 
 def _apply_order_fields(
@@ -719,11 +727,16 @@ def _apply_order_fields(
     start_at = _parse_dt(data.get("startAt"))
     if start_at is not None:
         order.start_at = start_at
-    end_at = _parse_dt(data.get("endAt"))
-    if end_at is not None:
-        order.end_at = end_at
-    elif new_status == "completed" and order.end_at is None:
-        order.end_at = now_naive
+
+    if new_status in UNFINISHED_ORDER_STATUSES:
+        # Незавершённый заказ: end_at всегда NULL (переданный endAt игнорируется).
+        order.end_at = None
+    else:
+        end_at = _parse_dt(data.get("endAt"))
+        if end_at is not None:
+            order.end_at = end_at
+        elif order.end_at is None:
+            order.end_at = now_naive
 
     if order.start_at is None:
         legacy_total = data.get("totalTimeSeconds", 0) or 0
@@ -735,15 +748,24 @@ def _apply_order_fields(
 
 
 def _upsert_deliveries(db: Session, order: Order, deliveries_data, now: datetime) -> None:
-    """Upsert доставок заказа по (order_id, number). Отсутствующие в payload не удаляются."""
+    """Upsert доставок заказа по (order_id, number). Отсутствующие не удаляются.
+
+    - статус: из payload; для новой доставки без статуса — in_progress у
+      незавершённого заказа, иначе completed; при обновлении без статуса
+      статус не меняется;
+    - end_at: in_progress → NULL, completed/cancelled → endAt или now.
+    """
+    now_naive = now.replace(tzinfo=None) if now.tzinfo else now
     existing = {d.number: d for d in _order_deliveries(db, order.id)}
+    order_unfinished = order.status in UNFINISHED_ORDER_STATUSES
     for d_data in deliveries_data:
         number = d_data.get("number", 0)
-        d_status = d_data.get("status") or "completed"
+        payload_status = d_data.get("status")
         start_at = _parse_dt(d_data.get("startAt"))
-        end_at = _parse_dt(d_data.get("endAt"))
+        payload_end_at = _parse_dt(d_data.get("endAt"))
         delivery = existing.get(number)
         if delivery is None:
+            d_status = payload_status or ("in_progress" if order_unfinished else "completed")
             delivery = Delivery(
                 order_id=order.id,
                 number=number,
@@ -754,7 +776,7 @@ def _upsert_deliveries(db: Session, order: Order, deliveries_data, now: datetime
                 tip=d_data.get("tip", 0.0),
                 status=d_status,
                 start_at=start_at,
-                end_at=end_at,
+                end_at=(None if d_status == "in_progress" else (payload_end_at or now_naive)),
                 updated_at=now,
             )
             db.add(delivery)
@@ -771,12 +793,34 @@ def _upsert_deliveries(db: Session, order: Order, deliveries_data, now: datetime
             delivery.paid_distance_no_bypass = d_data["paidDistanceNoBypass"]
         if "tip" in d_data:
             delivery.tip = d_data["tip"]
-        delivery.status = d_status
+        if payload_status is not None:
+            delivery.status = payload_status
         if start_at is not None:
             delivery.start_at = start_at
-        if end_at is not None:
-            delivery.end_at = end_at
+        if delivery.status == "in_progress":
+            delivery.end_at = None
+        elif payload_end_at is not None:
+            delivery.end_at = payload_end_at
+        elif delivery.end_at is None:
+            delivery.end_at = now_naive
         delivery.updated_at = now
+
+
+def _recalc_order_distance(db: Session, order: Order, payload_distance: Any = None) -> None:
+    """Пересчитать total_distance заказа по доставкам.
+
+    Формула как в mobile _calculateTotalDistance: distance_to_shop первой
+    доставки + сумма distance_to_client по всем доставкам. Если доставок нет
+    (legacy-заказ) — fallback на переданное в payload значение.
+    """
+    deliveries = _order_deliveries(db, order.id)
+    if deliveries:
+        total = (deliveries[0].distance_to_shop or 0.0) + sum(
+            (d.distance_to_client or 0.0) for d in deliveries
+        )
+        order.total_distance = round(total, 2)
+    elif payload_distance is not None:
+        order.total_distance = payload_distance
 
 
 @router.post("/orders")
@@ -828,7 +872,7 @@ async def create_order(
             if not shift:
                 raise HTTPException(status_code=400, detail="Нет активной смены")
 
-            order_start_at, order_end_at = _resolve_order_timestamps(data, now_naive)
+            order_start_at, order_end_at = _resolve_order_timestamps(data, now_naive, new_status)
             order = Order(
                 user_id=current_user.id,
                 shift_id=shift.id,
@@ -875,6 +919,9 @@ async def create_order(
         _upsert_deliveries(db, order, deliveries_data, now)
 
         order.updated_at = now
+        db.flush()
+        # total_distance — из доставок (fallback на payload только для legacy без доставок).
+        _recalc_order_distance(db, order, data.get("totalDistance"))
         # Смена — пересчёт из заказов (идемпотентно: completed → доход/счётчик,
         # cancelled → только расходы/пробег/время).
         db.flush()
@@ -918,9 +965,10 @@ async def complete_order(
             raise HTTPException(status_code=400, detail="Заказ уже отменён")
 
         now = datetime.now(timezone.utc)
+        now_naive = now.replace(tzinfo=None)
         order.status = "completed"
         if order.end_at is None:
-            order.end_at = now
+            order.end_at = now_naive
         order.updated_at = now
 
         db.flush()
@@ -1025,9 +1073,23 @@ async def update_order_status(
             return _order_payload(order, _order_deliveries(db, order.id))
 
         now = datetime.now(timezone.utc)
+        now_naive = now.replace(tzinfo=None)
         order.status = new_status
-        if new_status == "completed" and order.end_at is None:
-            order.end_at = now.replace(tzinfo=None)
+        if new_status in UNFINISHED_ORDER_STATUSES:
+            order.end_at = None
+        elif new_status == "completed":
+            if order.end_at is None:
+                order.end_at = now_naive
+        elif new_status == "cancelled":
+            # end_at — момент отмены; если уже заполнен (legacy) — не затираем.
+            if order.end_at is None:
+                order.end_at = now_naive
+            # Незавершённые доставки отменяются вместе с заказом.
+            for delivery in _order_deliveries(db, order.id):
+                if delivery.status == "in_progress":
+                    delivery.status = "cancelled"
+                    delivery.end_at = now_naive
+                    delivery.updated_at = now
         order.updated_at = now
 
         # Смена — пересчёт из заказов: completed даёт доход/счётчик, cancelled —

@@ -329,22 +329,12 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   // ===== СИНХРОНИЗАЦИЯ ЗАКАЗА С СЕРВЕРОМ (upsert по clientUuid = draftId) =====
 
-  /// Статус доставки для API: legacy-значение 'active' трактуем как completed.
-  static String _deliveryStatusForApi(String status) {
-    switch (status) {
-      case 'in_progress':
-      case 'completed':
-      case 'cancelled':
-        return status;
-      default:
-        return 'completed';
-    }
-  }
-
   /// Upsert заказа на сервере: POST /orders с `clientUuid = _draftId`.
   ///
   /// Сервер начисляет заказ в смену только при переходе в `completed`,
   /// поэтому `in_progress`/`paused`/`cancelled` смену не меняют.
+  /// `endAt` передаётся только для терминальных статусов (completed/cancelled),
+  /// до завершения `end_at` на сервере остаётся NULL.
   Future<bool> _syncOrderToServer({
     required String status,
     String? serviceName,
@@ -360,35 +350,39 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (_draftId.isEmpty) {
       _draftId = OrderDraft.generateDraftId();
     }
+    final isTerminal = status == 'completed' || status == 'cancelled';
     final payload = <String, dynamic>{
       'clientUuid': _draftId,
       'status': status,
       'serviceName': serviceName ?? widget.serviceName,
       'coefficient': _state.coefficient,
       'deliveryNumber': deliveryNumber ?? _state.deliveryNumber,
-      'totalDistance': totalDistance ?? _state.distance,
       'totalIncome': totalIncome ?? 0.0,
       'totalExpenses': totalExpenses ?? 0.0,
       'netProfit': netProfit ?? 0.0,
       'startAt': _state.orderStartAt?.toIso8601String(),
-      'endAt': (endAt ?? DateTime.now()).toIso8601String(),
       'shopAddress': _state.shopAddressForOrder ?? '',
     };
+    if (isTerminal) {
+      // total_distance и endAt имеют смысл только для завершённого заказа.
+      payload['totalDistance'] = totalDistance ?? _calculateTotalDistance();
+      payload['endAt'] = (endAt ?? DateTime.now()).toIso8601String();
+    }
     if (includeDeliveries || deliveries != null) {
-      final list = deliveries ?? _state.completedDeliveries;
-      payload['deliveries'] = list
-          .map((d) => {
-                'number': d.number,
-                'weight': d.weight,
-                'startAt': d.startAt?.toIso8601String(),
-                'endAt': d.endAt?.toIso8601String(),
-                'distanceToShop': d.distanceToShop,
-                'distanceToClient': d.distanceToClient,
-                'paidDistanceNoBypass': d.paidDistanceNoBypass,
-                'tip': d.tip,
-                'status': _deliveryStatusForApi(d.status),
-              })
-          .toList();
+      payload['deliveries'] = deliveries != null
+          ? deliveries.map(OrderSyncPayload.mapDelivery).toList()
+          : OrderSyncPayload.buildDeliveries(
+              orderStatus: status,
+              completedDeliveries: _state.completedDeliveries,
+              currentDeliveryNumber: _state.deliveryNumber,
+              weight: _state.weight,
+              distanceToShop: _state.distanceToShop,
+              distanceToClient: _state.distanceToClient,
+              paidDistanceNoBypass: _state.paidDistanceNoBypass,
+              tip: _state.tip,
+              startAt: _state.deliveryStartAt ?? _state.orderStartAt,
+              endAt: endAt,
+            );
     }
     try {
       await ApiService().createOrder(payload);
@@ -577,6 +571,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     });
     _isProcessing = false;
     _scheduleDraftSave();
+    if (_state.currentSegment == 1) {
+      // Шаг «магазин»: адрес магазина сохранён, заказ создан/обновлён.
+      _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
+    }
   }
 
   void _onManualShopAddressChanged(String value) {
@@ -610,6 +608,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     });
     _shopAddressController.clear();
     _startSegment();
+    // Шаг «магазин»: адрес введён вручную, заказ создан/обновлён.
+    _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
   }
 
   // ===== ОСНОВНОЕ ДЕЙСТВИЕ =====
@@ -684,6 +684,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             );
           });
           _startSegment();
+          // Шаг «магазин»: distance_to_shop записан.
+          _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
         }
         _isProcessing = false;
         break;
@@ -697,6 +699,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           _state = _state.copyWith(currentSegment: 2);
         });
         _startSegment();
+        // Шаг «вес»: weight записан.
+        _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
         _isProcessing = false;
         break;
 
@@ -705,6 +709,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           _state = _state.copyWith(currentSegment: 3);
         });
         _startSegment();
+        // Шаг «к клиенту»: distance_to_client записан.
+        _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
         _isProcessing = false;
         break;
 
@@ -960,6 +966,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (shouldCancel == true && mounted) {
       _gpsSubscription?.cancel();
       ref.read(shiftProvider.notifier).cancelOrder();
+      // Отмена на сервере: тот же заказ → cancelled (текущая доставка cancelled).
+      await _syncOrderToServer(
+        status: 'cancelled',
+        serviceName: widget.serviceName,
+        endAt: DateTime.now(),
+        includeDeliveries: true,
+      );
       await _clearDraftAndDisable();
       if (mounted) Navigator.of(context).pop();
     }

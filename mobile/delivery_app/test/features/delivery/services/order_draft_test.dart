@@ -234,6 +234,121 @@ void main() {
     });
   });
 
+  group('OrderSyncPayload.buildDeliveries', () {
+    final completed = [
+      Delivery(
+        id: 0,
+        number: 1,
+        weight: 2.0,
+        distanceToShop: 2.0,
+        distanceToClient: 5.0,
+        status: 'completed',
+        startAt: DateTime(2026, 1, 10, 9, 20),
+        endAt: DateTime(2026, 1, 10, 9, 50),
+      ),
+    ];
+
+    test('in_progress: завершённые + текущая доставка in_progress', () {
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'in_progress',
+        completedDeliveries: completed,
+        currentDeliveryNumber: 2,
+        weight: 3.5,
+        distanceToShop: 0.0,
+        distanceToClient: 4.2,
+        tip: 50.0,
+        startAt: DateTime(2026, 1, 10, 10, 0),
+      );
+
+      expect(list, hasLength(2));
+      expect(list[0]['number'], 1);
+      expect(list[0]['status'], 'completed');
+      final current = list[1];
+      expect(current['number'], 2);
+      expect(current['status'], 'in_progress');
+      expect(current['endAt'], isNull);
+      expect(current['weight'], 3.5);
+      expect(current['distanceToClient'], 4.2);
+      expect(current['tip'], 50.0);
+      expect(current['startAt'], isNotNull);
+    });
+
+    test('paused: текущая доставка остаётся in_progress', () {
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'paused',
+        completedDeliveries: completed,
+        currentDeliveryNumber: 2,
+        distanceToShop: 1.1,
+      );
+
+      expect(list, hasLength(2));
+      expect(list[1]['status'], 'in_progress');
+      expect(list[1]['distanceToShop'], 1.1);
+      expect(list[1]['endAt'], isNull);
+    });
+
+    test('текущая доставка уже в списке завершённых — не дублируется', () {
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'in_progress',
+        completedDeliveries: completed,
+        currentDeliveryNumber: 1,
+      );
+
+      expect(list, hasLength(1));
+      expect(list[0]['number'], 1);
+      expect(list[0]['status'], 'completed');
+    });
+
+    test('completed: только завершённые доставки', () {
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'completed',
+        completedDeliveries: completed,
+        currentDeliveryNumber: 2,
+      );
+
+      expect(list, hasLength(1));
+      expect(list[0]['number'], 1);
+    });
+
+    test('cancelled: текущая доставка помечается cancelled с endAt', () {
+      final end = DateTime(2026, 1, 10, 11, 0);
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'cancelled',
+        completedDeliveries: completed,
+        currentDeliveryNumber: 2,
+        distanceToShop: 1.5,
+        endAt: end,
+      );
+
+      expect(list, hasLength(2));
+      final current = list[1];
+      expect(current['number'], 2);
+      expect(current['status'], 'cancelled');
+      expect(current['endAt'], end.toIso8601String());
+      expect(current['distanceToShop'], 1.5);
+    });
+
+    test('legacy-статус active маппится в completed', () {
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'completed',
+        completedDeliveries: [
+          Delivery(
+            id: 0,
+            number: 1,
+            weight: 1.0,
+            distanceToShop: 1.0,
+            distanceToClient: 1.0,
+            status: 'active',
+          ),
+        ],
+        currentDeliveryNumber: 2,
+      );
+
+      expect(list, hasLength(1));
+      expect(list[0]['status'], 'completed');
+    });
+  });
+
   group('OrderDraftService', () {
     test('save/load/clear', () async {
       final service = OrderDraftService();

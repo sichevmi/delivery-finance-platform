@@ -238,6 +238,90 @@ class OrderDraft {
   }
 }
 
+/// Сборка payload доставок для POST /orders (upsert по шагам маршрута).
+///
+/// Вынесена из экрана маршрута, чтобы покрывать юнит-тестами:
+/// - `in_progress`/`paused`: завершённые доставки + текущая (in_progress,
+///   endAt = null), если её ещё нет в списке завершённых;
+/// - `completed`: только завершённые доставки;
+/// - `cancelled`: завершённые + текущая доставка в статусе cancelled.
+class OrderSyncPayload {
+  OrderSyncPayload._();
+
+  /// Статус доставки для API: legacy-значение 'active' трактуем как completed.
+  static String deliveryStatusForApi(String status) {
+    switch (status) {
+      case 'in_progress':
+      case 'completed':
+      case 'cancelled':
+        return status;
+      default:
+        return 'completed';
+    }
+  }
+
+  /// Сериализация завершённой/сохранённой доставки для API.
+  static Map<String, dynamic> mapDelivery(Delivery d) {
+    return {
+      'number': d.number,
+      'weight': d.weight,
+      'startAt': d.startAt?.toIso8601String(),
+      'endAt': d.endAt?.toIso8601String(),
+      'distanceToShop': d.distanceToShop,
+      'distanceToClient': d.distanceToClient,
+      'paidDistanceNoBypass': d.paidDistanceNoBypass,
+      'tip': d.tip,
+      'status': deliveryStatusForApi(d.status),
+    };
+  }
+
+  /// Список доставок для payload заказа в статусе [orderStatus].
+  static List<Map<String, dynamic>> buildDeliveries({
+    required String orderStatus,
+    required List<Delivery> completedDeliveries,
+    required int currentDeliveryNumber,
+    double? weight,
+    double distanceToShop = 0.0,
+    double distanceToClient = 0.0,
+    double? paidDistanceNoBypass,
+    double tip = 0.0,
+    DateTime? startAt,
+    DateTime? endAt,
+  }) {
+    final result = completedDeliveries.map(mapDelivery).toList(growable: true);
+    final hasCurrent =
+        completedDeliveries.any((d) => d.number == currentDeliveryNumber);
+    if (hasCurrent) return result;
+
+    if (orderStatus == 'in_progress' || orderStatus == 'paused') {
+      result.add({
+        'number': currentDeliveryNumber,
+        'weight': weight ?? 0.0,
+        'startAt': startAt?.toIso8601String(),
+        'endAt': null,
+        'distanceToShop': distanceToShop,
+        'distanceToClient': distanceToClient,
+        'paidDistanceNoBypass': paidDistanceNoBypass,
+        'tip': tip,
+        'status': 'in_progress',
+      });
+    } else if (orderStatus == 'cancelled') {
+      result.add({
+        'number': currentDeliveryNumber,
+        'weight': weight ?? 0.0,
+        'startAt': startAt?.toIso8601String(),
+        'endAt': (endAt ?? DateTime.now()).toIso8601String(),
+        'distanceToShop': distanceToShop,
+        'distanceToClient': distanceToClient,
+        'paidDistanceNoBypass': paidDistanceNoBypass,
+        'tip': tip,
+        'status': 'cancelled',
+      });
+    }
+    return result;
+  }
+}
+
 /// Сервис локального хранения черновика заказа в [SharedPreferences].
 class OrderDraftService {
   static final OrderDraftService _instance = OrderDraftService._();

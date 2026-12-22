@@ -100,7 +100,9 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     assert data["serviceName"] == "Яндекс Еда"
     assert data["coefficient"] == 1.5
     assert data["deliveryNumber"] == 7
-    assert data["totalDistance"] == 12.5
+    # total_distance пересчитывается по доставкам:
+    # distanceToShop первой (1.5) + sum(distanceToClient) (2.5 + 1.0) = 5.0
+    assert data["totalDistance"] == 5.0
     assert data["totalIncome"] == 1500.0
     assert data["totalExpenses"] == 400.0
     assert data["netProfit"] == 1100.0
@@ -147,7 +149,8 @@ def test_create_order_increments_shift_counters(client, auth_headers, db_session
     assert shift.total_income == 3000.0
     assert shift.total_expenses == 800.0
     assert shift.net_profit == 2200.0
-    assert shift.total_distance == 25.0
+    # 2 заказа × total_distance 5.0 (1.5 + 2.5 + 1.0)
+    assert shift.total_distance == 10.0
 
 
 def test_create_order_defaults(client, auth_headers):
@@ -213,7 +216,7 @@ def test_complete_order_accrues_shift_once(client, auth_headers, db_session):
     assert shift.total_income == 1500.0
     assert shift.total_expenses == 400.0
     assert shift.net_profit == 1100.0
-    assert shift.total_distance == 12.5
+    assert shift.total_distance == 5.0  # 1.5 + 2.5 + 1.0
 
     # Повторное завершение — 400, смена повторно не начисляется
     again = client.post(f"/api/v1/orders/{order_id}/complete", headers=auth_headers)
@@ -294,9 +297,10 @@ def test_create_order_stores_start_end_at(client, auth_headers, db_session):
     }
     assert by_number[1].start_at == datetime(2026, 1, 10, 9, 20)
     assert by_number[1].end_at == datetime(2026, 1, 10, 9, 50)
-    # Вторая доставка без startAt/endAt — таймстампы остаются NULL
+    # Вторая доставка без startAt — start_at остаётся NULL,
+    # end_at для completed заполняется текущим временем
     assert by_number[2].start_at is None
-    assert by_number[2].end_at is None
+    assert by_number[2].end_at is not None
 
 
 def test_create_order_start_at_falls_back_to_total_time_seconds(client, auth_headers, db_session):
@@ -427,7 +431,7 @@ def test_upsert_order_completed_accrues_shift_once(client, auth_headers, db_sess
     assert shift.total_income == 1500.0
     assert shift.total_expenses == 400.0
     assert shift.net_profit == 1100.0
-    assert shift.total_distance == 12.5
+    assert shift.total_distance == 5.0  # 1.5 + 2.5 + 1.0
 
 
 def test_upsert_order_cancelled_not_accrued(client, auth_headers, db_session):
@@ -745,3 +749,252 @@ def test_patch_order_not_found_returns_404(client, auth_headers):
         "/api/v1/orders/999999", json={"status": "cancelled"}, headers=auth_headers
     )
     assert response.status_code == 404
+
+
+# ============================================================
+# ПОШАГОВОЕ СОХРАНЕНИЕ НЕЗАВЕРШЁННОГО ЗАКАЗА
+# ============================================================
+
+
+def test_in_progress_order_has_null_end_at(client, auth_headers, db_session):
+    """in_progress: start_at заполнен, end_at = NULL (endAt из payload игнорируется)."""
+    _active_shift_id(client, auth_headers)
+    payload = _order_payload(
+        clientUuid="99999999-1111-4222-8333-444444444444",
+        status="in_progress",
+        startAt="2026-01-10T09:00:00+00:00",
+        endAt="2026-01-10T09:05:00+00:00",
+        deliveries=[],
+    )
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "in_progress"
+    assert data["startAt"] == "2026-01-10T09:00:00"
+    assert data["endAt"] is None
+
+    db_session.expire_all()
+    order = db_session.query(Order).filter(Order.id == data["id"]).first()
+    assert order.end_at is None
+
+
+def test_upsert_in_progress_and_paused_keep_end_at_null(client, auth_headers):
+    """Повторный upsert в in_progress/paused не заполняет end_at."""
+    _active_shift_id(client, auth_headers)
+    client_uuid = "99999999-1111-4222-8333-444444444444"
+    first = _create_order(
+        client,
+        auth_headers,
+        _order_payload(clientUuid=client_uuid, status="in_progress", deliveries=[]),
+    )
+    assert first.status_code == 200
+
+    paused = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="paused",
+            endAt="2026-01-10T09:05:00+00:00",
+            deliveries=[],
+        ),
+    )
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    assert paused.json()["endAt"] is None
+
+    resumed = _create_order(
+        client,
+        auth_headers,
+        _order_payload(clientUuid=client_uuid, status="in_progress", deliveries=[]),
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["endAt"] is None
+
+
+def test_upsert_completed_sets_end_at_from_payload_or_now(client, auth_headers):
+    """completed: end_at из payload, иначе now."""
+    _active_shift_id(client, auth_headers)
+    client_uuid = "66666666-1111-4222-8333-444444444444"
+    in_progress = _create_order(
+        client,
+        auth_headers,
+        _order_payload(clientUuid=client_uuid, status="in_progress", deliveries=[]),
+    )
+    assert in_progress.status_code == 200
+    done = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="completed",
+            endAt="2026-01-10T10:00:00+00:00",
+            deliveries=[],
+        ),
+    )
+    assert done.status_code == 200
+    assert done.json()["endAt"] == "2026-01-10T10:00:00"
+
+    # Без endAt завершение заполняет end_at текущим временем
+    other_uuid = "66666666-2222-4222-8333-444444444444"
+    other = _create_order(
+        client,
+        auth_headers,
+        _order_payload(clientUuid=other_uuid, status="in_progress", deliveries=[]),
+    )
+    assert other.status_code == 200
+    done_now = _create_order(
+        client,
+        auth_headers,
+        _order_payload(clientUuid=other_uuid, status="completed", deliveries=[]),
+    )
+    assert done_now.status_code == 200
+    assert done_now.json()["endAt"] is not None
+
+
+def test_current_delivery_saved_and_updated_step_by_step(client, auth_headers):
+    """Текущая доставка создаётся in_progress на старте и обновляется на шагах."""
+    _active_shift_id(client, auth_headers)
+    client_uuid = "77777777-1111-4222-8333-444444444444"
+    start = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="in_progress",
+            startAt="2026-01-10T09:00:00+00:00",
+            deliveries=[
+                {
+                    "number": 1,
+                    "weight": 0.0,
+                    "distanceToShop": 0.0,
+                    "distanceToClient": 0.0,
+                    "status": "in_progress",
+                }
+            ],
+        ),
+    )
+    assert start.status_code == 200
+    delivery = start.json()["deliveries"][0]
+    assert delivery["number"] == 1
+    assert delivery["status"] == "in_progress"
+    assert delivery["endAt"] is None
+
+    # Шаг «магазин»: distance_to_shop записан, weight не затирается
+    step = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="in_progress",
+            deliveries=[{"number": 1, "distanceToShop": 4.2, "status": "in_progress"}],
+        ),
+    )
+    assert step.status_code == 200
+    delivery = step.json()["deliveries"][0]
+    assert delivery["distanceToShop"] == 4.2
+    assert delivery["weight"] == 0.0
+    assert delivery["status"] == "in_progress"
+
+    # Шаг «вес»: weight записан
+    step = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="in_progress",
+            deliveries=[{"number": 1, "weight": 3.5, "status": "in_progress"}],
+        ),
+    )
+    assert step.json()["deliveries"][0]["weight"] == 3.5
+
+    # Шаг «к клиенту»: distance_to_client + total_distance = d2shop + d2client
+    step = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="in_progress",
+            deliveries=[{"number": 1, "distanceToClient": 2.5, "status": "in_progress"}],
+        ),
+    )
+    body = step.json()
+    assert body["deliveries"][0]["distanceToClient"] == 2.5
+    assert body["totalDistance"] == 6.7
+
+    # Доставка без status в payload — статус не меняется
+    step = _create_order(
+        client,
+        auth_headers,
+        _order_payload(
+            clientUuid=client_uuid,
+            status="in_progress",
+            deliveries=[{"number": 1, "tip": 50.0}],
+        ),
+    )
+    assert step.json()["deliveries"][0]["status"] == "in_progress"
+
+
+def test_total_distance_formula_uses_first_shop_distance_only(client, auth_headers):
+    """total_distance = distance_to_shop первой + sum(distance_to_client) всех."""
+    _active_shift_id(client, auth_headers)
+    payload = _order_payload(
+        clientUuid="88888888-1111-4222-8333-444444444444",
+        status="in_progress",
+        totalDistance=999.0,
+        deliveries=[
+            {"number": 1, "distanceToShop": 2.0, "distanceToClient": 3.0, "status": "completed"},
+            {"number": 2, "distanceToShop": 99.0, "distanceToClient": 1.5, "status": "in_progress"},
+        ],
+    )
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200
+    assert response.json()["totalDistance"] == 6.5  # 2.0 + 3.0 + 1.5
+
+
+def test_total_distance_falls_back_to_payload_without_deliveries(client, auth_headers):
+    _active_shift_id(client, auth_headers)
+    response = _create_order(client, auth_headers, _order_payload(deliveries=[], totalDistance=7.7))
+    assert response.status_code == 200
+    assert response.json()["totalDistance"] == 7.7
+
+
+def test_patch_order_cancel_sets_end_at_and_cancels_deliveries(
+    client, auth_headers, auth_user, make_shift, make_order, make_delivery
+):
+    shift = make_shift(auth_user.id, status="active")
+    order = make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="in_progress",
+        start_at=datetime(2026, 12, 22, 9, 0),
+        end_at=None,
+    )
+    make_delivery(order.id, number=1, status="in_progress")
+
+    response = client.patch(
+        f"/api/v1/orders/{order.id}", json={"status": "cancelled"}, headers=auth_headers
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["endAt"] is not None
+    delivery = body["deliveries"][0]
+    assert delivery["status"] == "cancelled"
+    assert delivery["endAt"] is not None
+
+
+def test_patch_order_completed_does_not_overwrite_existing_end_at(
+    client, auth_headers, auth_user, make_shift, make_order
+):
+    shift = make_shift(auth_user.id, status="active")
+    order = make_order(
+        auth_user.id,
+        shift_id=shift.id,
+        status="in_progress",
+        end_at=datetime(2026, 1, 10, 9, 30),
+    )
+    response = client.patch(
+        f"/api/v1/orders/{order.id}", json={"status": "completed"}, headers=auth_headers
+    )
+    assert response.status_code == 200
+    assert response.json()["endAt"] == "2026-01-10T09:30:00"
