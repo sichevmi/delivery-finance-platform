@@ -241,6 +241,13 @@ class AuthNotifier extends StateNotifier<AuthState> {
     await apiClient.clearTokens();
     state = AuthState();
   }
+
+  /// Локальная обработка потери сессии (refresh не удался / запрос без токена).
+  /// Токены уже очищены интерцептором ApiClient, сетевой logout не вызывается
+  /// (иначе повторный 403 → рекурсия).
+  void handleAuthLost() {
+    state = AuthState(error: 'Сессия истекла, войдите заново');
+  }
 }
 
 final authProvider = StateNotifierProvider<AuthNotifier, AuthState>((ref) {

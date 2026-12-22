@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:delivery_app/core/theme/app_theme.dart';
+import 'package:delivery_app/core/services/api_client.dart';
 import 'package:delivery_app/features/auth/ui/screens/login_screen.dart';
 import 'package:delivery_app/features/delivery/ui/screens/home_screen.dart';
 import 'package:delivery_app/features/delivery/services/permission_service.dart';
@@ -41,11 +44,27 @@ class _DeliveryAppState extends ConsumerState<DeliveryApp> {
   bool _isLoading = true;
   bool _isAuthenticated = false;
   bool _hasPermission = false;
+  StreamSubscription<void>? _authLostSubscription;
 
   @override
   void initState() {
     super.initState();
+    // Сессия потеряна (refresh не удался / запрос без токена) — уходим на экран
+    // логина; автосохранение смены останавливает сам ShiftNotifier.
+    _authLostSubscription = ApiClient.onAuthLost.listen((_) {
+      logMessage('🔒 [APP] Сессия потеряна — переход на экран входа',
+          category: 'SYSTEM', level: LogLevel.warning);
+      if (!mounted) return;
+      ref.read(authProvider.notifier).handleAuthLost();
+      setState(() => _isAuthenticated = false);
+    });
     _initializeApp();
+  }
+
+  @override
+  void dispose() {
+    _authLostSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> _initializeApp() async {

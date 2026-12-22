@@ -647,6 +647,10 @@ def test_patch_order_cancel_does_not_accrue(
         shift_id=shift.id,
         status="in_progress",
         total_income=1500.0,
+        total_expenses=120.0,
+        total_distance=6.0,
+        start_at=datetime(2026, 1, 10, 9, 0),
+        end_at=datetime(2026, 1, 10, 9, 30),
     )
     response = client.patch(
         f"/api/v1/orders/{order.id}",
@@ -658,8 +662,14 @@ def test_patch_order_cancel_does_not_accrue(
 
     db_session.expire_all()
     updated_shift = db_session.query(Shift).filter(Shift.id == shift.id).first()
+    # Отмена: 0 дохода и 0 в счётчике...
     assert updated_shift.orders_count == 0
     assert updated_shift.total_income == 0.0
+    # ...но фактические расходы/пробег/время остаются в смене
+    assert updated_shift.total_expenses == 120.0
+    assert updated_shift.net_profit == -120.0
+    assert updated_shift.total_distance == 6.0
+    assert updated_shift.total_order_time_seconds == 1800
 
 
 def test_patch_order_completed_accrues_once_idempotently(

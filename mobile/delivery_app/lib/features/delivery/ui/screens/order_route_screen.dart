@@ -990,6 +990,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       income: orderCost,
       expenses: totalExpenses,
       orderDuration: Duration(seconds: totalTime),
+      // Отмена: 0 дохода и 0 в счётчике заказов, расходы/пробег остаются
+      countsAsOrder: false,
     );
 
     final cancelDelivery = Delivery(
@@ -1039,8 +1041,15 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         endAt: end,
         deliveryNumber: 1,
       );
-      // Сначала POST /orders, затем PATCH смены (перезапись totals).
+      // Сначала POST /orders, затем PATCH смены (duration/idle) и перечитываем
+      // серверные totals (единый источник истины).
       await ref.read(shiftProvider.notifier).syncShiftToServer();
+      await ref.read(shiftProvider.notifier).reloadFromServer();
+      if (mounted) {
+        try {
+          await ref.refreshStats();
+        } catch (_) {}
+      }
       await _clearDraftAndDisable();
       if (mounted) {
         setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
@@ -1156,8 +1165,15 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           endAt: end,
           deliveryNumber: 1,
         );
-        // Сначала POST /orders (сервер +=), затем PATCH смены (перезапись totals).
+        // Сначала POST /orders (сервер пересчитывает totals смены), затем
+        // PATCH смены (duration/idle) и перечитываем серверные totals.
         await ref.read(shiftProvider.notifier).syncShiftToServer();
+        await ref.read(shiftProvider.notifier).reloadFromServer();
+        if (mounted) {
+          try {
+            await ref.refreshStats();
+          } catch (_) {}
+        }
         await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
@@ -1230,13 +1246,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               expenses: totalExpenses,
               orderDuration: Duration(seconds: totalTime),
             );
-        if (mounted) {
-          try {
-            await ref.refreshStats();
-          } catch (_) {}
-        }
-        // Завершение заказа: сервер начисляет заказ в смену при переходе
-        // в completed; PATCH смены отправляется только после успешного POST.
+        // Завершение заказа: сервер пересчитывает totals смены из заказов
+        // (completed → доход/счётчик); PATCH смены отправляется после POST.
         await _syncOrderToServer(
           status: 'completed',
           totalDistance: actualTotalDistance,
@@ -1248,6 +1259,12 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           endAt: end,
         );
         await ref.read(shiftProvider.notifier).syncShiftToServer();
+        await ref.read(shiftProvider.notifier).reloadFromServer();
+        if (mounted) {
+          try {
+            await ref.refreshStats();
+          } catch (_) {}
+        }
         await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));

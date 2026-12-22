@@ -820,21 +820,39 @@ class _OrdersCountMetric extends ConsumerWidget {
         children: [
           const Icon(Icons.shopping_bag, size: 18, color: Color(0xFF6C63FF)),
           const SizedBox(width: 6),
-          Text(
-            '$count',
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            _getOrdersText(count),
-            style: const TextStyle(
-              fontSize: 13,
-              color: Color(0xFF888888),
-            ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$count',
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    _getOrdersText(count),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF888888),
+                    ),
+                  ),
+                ],
+              ),
+              // Метрика = завершённые заказы текущей смены (серверный агрегат)
+              const Text(
+                'за смену',
+                style: TextStyle(
+                  fontSize: 9,
+                  color: Color(0xFF888888),
+                ),
+              ),
+            ],
           ),
         ],
       ),

@@ -321,6 +321,13 @@ def test_analytics_day_excludes_unfinished_orders(client, auth_headers, auth_use
         start_at=datetime(2025, 3, 15, 11, 0),
         total_income=600.0,
     )
+    # Отменённый заказ тоже не попадает в плитки (виден в GET /orders?status=cancelled)
+    make_order(
+        auth_user.id,
+        status="cancelled",
+        start_at=datetime(2025, 3, 15, 11, 30),
+        total_income=0.0,
+    )
     completed = make_order(
         auth_user.id,
         status="completed",
@@ -336,6 +343,43 @@ def test_analytics_day_excludes_unfinished_orders(client, auth_headers, auth_use
     assert response.status_code == 200
     tiles = response.json()["periodTiles"]
     assert [t["orderId"] for t in tiles] == [completed.id]
+
+
+def test_analytics_day_tiles_match_shift_orders_count(
+    client, auth_headers, auth_user, make_shift, make_order
+):
+    """Плитки дня (completed) совпадают с orders_count смены (completed)."""
+    make_shift(
+        auth_user.id,
+        created_at=datetime(2025, 3, 15, 8, 0),
+        orders_count=2,
+        total_income=1200.0,
+        total_distance=15.0,
+        duration_seconds=3600,
+    )
+    for i in range(2):
+        make_order(
+            auth_user.id,
+            status="completed",
+            start_at=datetime(2025, 3, 15, 9 + i, 0),
+            total_income=600.0,
+        )
+    make_order(
+        auth_user.id,
+        status="cancelled",
+        start_at=datetime(2025, 3, 15, 11, 0),
+        total_income=0.0,
+    )
+
+    response = client.get(
+        "/api/v1/analytics",
+        params={"year": 2025, "period": "day", "month": 3, "day": 15},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["summary"]["totalOrders"] == 2
+    assert len(data["periodTiles"]) == 2
 
 
 # ============================================================

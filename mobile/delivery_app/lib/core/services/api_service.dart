@@ -111,13 +111,7 @@ class ApiService {
           shift.id,
           addedWorkSeconds: 0,
           addedIdleSeconds: 0,
-          totalDistance: 0,
           totalIdleDistance: 0,
-          totalOrderTimeSeconds: 0,
-          ordersCount: 0,
-          totalIncome: 0,
-          totalExpenses: 0,
-          netProfit: 0,
         );
         await loadAllData();
         final updatedShift = _cache.activeShift;
@@ -145,13 +139,7 @@ class ApiService {
     int? durationSeconds,
     required int addedWorkSeconds,
     required int addedIdleSeconds,
-    required double totalDistance,
     required double totalIdleDistance,
-    required int totalOrderTimeSeconds,
-    required int ordersCount,
-    required double totalIncome,
-    required double totalExpenses,
-    required double netProfit,
   }) async {
     try {
       await _apiClient.pauseShift(
@@ -159,13 +147,7 @@ class ApiService {
         durationSeconds: durationSeconds ?? 0, // <-- Всегда передаём
         addedWorkSeconds: addedWorkSeconds,
         addedIdleSeconds: addedIdleSeconds,
-        totalDistance: totalDistance,
         totalIdleDistance: totalIdleDistance,
-        totalOrderTimeSeconds: totalOrderTimeSeconds,
-        ordersCount: ordersCount,
-        totalIncome: totalIncome,
-        totalExpenses: totalExpenses,
-        netProfit: netProfit,
       );
       await loadAllData();
       logMessage('✅ [API] Смена приостановлена', category: 'API');
@@ -191,13 +173,7 @@ class ApiService {
   Future<void> updateShiftState(
     int shiftId, {
     int? durationSeconds,
-    double? totalDistance,
     double? totalIdleDistance,
-    int? totalOrderTimeSeconds,
-    int? ordersCount,
-    double? totalIncome,
-    double? totalExpenses,
-    double? netProfit,
   }) async {
     try {
       logMessage('🔄 [API] Обновление состояния смены $shiftId',
@@ -205,13 +181,7 @@ class ApiService {
       await _apiClient.updateShiftState(
         shiftId,
         durationSeconds: durationSeconds,
-        totalDistance: totalDistance,
         totalIdleDistance: totalIdleDistance,
-        totalOrderTimeSeconds: totalOrderTimeSeconds,
-        ordersCount: ordersCount,
-        totalIncome: totalIncome,
-        totalExpenses: totalExpenses,
-        netProfit: netProfit,
       );
       logMessage('✅ [API] Состояние смены обновлено', category: 'API');
     } catch (e) {
@@ -223,25 +193,13 @@ class ApiService {
   Future<void> completeShift(
     int shiftId, {
     int? durationSeconds,
-    double? totalDistance,
     double? totalIdleDistance,
-    int? totalOrderTimeSeconds,
-    int? ordersCount,
-    double? totalIncome,
-    double? totalExpenses,
-    double? netProfit,
   }) async {
     try {
       await _apiClient.completeShift(
         shiftId,
         durationSeconds: durationSeconds ?? 0, // <-- Всегда передаём
-        totalDistance: totalDistance ?? 0.0,
         totalIdleDistance: totalIdleDistance ?? 0.0,
-        totalOrderTimeSeconds: totalOrderTimeSeconds ?? 0,
-        ordersCount: ordersCount ?? 0,
-        totalIncome: totalIncome ?? 0.0,
-        totalExpenses: totalExpenses ?? 0.0,
-        netProfit: netProfit ?? 0.0,
       );
       _cache.activeShift = null;
       await loadAllData();

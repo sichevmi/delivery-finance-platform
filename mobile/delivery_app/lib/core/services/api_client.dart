@@ -1,9 +1,31 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:delivery_app/logger.dart';
 
+/// Диагностика и причина 403:
+/// бэкенд использует HTTPBearer, который при ОТСУТСТВИИ заголовка
+/// Authorization отвечает 403 (а не 401). Ситуация возникает после того,
+/// как refresh токена не удался и оба токена были удалены, но приложение
+/// продолжало слать запросы (zombie-сессия: PATCH смены каждые 30 с).
+/// Теперь и 401, и 403 считаются потерей сессии: интерцептор пробует
+/// refresh один раз, при неудаче — очищает токены и эмитит [onAuthLost],
+/// по которому приложение уходит на экран логина и останавливает автосохранение.
 class ApiClient {
   static const String baseUrl = 'http://195.19.20.178:8001/api/v1';
+
+  static final StreamController<void> _authLostController =
+      StreamController<void>.broadcast();
+
+  /// Событие «сессия потеряна» (общее для всех экземпляров ApiClient).
+  static Stream<void> get onAuthLost => _authLostController.stream;
+
+  static void _emitAuthLost() {
+    if (!_authLostController.isClosed) {
+      _authLostController.add(null);
+    }
+  }
 
   final Dio _dio = Dio();
   final FlutterSecureStorage _storage = const FlutterSecureStorage();
@@ -16,7 +38,7 @@ class ApiClient {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
     };
-    _dio.interceptors.add(_AuthInterceptor(_storage));
+    _dio.interceptors.add(_AuthInterceptor(_storage, _emitAuthLost));
     _dio.interceptors.add(_LoggingInterceptor());
   }
 
@@ -105,26 +127,16 @@ class ApiClient {
     int? durationSeconds,
     required int addedWorkSeconds,
     required int addedIdleSeconds,
-    required double totalDistance,
     required double totalIdleDistance,
-    required int totalOrderTimeSeconds,
-    required int ordersCount,
-    required double totalIncome,
-    required double totalExpenses,
-    required double netProfit,
   }) async {
     try {
+      // Сервер принимает только клиентские поля смены (duration/idle);
+      // производные от заказов totals считает сам.
       final data = {
         'durationSeconds': durationSeconds ?? 0, // <-- ВСЕГДА передаём
         'addedWorkSeconds': addedWorkSeconds,
         'addedIdleSeconds': addedIdleSeconds,
-        'totalDistance': totalDistance,
         'totalIdleDistance': totalIdleDistance,
-        'totalOrderTimeSeconds': totalOrderTimeSeconds,
-        'ordersCount': ordersCount,
-        'totalIncome': totalIncome,
-        'totalExpenses': totalExpenses,
-        'netProfit': netProfit,
       };
 
       logMessage('⏸️ [API] Приостановка смены $shiftId', category: 'API');
@@ -159,24 +171,13 @@ class ApiClient {
   Future<Map<String, dynamic>> completeShift(
     int shiftId, {
     int? durationSeconds,
-    double? totalDistance,
     double? totalIdleDistance,
-    int? totalOrderTimeSeconds,
-    int? ordersCount,
-    double? totalIncome,
-    double? totalExpenses,
-    double? netProfit,
   }) async {
     try {
+      // Только клиентские поля: производные от заказов totals считает сервер.
       final data = <String, dynamic>{
         'durationSeconds': durationSeconds ?? 0, // <-- ВСЕГДА передаём
-        'totalDistance': totalDistance ?? 0.0,
         'totalIdleDistance': totalIdleDistance ?? 0.0,
-        'totalOrderTimeSeconds': totalOrderTimeSeconds ?? 0,
-        'ordersCount': ordersCount ?? 0,
-        'totalIncome': totalIncome ?? 0.0,
-        'totalExpenses': totalExpenses ?? 0.0,
-        'netProfit': netProfit ?? 0.0,
       };
 
       logMessage('📤 [API] Завершение смены $shiftId', category: 'API');
@@ -197,26 +198,14 @@ class ApiClient {
   Future<Map<String, dynamic>> updateShiftState(
     int shiftId, {
     int? durationSeconds,
-    double? totalDistance,
     double? totalIdleDistance,
-    int? totalOrderTimeSeconds,
-    int? ordersCount,
-    double? totalIncome,
-    double? totalExpenses,
-    double? netProfit,
   }) async {
     try {
+      // Только клиентские поля: производные от заказов totals считает сервер.
       final data = <String, dynamic>{};
       if (durationSeconds != null) data['durationSeconds'] = durationSeconds;
-      if (totalDistance != null) data['totalDistance'] = totalDistance;
       if (totalIdleDistance != null)
         data['totalIdleDistance'] = totalIdleDistance;
-      if (totalOrderTimeSeconds != null)
-        data['totalOrderTimeSeconds'] = totalOrderTimeSeconds;
-      if (ordersCount != null) data['ordersCount'] = ordersCount;
-      if (totalIncome != null) data['totalIncome'] = totalIncome;
-      if (totalExpenses != null) data['totalExpenses'] = totalExpenses;
-      if (netProfit != null) data['netProfit'] = netProfit;
 
       logMessage('🔄 [API] Обновление состояния смены $shiftId',
           category: 'API');
@@ -395,8 +384,12 @@ class ApiClient {
 
 class _AuthInterceptor extends Interceptor {
   final FlutterSecureStorage _storage;
+  final void Function() _onAuthLost;
 
-  _AuthInterceptor(this._storage);
+  /// Метка в extra, что запрос уже повторяли после refresh (без зацикливания).
+  static const String _retriedKey = 'auth_retried';
+
+  _AuthInterceptor(this._storage, this._onAuthLost);
 
   @override
   void onRequest(
@@ -410,31 +403,54 @@ class _AuthInterceptor extends Interceptor {
 
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) async {
-    if (err.response?.statusCode == 401) {
-      final refreshToken = await _storage.read(key: 'refresh_token');
-      if (refreshToken != null && refreshToken.isNotEmpty) {
-        try {
-          logMessage('🔄 Обновление токена...', category: 'API');
-          final response = await Dio().post(
-            '${ApiClient.baseUrl}/auth/refresh',
-            data: {'refresh_token': refreshToken},
-            options: Options(headers: {'Content-Type': 'application/json'}),
-          );
-          final newToken = response.data['access_token'];
-          if (newToken != null && newToken.isNotEmpty) {
-            await _storage.write(key: 'access_token', value: newToken);
-            err.requestOptions.headers['Authorization'] = 'Bearer $newToken';
-            final retryResponse = await Dio().fetch(err.requestOptions);
-            handler.resolve(retryResponse);
-            return;
-          }
-        } catch (_) {
-          await _storage.delete(key: 'access_token');
-          await _storage.delete(key: 'refresh_token');
-        }
-      }
+    final status = err.response?.statusCode;
+    // 401 — токен истёк/невалиден; 403 — запрос ушёл без заголовка
+    // Authorization (HTTPBearer на бэкенде отвечает 403 при его отсутствии).
+    final isAuthError = status == 401 || status == 403;
+    if (!isAuthError) {
+      handler.next(err);
+      return;
     }
-    handler.next(err);
+
+    // Повтор уже был (или сессию восстанавливали для этого запроса) —
+    // сессия потеряна, дальше без циклов.
+    if (err.requestOptions.extra[_retriedKey] == true) {
+      _onAuthLost();
+      handler.next(err);
+      return;
+    }
+
+    final refreshToken = await _storage.read(key: 'refresh_token');
+    if (refreshToken == null || refreshToken.isEmpty) {
+      _onAuthLost();
+      handler.next(err);
+      return;
+    }
+
+    try {
+      logMessage('🔄 Обновление токена...', category: 'API');
+      final response = await Dio().post(
+        '${ApiClient.baseUrl}/auth/refresh',
+        data: {'refresh_token': refreshToken},
+        options: Options(headers: {'Content-Type': 'application/json'}),
+      );
+      final newToken = response.data['access_token'];
+      if (newToken == null || newToken.isEmpty) {
+        throw StateError('Пустой access_token при refresh');
+      }
+      await _storage.write(key: 'access_token', value: newToken);
+      final retryOptions = err.requestOptions;
+      retryOptions.headers['Authorization'] = 'Bearer $newToken';
+      retryOptions.extra[_retriedKey] = true;
+      final retryResponse = await Dio().fetch(retryOptions);
+      handler.resolve(retryResponse);
+      return;
+    } catch (_) {
+      await _storage.delete(key: 'access_token');
+      await _storage.delete(key: 'refresh_token');
+      _onAuthLost();
+      handler.next(err);
+    }
   }
 }
 

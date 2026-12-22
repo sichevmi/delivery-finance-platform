@@ -21,14 +21,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-SHIFT_STAT_FIELDS = {
-    "totalDistance": "total_distance",
+# Поля смены, которые приходят ТОЛЬКО с клиента (не выводятся из заказов).
+# Производные от заказов поля (orders_count, total_income, total_expenses,
+# net_profit, total_distance, total_order_time_seconds) пересчитываются на
+# сервере в _recalc_shift_totals и из payload смены не принимаются.
+SHIFT_CLIENT_FIELDS = {
     "totalIdleDistance": "total_idle_distance",
-    "totalOrderTimeSeconds": "total_order_time_seconds",
-    "ordersCount": "orders_count",
-    "totalIncome": "total_income",
-    "totalExpenses": "total_expenses",
-    "netProfit": "net_profit",
     "durationSeconds": "duration_seconds",
 }
 
@@ -51,8 +49,11 @@ def _shift_payload(shift: Shift) -> Dict[str, Any]:
 
 
 def _apply_shift_stats(shift: Shift, data: Dict[str, Any]) -> None:
-    """Обновить статистику смены только по переданным в запросе полям."""
-    for api_key, attr in SHIFT_STAT_FIELDS.items():
+    """Обновить клиентские поля смены (duration/idle) по переданным ключам.
+
+    Производные от заказов поля из payload игнорируются — их считает сервер.
+    """
+    for api_key, attr in SHIFT_CLIENT_FIELDS.items():
         if api_key in data:
             setattr(shift, attr, data[api_key])
 
@@ -160,19 +161,75 @@ def _order_payload(order: Order, deliveries) -> Dict[str, Any]:
     }
 
 
-def _accrue_order_to_shift(db: Session, order: Order, now: datetime) -> None:
-    """Начислить завершённый заказ в смену заказа (ровно один раз на переходе в completed)."""
+def _shift_cost_per_km(db: Session) -> float:
+    """Стоимость км: топливо/100*цена + ремонт (как TripFinance.costPerKm)."""
+    settings = db.query(Settings).filter(Settings.is_active).order_by(Settings.id.desc()).first()
+    if not settings:
+        return 0.0
+    return (settings.fuel_consumption or 0.0) / 100.0 * (settings.fuel_price or 0.0) + (
+        settings.repair_cost or 0.0
+    )
+
+
+def _recalc_shift_totals(db: Session, shift: Shift, now: datetime) -> None:
+    """Пересчитать производные от заказов поля смены (единый источник истины).
+
+    - completed: доход, счётчик заказов, расходы, пробег, время заказов;
+    - cancelled: 0 дохода и 0 в счётчике, но фактические расходы/пробег/время
+      остаются в смене (как в локальном учёте отмены);
+    - idle-расход = total_idle_distance * cost_per_km (клиентское поле смены);
+    - duration_seconds и total_idle_distance (клиентские) не трогаем.
+    """
+    rows = (
+        db.query(
+            Order.status,
+            Order.total_income,
+            Order.total_expenses,
+            Order.total_distance,
+            Order.start_at,
+            Order.end_at,
+        )
+        .filter(
+            Order.shift_id == shift.id,
+            Order.status.in_(("completed", "cancelled")),
+        )
+        .all()
+    )
+
+    completed_count = 0
+    total_income = 0.0
+    order_expenses = 0.0
+    total_distance = 0.0
+    order_time = 0
+    for status, income, expenses, distance, start_at, end_at in rows:
+        if status == "completed":
+            completed_count += 1
+            total_income += income or 0.0
+        order_expenses += expenses or 0.0
+        total_distance += distance or 0.0
+        if start_at and end_at:
+            order_time += max(0, int((end_at - start_at).total_seconds()))
+
+    idle_expenses = round((shift.total_idle_distance or 0.0) * _shift_cost_per_km(db), 2)
+    total_expenses = round(order_expenses + idle_expenses, 2)
+
+    shift.orders_count = completed_count
+    shift.total_income = round(total_income, 2)
+    shift.total_expenses = total_expenses
+    shift.net_profit = round(total_income - total_expenses, 2)
+    shift.total_distance = round(total_distance, 2)
+    shift.total_order_time_seconds = order_time
+    shift.updated_at = now
+
+
+def _recalc_order_shift(db: Session, order: Order, now: datetime) -> None:
+    """Пересчитать смену заказа (если заказ привязан к смене)."""
     if not order.shift_id:
         return
     shift = db.query(Shift).filter(Shift.id == order.shift_id).first()
     if not shift:
         return
-    shift.orders_count = (shift.orders_count or 0) + 1
-    shift.total_income = (shift.total_income or 0.0) + (order.total_income or 0.0)
-    shift.total_expenses = (shift.total_expenses or 0.0) + (order.total_expenses or 0.0)
-    shift.net_profit = (shift.net_profit or 0.0) + (order.net_profit or 0.0)
-    shift.total_distance = (shift.total_distance or 0.0) + (order.total_distance or 0.0)
-    shift.updated_at = now
+    _recalc_shift_totals(db, shift, now)
 
 
 def _order_deliveries(db: Session, order_id: int):
@@ -448,6 +505,7 @@ async def update_shift_state(
         now = datetime.now(timezone.utc)
 
         _apply_shift_stats(shift, request_data)
+        _recalc_shift_totals(db, shift, now)
 
         shift.updated_at = now
         db.commit()
@@ -490,6 +548,7 @@ async def pause_shift(
         now = datetime.now(timezone.utc)
 
         _apply_shift_stats(shift, request_data)
+        _recalc_shift_totals(db, shift, now)
 
         shift.status = "paused"
         shift.paused_at = now.isoformat()
@@ -581,17 +640,10 @@ async def complete_shift(
         shift.paused_at = None
         shift.resumed_at = None
 
-        # НЕ обнуляем данные, если поле не передано
-        shift.duration_seconds = request_data.get("durationSeconds", shift.duration_seconds)
-        shift.total_distance = request_data.get("totalDistance", shift.total_distance)
-        shift.total_idle_distance = request_data.get("totalIdleDistance", shift.total_idle_distance)
-        shift.total_order_time_seconds = request_data.get(
-            "totalOrderTimeSeconds", shift.total_order_time_seconds
-        )
-        shift.orders_count = request_data.get("ordersCount", shift.orders_count)
-        shift.total_income = request_data.get("totalIncome", shift.total_income)
-        shift.total_expenses = request_data.get("totalExpenses", shift.total_expenses)
-        shift.net_profit = request_data.get("netProfit", shift.net_profit)
+        # Клиентские поля (duration/idle) — только если переданы; производные
+        # от заказов поля пересчитываем на сервере.
+        _apply_shift_stats(shift, request_data)
+        _recalc_shift_totals(db, shift, now)
 
         shift.updated_at = now
         db.commit()
@@ -822,11 +874,11 @@ async def create_order(
 
         _upsert_deliveries(db, order, deliveries_data, now)
 
-        # Начисление в смену — ровно один раз, на переходе в completed
-        if old_status != "completed" and new_status == "completed":
-            _accrue_order_to_shift(db, order, now)
-
         order.updated_at = now
+        # Смена — пересчёт из заказов (идемпотентно: completed → доход/счётчик,
+        # cancelled → только расходы/пробег/время).
+        db.flush()
+        _recalc_order_shift(db, order, now)
         db.commit()
         db.refresh(order)
 
@@ -865,15 +917,14 @@ async def complete_order(
         if order.status == "cancelled":
             raise HTTPException(status_code=400, detail="Заказ уже отменён")
 
-        old_status = order.status
         now = datetime.now(timezone.utc)
         order.status = "completed"
         if order.end_at is None:
             order.end_at = now
         order.updated_at = now
 
-        if old_status != "completed":
-            _accrue_order_to_shift(db, order, now)
+        db.flush()
+        _recalc_order_shift(db, order, now)
 
         db.commit()
         db.refresh(order)
@@ -979,9 +1030,10 @@ async def update_order_status(
             order.end_at = now.replace(tzinfo=None)
         order.updated_at = now
 
-        # Начисление в смену — только при переходе в completed (отмена не начисляет)
-        if old_status != "completed" and new_status == "completed":
-            _accrue_order_to_shift(db, order, now)
+        # Смена — пересчёт из заказов: completed даёт доход/счётчик, cancelled —
+        # только расходы/пробег/время (отмена не начисляет доход и не считается заказом).
+        db.flush()
+        _recalc_order_shift(db, order, now)
 
         db.commit()
         db.refresh(order)

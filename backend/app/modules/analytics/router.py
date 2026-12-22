@@ -223,14 +223,15 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
     )
     summary = _summary_from_shifts(shifts)
 
-    # Плашки — по заказам за день (незавершённые заказы не показываем)
+    # Плашки — только завершённые заказы за день (in_progress/paused/cancelled
+    # не показываем: отмены доступны в GET /orders?status=cancelled)
     orders = (
         db.query(Order)
         .filter(
             Order.user_id == user_id,
             Order.start_at >= start,
             Order.start_at < end,
-            Order.status.notin_(("in_progress", "paused")),
+            Order.status == "completed",
         )
         .order_by(Order.start_at.desc())
         .all()

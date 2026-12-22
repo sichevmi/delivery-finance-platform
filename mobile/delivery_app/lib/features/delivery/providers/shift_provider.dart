@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:delivery_app/logger.dart';
+import 'package:delivery_app/core/services/api_client.dart';
 import 'package:delivery_app/core/services/api_service.dart';
 import 'package:delivery_app/features/delivery/providers/gps_provider.dart';
 import 'package:delivery_app/features/delivery/domain/shift_totals.dart';
@@ -179,10 +180,20 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
   Timer? _timer;
   Timer? _autoSaveTimer;
   Timer? _midnightCheckTimer;
+  StreamSubscription<void>? _authLostSubscription;
   bool _isInitialized = false;
 
   ShiftNotifier(this._ref) : super(const ShiftState()) {
     logMessage('🔵 [SHIFT] ShiftNotifier конструктор', category: 'SHIFT');
+    // Сессия потеряна (refresh не удался / запрос без токена) — останавливаем
+    // фоновые синхронизации, чтобы не плодить 403 каждые 30 секунд.
+    _authLostSubscription = ApiClient.onAuthLost.listen((_) {
+      logMessage('🔒 [SHIFT] Сессия потеряна — автосохранение остановлено',
+          category: 'SHIFT', level: LogLevel.warning);
+      _autoSaveTimer?.cancel();
+      _timer?.cancel();
+      _stopGpsTracking();
+    });
     _initGpsService();
     _startTimer();
     _startAutoSave();
@@ -191,6 +202,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
 
   @override
   void dispose() {
+    _authLostSubscription?.cancel();
     _timer?.cancel();
     _autoSaveTimer?.cancel();
     _midnightCheckTimer?.cancel();
@@ -255,13 +267,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
         await _apiService.completeShift(
           state.shiftId!,
           durationSeconds: state.totalWorkTime.inSeconds,
-          totalDistance: _roundToTwo(state.totalDistance),
           totalIdleDistance: _roundToTwo(state.totalIdleDistance),
-          totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
-          ordersCount: state.ordersCount,
-          totalIncome: _roundToTwo(state.totalIncome),
-          totalExpenses: _roundToTwo(state.totalExpenses),
-          netProfit: _roundToTwo(state.netProfit),
         );
 
         // Помечаем как завершённую, НЕ сбрасываем данные
@@ -313,9 +319,10 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
   // ===== СИНХРОНИЗАЦИЯ С СЕРВЕРОМ =====
   /// Явная синхронизация смены с сервером (PATCH /shifts/{id}/state).
   ///
-  /// При завершении заказа вызывается после `POST /orders` (upsert completed):
-  /// сервер сначала начисляет заказ в смену, затем PATCH перезаписывает totals
-  /// теми же значениями, поэтому двойного учёта нет.
+  /// Отправляем только клиентские поля (durationSeconds, totalIdleDistance):
+  /// производные от заказов totals (orders_count, доход, расходы, прибыль,
+  /// пробег, время заказов) считает сервер из заказов, поэтому PATCH их
+  /// не перезаписывает и двойного учёта нет.
   Future<void> syncShiftToServer() => _syncShiftToServer();
 
   Future<void> _syncShiftToServer() async {
@@ -332,17 +339,42 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       await _apiService.updateShiftState(
         state.shiftId!,
         durationSeconds: currentWorkSeconds,
-        totalDistance: _roundToTwo(state.totalDistance),
         totalIdleDistance: _roundToTwo(state.totalIdleDistance),
-        totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
-        ordersCount: state.ordersCount,
-        totalIncome: _roundToTwo(state.totalIncome),
-        totalExpenses: _roundToTwo(state.totalExpenses),
-        netProfit: _roundToTwo(state.netProfit),
       );
       logMessage('✅ [API] Состояние смены обновлено', category: 'API');
     } catch (e) {
       logMessage('⚠️ [SHIFT] Ошибка синхронизации: $e', category: 'SHIFT');
+    }
+  }
+
+  /// Перечитать смену с сервера и применить серверные totals заказов.
+  ///
+  /// Сервер — единый источник истины для производных от заказов полей
+  /// (ordersCount, доход, расходы, прибыль, пробег, время заказов).
+  /// Локальные таймеры (work/idle) не трогаем, чтобы не терять секунды.
+  Future<void> reloadFromServer() async {
+    if (_isLoading) return;
+    try {
+      await _apiService.loadAllData();
+      final shift = _apiService.cache.activeShift;
+      if (shift == null) return;
+
+      state = state.copyWith(
+        ordersCount: shift.ordersCount,
+        totalIncome: shift.totalIncome,
+        totalExpenses: shift.totalExpenses,
+        netProfit: shift.netProfit,
+        totalDistance: shift.totalDistance,
+        totalIdleDistance: shift.totalIdleDistance,
+        totalOrderTime: Duration(seconds: shift.totalOrderTimeSeconds ?? 0),
+      );
+
+      logMessage(
+          '🔄 [SHIFT] Totals перечитаны с сервера: orders=${state.ordersCount}, income=${state.totalIncome}, expenses=${state.totalExpenses}, distance=${state.totalDistance}',
+          category: 'SHIFT');
+    } catch (e) {
+      logMessage('⚠️ [SHIFT] Ошибка перечитывания смены с сервера: $e',
+          category: 'SHIFT');
     }
   }
 
@@ -569,13 +601,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
         durationSeconds: state.currentWorkTime.inSeconds,
         addedWorkSeconds: addedWork.inSeconds,
         addedIdleSeconds: addedIdle.inSeconds,
-        totalDistance: _roundToTwo(state.totalDistance),
         totalIdleDistance: _roundToTwo(state.totalIdleDistance),
-        totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
-        ordersCount: state.ordersCount,
-        totalIncome: _roundToTwo(state.totalIncome),
-        totalExpenses: _roundToTwo(state.totalExpenses),
-        netProfit: _roundToTwo(state.netProfit),
       );
 
       state = state.copyWith(
@@ -613,17 +639,11 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       // Синхронизируем данные
       await _syncShiftToServer();
 
-      // Завершаем смену с ТЕКУЩИМИ данными
+      // Завершаем смену с ТЕКУЩИМИ данными (сервер сам пересчитает totals из заказов)
       await _apiService.completeShift(
         state.shiftId!,
         durationSeconds: state.totalWorkTime.inSeconds,
-        totalDistance: _roundToTwo(state.totalDistance),
         totalIdleDistance: _roundToTwo(state.totalIdleDistance),
-        totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
-        ordersCount: state.ordersCount,
-        totalIncome: _roundToTwo(state.totalIncome),
-        totalExpenses: _roundToTwo(state.totalExpenses),
-        netProfit: _roundToTwo(state.netProfit),
       );
 
       // Помечаем как завершённую, НЕ сбрасываем данные
@@ -700,6 +720,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     required double income,
     required double expenses,
     required Duration orderDuration,
+    bool countsAsOrder = true,
   }) {
     if (!state.isOnOrder) {
       logMessage('⚠️ [SHIFT] Заказ не активен', category: 'SHIFT');
@@ -724,7 +745,8 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       orderStartTime: null,
       totalOrderTime: newTotalOrderTime,
       totalDistance: newTotalDistance,
-      ordersCount: state.ordersCount + 1,
+      // Отмена: 0 дохода и 0 в счётчике, но расходы/пробег/время остаются
+      ordersCount: state.ordersCount + (countsAsOrder ? 1 : 0),
       totalIncome: _roundToTwo(state.totalIncome + income),
       totalExpenses: newTotalExpenses,
       netProfit: newNetProfit,
@@ -733,8 +755,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     );
 
     // Синхронизацию смены запускает экран заказа после успешного upsert
-    // завершённого заказа (POST /orders → syncShiftToServer), чтобы не было
-    // двойного начисления: иначе PATCH мог бы уйти раньше POST.
+    // завершённого заказа (POST /orders → syncShiftToServer → reloadFromServer).
     logMessage('✅ [SHIFT] Заказ завершён', category: 'SHIFT');
   }
 
@@ -829,6 +850,10 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
   }
 
   Future<void> loadFromCache() async {
+    // После повторного входа (onAuthLost ранее остановил автосохранение)
+    // заново запускаем фоновые синхронизации.
+    _startAutoSave();
+    _startTimer();
     await _loadFromCache();
   }
 
