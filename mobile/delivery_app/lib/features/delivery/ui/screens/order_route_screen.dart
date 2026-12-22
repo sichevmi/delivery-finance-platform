@@ -18,6 +18,7 @@ import 'package:delivery_app/features/delivery/providers/shift_provider.dart';
 import 'package:delivery_app/features/delivery/providers/daily_stats_provider.dart';
 import 'package:delivery_app/features/delivery/providers/gps_provider.dart';
 import 'package:delivery_app/features/delivery/services/gps_service.dart';
+import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
 import 'package:delivery_app/features/delivery/models/pricing_config.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -29,6 +30,9 @@ class _OrderRouteState {
   final double coefficient;
   final double distance;
   final double gpsDistance;
+  // Накопленный GPS-пробег до восстановления из черновика. Служит базой для
+  // абсолютного значения: actual = gpsDistanceBase + delta от GpsService.
+  final double gpsDistanceBase;
   final double? weight;
   final String? shopAddress;
   final bool useGps;
@@ -65,6 +69,7 @@ class _OrderRouteState {
     this.coefficient = 1.0,
     this.distance = 0.0,
     this.gpsDistance = 0.0,
+    this.gpsDistanceBase = 0.0,
     this.weight,
     this.shopAddress,
     this.useGps = true,
@@ -100,6 +105,7 @@ class _OrderRouteState {
     double? coefficient,
     double? distance,
     double? gpsDistance,
+    double? gpsDistanceBase,
     double? weight,
     String? shopAddress,
     bool? useGps,
@@ -135,6 +141,7 @@ class _OrderRouteState {
       coefficient: coefficient ?? this.coefficient,
       distance: distance ?? this.distance,
       gpsDistance: gpsDistance ?? this.gpsDistance,
+      gpsDistanceBase: gpsDistanceBase ?? this.gpsDistanceBase,
       weight: weight ?? this.weight,
       shopAddress: shopAddress ?? this.shopAddress,
       useGps: useGps ?? this.useGps,
@@ -174,11 +181,15 @@ class OrderRouteScreen extends ConsumerStatefulWidget {
   final double coefficient;
   final int segmentIndex;
 
+  /// Черновик незавершённого заказа для восстановления. null — новый заказ.
+  final OrderDraft? initialDraft;
+
   const OrderRouteScreen({
     super.key,
     required this.serviceName,
     required this.coefficient,
     this.segmentIndex = 0,
+    this.initialDraft,
   });
 
   @override
@@ -194,6 +205,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   final TextEditingController _shopAddressController = TextEditingController();
 
+  // ===== ЧЕРНОВИК ЗАКАЗА =====
+  final OrderDraftService _draftService = OrderDraftService();
+  Timer? _draftTimer;
+  Timer? _draftDebounce;
+  String _draftId = '';
+  bool _isDraftEnabled = true;
+
   @override
   void initState() {
     super.initState();
@@ -202,31 +220,109 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     _gpsService = ref.read(gpsServiceProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _initOrderRoute();
+      if (widget.initialDraft != null) {
+        _restoreFromDraft(widget.initialDraft!);
+      } else {
+        _initOrderRoute();
+      }
       ref.read(shiftProvider.notifier).startOrder();
 
       _gpsSubscription = _gpsService.distanceStream.listen((distance) {
         if (mounted) {
+          final absoluteDistance = _state.gpsDistanceBase + distance;
           setState(() {
-            _state = _state.copyWith(gpsDistance: distance);
+            _state = _state.copyWith(gpsDistance: absoluteDistance);
             if (_state.useGps) {
-              _state = _state.copyWith(distance: distance);
+              _state = _state.copyWith(distance: absoluteDistance);
             }
           });
+          _scheduleDraftSave();
         }
       });
+
+      _startDraftTimer();
     });
   }
 
   @override
   void dispose() {
+    _draftTimer?.cancel();
+    _draftDebounce?.cancel();
     _gpsSubscription?.cancel();
     _shopAddressController.dispose();
     super.dispose();
   }
 
+  // ===== СОХРАНЕНИЕ / ВОССТАНОВЛЕНИЕ ЧЕРНОВИКА =====
+
+  void _startDraftTimer() {
+    _draftTimer?.cancel();
+    _draftTimer = Timer.periodic(
+      const Duration(seconds: 12),
+      (_) => _saveDraftNow(),
+    );
+  }
+
+  void _scheduleDraftSave() {
+    if (!_isDraftEnabled) return;
+    _draftDebounce?.cancel();
+    _draftDebounce = Timer(
+      const Duration(milliseconds: 1500),
+      _saveDraftNow,
+    );
+  }
+
+  void _saveDraftNow() {
+    if (!_isDraftEnabled || !mounted) return;
+    final shiftId = ref.read(shiftProvider).shiftId;
+    final draft = OrderDraft(
+      draftId: _draftId,
+      shiftId: shiftId,
+      serviceName: widget.serviceName,
+      coefficient: _state.coefficient,
+      orderStartAt: _state.orderStartAt ?? DateTime.now(),
+      savedAt: DateTime.now(),
+      currentSegment: _state.currentSegment,
+      deliveryNumber: _state.deliveryNumber,
+      distanceToShop: _state.distanceToShop,
+      distanceToClient: _state.distanceToClient,
+      paidDistanceNoBypass: _state.paidDistanceNoBypass,
+      paidDistanceInput: _state.paidDistanceInput,
+      weight: _state.weight,
+      tip: _state.tip,
+      useBypass: _state.useBypass,
+      useGps: _state.useGps,
+      distance: _state.distance,
+      gpsDistance: _state.gpsDistance,
+      shopAddress: _state.shopAddress,
+      shopAddressForOrder: _state.shopAddressForOrder,
+      isShopAddressManual: _state.isShopAddressManual,
+      showManualShopInput: _state.showManualShopInput,
+      manualShopAddress: _state.manualShopAddress,
+      deliveryStartAt: _state.deliveryStartAt,
+      segmentStartTime: _state.segmentStartTime,
+      totalPauseDurationSeconds: _state.totalPauseDuration.inSeconds,
+      completedDeliveries: _state.completedDeliveries,
+    );
+    _draftService.save(draft);
+  }
+
+  void _disableDraftSaving() {
+    _isDraftEnabled = false;
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    _draftDebounce?.cancel();
+    _draftDebounce = null;
+  }
+
+  Future<void> _clearDraftAndDisable() async {
+    _disableDraftSaving();
+    await _draftService.clear();
+  }
+
   void _initOrderRoute() {
     logMessage('🟢 OrderRouteScreen._initOrderRoute()');
+    _draftId = OrderDraft.generateDraftId();
     setState(() {
       _state = _OrderRouteState(
         coefficient: widget.coefficient,
@@ -242,6 +338,49 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     });
     _gpsService.resetDistance();
     _startSegment();
+    _saveDraftNow();
+  }
+
+  void _restoreFromDraft(OrderDraft draft) {
+    logMessage('🟢 OrderRouteScreen._restoreFromDraft() '
+        'segment=${draft.currentSegment}');
+    _draftId =
+        draft.draftId.isEmpty ? OrderDraft.generateDraftId() : draft.draftId;
+    setState(() {
+      _state = _OrderRouteState(
+        coefficient: widget.coefficient,
+        currentSegment: draft.currentSegment,
+        deliveryNumber: draft.deliveryNumber,
+        distance: draft.useGps ? draft.gpsDistance : draft.distance,
+        gpsDistance: draft.gpsDistance,
+        gpsDistanceBase: draft.gpsDistance,
+        weight: draft.weight,
+        isWeightValid: (draft.weight ?? 0) > 0,
+        shopAddress: draft.shopAddress,
+        useGps: draft.useGps,
+        useBypass: draft.useBypass,
+        paidDistanceInput: draft.paidDistanceInput,
+        paidDistanceNoBypass: draft.paidDistanceNoBypass,
+        isPaused: false,
+        completedDeliveries: draft.completedDeliveries,
+        distanceToShop: draft.distanceToShop,
+        distanceToClient: draft.distanceToClient,
+        segmentStartTime: DateTime.now(),
+        totalPauseDuration: Duration(
+          seconds: draft.totalPauseDurationSeconds,
+        ),
+        shopAddressForOrder: draft.shopAddressForOrder,
+        isShopAddressManual: draft.isShopAddressManual,
+        manualShopAddress: draft.manualShopAddress,
+        showManualShopInput: draft.showManualShopInput,
+        tip: draft.tip,
+        orderStartAt: draft.orderStartAt,
+        deliveryStartAt: draft.deliveryStartAt,
+      );
+    });
+    // Новый отсчёт GPS без скачка: gpsDistanceBase уже содержит накопленное,
+    // resetDistance() обнуляет внутренний счётчик GpsService и эмитит 0.0.
+    _gpsService.resetDistance();
   }
 
   void _startSegment() {
@@ -259,12 +398,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         pauseStartTime: null,
         distance: 0.0,
         gpsDistance: 0.0,
+        gpsDistanceBase: 0.0,
         useGps: true,
         useBypass: false,
         paidDistanceInput: 0.0,
       );
     });
     _gpsService.resetDistance();
+    _scheduleDraftSave();
   }
 
   double _getDistance() {
@@ -298,12 +439,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           break;
       }
     });
+    _scheduleDraftSave();
   }
 
   void _updateTip(double value) {
     setState(() {
       _state = _state.copyWith(tip: value);
     });
+    _scheduleDraftSave();
   }
 
   // ===== ГЕОКОДИНГ (без изменений) =====
@@ -341,12 +484,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       }
     });
     _isProcessing = false;
+    _scheduleDraftSave();
   }
 
   void _onManualShopAddressChanged(String value) {
     setState(() {
       _state = _state.copyWith(manualShopAddress: value);
     });
+    _scheduleDraftSave();
   }
 
   void _onManualShopAddressConfirm() {
@@ -436,6 +581,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               showManualShopInput: true,
             );
           });
+          _scheduleDraftSave();
         } else {
           setState(() {
             _state = _state.copyWith(
@@ -530,6 +676,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     setState(() {
       _state = _state.copyWith(completedDeliveries: updatedList);
     });
+    _scheduleDraftSave();
   }
 
   void _toggleGpsMode() {
@@ -542,6 +689,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         distance: newUseGps ? _state.gpsDistance : _state.distance,
       );
     });
+    _scheduleDraftSave();
   }
 
   void _toggleBypass() {
@@ -555,12 +703,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         distance: newValue ? _state.gpsDistance : _state.distance,
       );
     });
+    _scheduleDraftSave();
   }
 
   void _updatePaidDistance(double value) {
     setState(() {
       _state = _state.copyWith(paidDistanceInput: value);
     });
+    _scheduleDraftSave();
   }
 
   void _togglePause() {
@@ -584,12 +734,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         );
       });
     }
+    _scheduleDraftSave();
   }
 
   void _updateWeight(double value) {
     setState(() {
       _state = _state.copyWith(weight: value, isWeightValid: value > 0);
     });
+    _scheduleDraftSave();
   }
 
   void _addDelivery() {
@@ -627,6 +779,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         isWeightValid: false,
         distance: 0.0,
         gpsDistance: 0.0,
+        gpsDistanceBase: 0.0,
         showSummary: false,
         useGps: true,
         useBypass: false,
@@ -707,6 +860,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (shouldCancel == true && mounted) {
       _gpsSubscription?.cancel();
       ref.read(shiftProvider.notifier).cancelOrder();
+      await _clearDraftAndDisable();
       if (mounted) Navigator.of(context).pop();
     }
   }
@@ -801,6 +955,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       } catch (e) {
         logMessage('❌ Ошибка создания заказа-отмены: $e', category: 'ORDER');
       }
+      await _clearDraftAndDisable();
       if (mounted) {
         setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
       }
@@ -896,6 +1051,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       }
       if (result == true) {
         _isProcessing = false;
+        await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
         }
@@ -930,6 +1086,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         } catch (e) {
           logMessage('❌ Ошибка создания заказа возврата: $e');
         }
+        await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
         }
@@ -1036,6 +1193,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         } catch (e) {
           logMessage('❌ Ошибка создания заказа: $e');
         }
+        await _clearDraftAndDisable();
         if (mounted) {
           setState(() => _state = _state.copyWith(shouldNavigateToHome: true));
         }
@@ -1178,6 +1336,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               onToggleGpsMode: _toggleGpsMode,
               onManualDistanceChanged: (v) {
                 setState(() => _state = _state.copyWith(distance: v));
+                _scheduleDraftSave();
               },
               onTogglePause: _togglePause,
               onToggleBypass:

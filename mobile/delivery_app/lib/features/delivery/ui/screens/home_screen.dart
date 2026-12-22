@@ -12,6 +12,8 @@ import 'package:delivery_app/features/delivery/ui/tabs/orders_tab.dart';
 import 'package:delivery_app/features/delivery/ui/tabs/analytics_tab.dart';
 import 'package:delivery_app/features/delivery/ui/tabs/directories_tab.dart';
 import 'package:delivery_app/features/delivery/ui/tabs/more_tab.dart';
+import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
+import 'package:delivery_app/features/delivery/ui/screens/order_route_screen.dart';
 import 'package:delivery_app/core/services/api_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -50,6 +52,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
   bool _isLoading = true;
   bool _isLoadingData = false;
 
+  /// Проверка черновика незавершённого заказа выполняется один раз за запуск.
+  bool _draftChecked = false;
+
   @override
   void initState() {
     super.initState();
@@ -73,6 +78,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     }
     _isLoadingData = true;
 
+    OrderDraft? draftToShow;
+
     try {
       logMessage('🔄 [HOME] _loadData() начат', category: 'SYSTEM');
 
@@ -83,6 +90,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       final shiftNotifier = ref.read(shiftProvider.notifier);
       await shiftNotifier.loadFromCache();
       logMessage('🔄 [HOME] Смена загружена', category: 'SYSTEM');
+
+      // Проверяем черновик незавершённого заказа один раз за запуск
+      // (после загрузки смены, т.к. нужно знать её состояние).
+      draftToShow = await _loadPendingDraft();
 
       if (mounted) {
         await ref.read(dailyStatsProvider.notifier).refresh();
@@ -102,6 +113,165 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     } finally {
       _isLoadingData = false;
     }
+
+    if (draftToShow != null && mounted) {
+      final draft = draftToShow;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showDraftDialog(draft);
+      });
+    }
+  }
+
+  /// Загружает черновик незавершённого заказа один раз за запуск.
+  Future<OrderDraft?> _loadPendingDraft() async {
+    if (_draftChecked) return null;
+    _draftChecked = true;
+    try {
+      final draft = await OrderDraftService().load();
+      if (draft != null) {
+        logMessage(
+            '📝 [HOME] Найден черновик заказа: ${draft.serviceName}, '
+            'начат ${draft.orderStartAt}',
+            category: 'ORDER');
+      }
+      return draft;
+    } catch (e) {
+      logMessage('⚠️ [HOME] Ошибка загрузки черновика: $e',
+          category: 'ORDER', level: LogLevel.error);
+      return null;
+    }
+  }
+
+  /// Диалог «Есть незавершённый заказ».
+  ///
+  /// - та же активная смена → «Продолжить» / «Удалить»;
+  /// - смена другая/завершена/нет или черновик старше 24 ч →
+  ///   «Удалить» / «Оставить» (не восстанавливаем, чтобы не исказить учёт).
+  Future<void> _showDraftDialog(OrderDraft draft) async {
+    final shiftState = ref.read(shiftProvider);
+    final decision = evaluateOrderDraft(
+      draft: draft,
+      activeShiftId: shiftState.shiftId,
+      isShiftActive: shiftState.isActive,
+      isShiftPaused: shiftState.isPaused,
+      isShiftCompleted: shiftState.isCompleted,
+    );
+    final isResumable = decision == OrderDraftDecision.resumable;
+    final startedAtText = formatDraftStartTime(draft.orderStartAt);
+    final deliveriesText = draft.completedDeliveries.length;
+
+    final action = await showDialog<_DraftDialogAction>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        backgroundColor: const Color(0xFF1E1E1E),
+        title: const Text(
+          'Есть незавершённый заказ',
+          style: TextStyle(color: Colors.white),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              draft.serviceName.isEmpty ? 'Заказ' : draft.serviceName,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Начат $startedAtText\nДоставок: $deliveriesText',
+              style: const TextStyle(color: Color(0xFFB0B0B0)),
+            ),
+            if (!isResumable) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Смена, в которой был начат заказ, уже завершена или '
+                'изменилась. Продолжить заказ в текущей смене нельзя — '
+                'это исказит учёт дохода, расхода и пробега.',
+                style: TextStyle(color: Color(0xFFFFB74D)),
+              ),
+            ],
+          ],
+        ),
+        actions: isResumable
+            ? [
+                TextButton(
+                  onPressed: () =>
+                      Navigator.pop(context, _DraftDialogAction.delete),
+                  child: const Text(
+                    'Удалить',
+                    style: TextStyle(color: Color(0xFF888888)),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: () =>
+                      Navigator.pop(context, _DraftDialogAction.resume),
+                  child: const Text(
+                    'Продолжить',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ]
+            : [
+                TextButton(
+                  onPressed: () =>
+                      Navigator.pop(context, _DraftDialogAction.keep),
+                  child: const Text(
+                    'Оставить',
+                    style: TextStyle(color: Color(0xFF888888)),
+                  ),
+                ),
+                ElevatedButton(
+                  onPressed: () =>
+                      Navigator.pop(context, _DraftDialogAction.delete),
+                  style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                  child: const Text(
+                    'Удалить',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+      ),
+    );
+
+    if (action == null || !mounted) return;
+
+    switch (action) {
+      case _DraftDialogAction.resume:
+        _resumeDraft(draft);
+        break;
+      case _DraftDialogAction.delete:
+        try {
+          await OrderDraftService().clear();
+          logMessage('🗑️ [HOME] Черновик заказа удалён', category: 'ORDER');
+        } catch (e) {
+          logMessage('⚠️ [HOME] Ошибка удаления черновика: $e',
+              category: 'ORDER', level: LogLevel.error);
+        }
+        break;
+      case _DraftDialogAction.keep:
+        // Оставляем черновик как есть (покажется баннером на вкладке «Заказы»).
+        break;
+    }
+  }
+
+  /// Открывает экран маршрута с восстановлением из черновика.
+  void _resumeDraft(OrderDraft draft) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => OrderRouteScreen(
+          serviceName: draft.serviceName,
+          coefficient: draft.coefficient,
+          segmentIndex: draft.currentSegment,
+          initialDraft: draft,
+        ),
+      ),
+    );
   }
 
   Color _getLoadFactorColor(double value) {
@@ -1171,4 +1341,16 @@ class _IdleTimeDisplayState extends ConsumerState<_IdleTimeDisplay> {
       ],
     );
   }
+}
+
+/// Действие пользователя в диалоге черновика заказа.
+enum _DraftDialogAction {
+  /// Продолжить заказ (восстановить из черновика).
+  resume,
+
+  /// Удалить черновик.
+  delete,
+
+  /// Оставить черновик как есть (не восстанавливать).
+  keep,
 }

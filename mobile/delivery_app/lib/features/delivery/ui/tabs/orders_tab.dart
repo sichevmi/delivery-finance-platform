@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:delivery_app/logger.dart';
+import 'package:delivery_app/features/delivery/providers/shift_provider.dart';
+import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
 import '../screens/order_creation_screen.dart';
+import '../screens/order_route_screen.dart';
 
 class OrdersTab extends StatelessWidget {
   const OrdersTab({super.key});
@@ -45,6 +49,7 @@ class OrdersTab extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const _DraftBanner(),
           const Text(
             'Создать заказ',
             style: TextStyle(
@@ -348,4 +353,202 @@ class Order {
   });
 
   String get statusLabel => status.label;
+}
+
+/// Баннер «Незавершённый заказ» вверху вкладки «Заказы».
+///
+/// Показывает карточку, только если в [OrderDraftService] есть черновик.
+/// Логика кнопок та же, что в диалоге на главном экране
+/// ([evaluateOrderDraft]): та же активная смена → «Продолжить»/«Удалить»,
+/// осиротевший черновик → «Оставить»/«Удалить» (не восстанавливаем).
+class _DraftBanner extends ConsumerStatefulWidget {
+  const _DraftBanner();
+
+  @override
+  ConsumerState<_DraftBanner> createState() => _DraftBannerState();
+}
+
+class _DraftBannerState extends ConsumerState<_DraftBanner> {
+  OrderDraft? _draft;
+  bool _loaded = false;
+  bool _hidden = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDraft();
+  }
+
+  Future<void> _loadDraft() async {
+    try {
+      final draft = await ref.read(orderDraftServiceProvider).load();
+      if (!mounted) return;
+      setState(() {
+        _draft = draft;
+        _loaded = true;
+        if (draft == null) _hidden = false;
+      });
+    } catch (e) {
+      logMessage('⚠️ [ORDERS] Ошибка загрузки черновика: $e',
+          category: 'ORDER', level: LogLevel.error);
+      if (!mounted) return;
+      setState(() => _loaded = true);
+    }
+  }
+
+  Future<void> _resume(OrderDraft draft) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => OrderRouteScreen(
+          serviceName: draft.serviceName,
+          coefficient: draft.coefficient,
+          segmentIndex: draft.currentSegment,
+          initialDraft: draft,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _hidden = false;
+    await _loadDraft();
+  }
+
+  Future<void> _deleteDraft() async {
+    try {
+      await ref.read(orderDraftServiceProvider).clear();
+      logMessage('🗑️ [ORDERS] Черновик заказа удалён', category: 'ORDER');
+    } catch (e) {
+      logMessage('⚠️ [ORDERS] Ошибка удаления черновика: $e',
+          category: 'ORDER', level: LogLevel.error);
+    }
+    if (!mounted) return;
+    setState(() {
+      _draft = null;
+      _hidden = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Перечитываем черновик при смене состояния смены (старт/завершение).
+    ref.listen<ShiftState>(shiftProvider, (_, __) {
+      if (!_hidden) _loadDraft();
+    });
+
+    final draft = _draft;
+    if (!_loaded || draft == null || _hidden) {
+      return const SizedBox.shrink();
+    }
+
+    final shiftState = ref.watch(shiftProvider);
+    final decision = evaluateOrderDraft(
+      draft: draft,
+      activeShiftId: shiftState.shiftId,
+      isShiftActive: shiftState.isActive,
+      isShiftPaused: shiftState.isPaused,
+      isShiftCompleted: shiftState.isCompleted,
+    );
+    final isResumable = decision == OrderDraftDecision.resumable;
+    final startedAtText = formatDraftStartTime(draft.orderStartAt);
+    final serviceName = draft.serviceName.isEmpty ? 'Заказ' : draft.serviceName;
+    final accent =
+        isResumable ? const Color(0xFFE67E22) : const Color(0xFF888888);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1E1E1E),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isResumable ? accent : const Color(0xFF555555),
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.pending_actions, size: 20, color: accent),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Незавершённый заказ',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '$serviceName, $startedAtText',
+            style: const TextStyle(fontSize: 13, color: Color(0xFFB0B0B0)),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Доставок: ${draft.completedDeliveries.length}',
+            style: const TextStyle(fontSize: 13, color: Color(0xFF888888)),
+          ),
+          if (!isResumable) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Смена, в которой был начат заказ, уже завершена или изменилась. '
+              'Продолжить заказ в текущей смене нельзя.',
+              style: TextStyle(fontSize: 12, color: Color(0xFFFFB74D)),
+            ),
+          ],
+          const SizedBox(height: 10),
+          _buildActions(draft, isResumable),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActions(OrderDraft draft, bool isResumable) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: isResumable
+          ? [
+              TextButton(
+                onPressed: _deleteDraft,
+                child: const Text(
+                  'Удалить',
+                  style: TextStyle(color: Color(0xFF888888)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: () => _resume(draft),
+                child: const Text(
+                  'Продолжить',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ]
+          : [
+              TextButton(
+                // Скрываем баннер до конца сессии, черновик не удаляем.
+                onPressed: () => setState(() => _hidden = true),
+                child: const Text(
+                  'Оставить',
+                  style: TextStyle(color: Color(0xFF888888)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ElevatedButton(
+                onPressed: _deleteDraft,
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                child: const Text(
+                  'Удалить',
+                  style: TextStyle(color: Colors.white),
+                ),
+              ),
+            ],
+    );
+  }
 }

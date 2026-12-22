@@ -1,0 +1,335 @@
+import 'dart:convert';
+
+import 'package:delivery_app/features/delivery/models/delivery.dart';
+import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+OrderDraft _sampleDraft() {
+  final orderStart = DateTime(2026, 1, 10, 9, 20);
+  final savedAt = DateTime(2026, 1, 10, 9, 35);
+  final firstStart = DateTime(2026, 1, 10, 9, 25);
+  final firstEnd = DateTime(2026, 1, 10, 9, 30);
+  return OrderDraft(
+    draftId: '11111111-2222-4333-8444-555555555555',
+    shiftId: 42,
+    serviceName: 'Яндекс Еда',
+    coefficient: 1.25,
+    orderStartAt: orderStart,
+    savedAt: savedAt,
+    currentSegment: 2,
+    deliveryNumber: 2,
+    distanceToShop: 3.4,
+    distanceToClient: 5.6,
+    paidDistanceNoBypass: 11.0,
+    paidDistanceInput: 11.0,
+    weight: 2.5,
+    tip: 100.0,
+    useBypass: true,
+    useGps: false,
+    distance: 7.8,
+    gpsDistance: 7.2,
+    shopAddress: 'ул. Складская, 5',
+    shopAddressForOrder: 'ул. Складская, 5',
+    isShopAddressManual: true,
+    showManualShopInput: false,
+    manualShopAddress: null,
+    deliveryStartAt: firstStart,
+    segmentStartTime: firstEnd,
+    totalPauseDurationSeconds: 120,
+    completedDeliveries: [
+      Delivery(
+        id: 0,
+        number: 1,
+        weight: 2.0,
+        distanceToShop: 2.0,
+        distanceToClient: 5.0,
+        paidDistanceNoBypass: 11.0,
+        tip: 50.0,
+        status: 'completed',
+        startAt: firstStart,
+        endAt: firstEnd,
+      ),
+      Delivery(
+        id: 0,
+        number: 2,
+        weight: 2.5,
+        distanceToShop: 2.0,
+        distanceToClient: 5.6,
+        tip: 50.0,
+        startAt: firstStart,
+        endAt: firstEnd,
+      ),
+    ],
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('OrderDraft.generateDraftId', () {
+    test('формат 8-4-4-4-12 и версия 4', () {
+      final id = OrderDraft.generateDraftId();
+      final regex = RegExp(
+        r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+      );
+      expect(regex.hasMatch(id), isTrue, reason: 'id=$id');
+    });
+
+    test('разные вызовы дают разные id', () {
+      expect(OrderDraft.generateDraftId(), isNot(OrderDraft.generateDraftId()));
+    });
+  });
+
+  group('OrderDraft.toJson/fromJson', () {
+    test('round-trip сохраняет все поля и доставки', () {
+      final draft = _sampleDraft();
+      final decoded = jsonDecode(jsonEncode(draft.toJson())) as Map;
+      final restored = OrderDraft.fromJson(Map<String, dynamic>.from(decoded));
+
+      expect(restored.draftId, draft.draftId);
+      expect(restored.shiftId, draft.shiftId);
+      expect(restored.serviceName, draft.serviceName);
+      expect(restored.coefficient, draft.coefficient);
+      expect(restored.currentSegment, draft.currentSegment);
+      expect(restored.deliveryNumber, draft.deliveryNumber);
+      expect(restored.distanceToShop, draft.distanceToShop);
+      expect(restored.distanceToClient, draft.distanceToClient);
+      expect(restored.paidDistanceNoBypass, 11.0);
+      expect(restored.paidDistanceInput, 11.0);
+      expect(restored.weight, 2.5);
+      expect(restored.tip, 100.0);
+      expect(restored.useBypass, isTrue);
+      expect(restored.useGps, isFalse);
+      expect(restored.distance, 7.8);
+      expect(restored.gpsDistance, 7.2);
+      expect(restored.shopAddress, 'ул. Складская, 5');
+      expect(restored.shopAddressForOrder, 'ул. Складская, 5');
+      expect(restored.isShopAddressManual, isTrue);
+      expect(restored.showManualShopInput, isFalse);
+      expect(restored.manualShopAddress, isNull);
+      expect(restored.totalPauseDurationSeconds, 120);
+
+      // Даты сохраняют тот же момент времени (без сдвига из-за таймзоны).
+      expect(
+          restored.orderStartAt.isAtSameMomentAs(draft.orderStartAt), isTrue);
+      expect(restored.savedAt.isAtSameMomentAs(draft.savedAt), isTrue);
+      expect(
+        restored.deliveryStartAt!.isAtSameMomentAs(draft.deliveryStartAt!),
+        isTrue,
+      );
+      expect(
+        restored.segmentStartTime!.isAtSameMomentAs(draft.segmentStartTime!),
+        isTrue,
+      );
+
+      // Доставки сериализуются со всеми полями.
+      expect(restored.completedDeliveries, hasLength(2));
+      final first = restored.completedDeliveries.first;
+      expect(first.number, 1);
+      expect(first.weight, 2.0);
+      expect(first.distanceToShop, 2.0);
+      expect(first.distanceToClient, 5.0);
+      expect(first.paidDistanceNoBypass, 11.0);
+      expect(first.tip, 50.0);
+      expect(first.status, 'completed');
+      expect(
+        first.startAt!.isAtSameMomentAs(draft.completedDeliveries[0].startAt!),
+        isTrue,
+      );
+      expect(
+        first.endAt!.isAtSameMomentAs(draft.completedDeliveries[0].endAt!),
+        isTrue,
+      );
+
+      final second = restored.completedDeliveries[1];
+      expect(second.paidDistanceNoBypass, isNull);
+      expect(second.distanceToClient, 5.6);
+
+      // Повторная сериализация стабильна.
+      expect(
+        jsonEncode(restored.toJson()),
+        jsonEncode(draft.toJson()),
+      );
+    });
+  });
+
+  group('OrderDraftService', () {
+    test('save/load/clear', () async {
+      final service = OrderDraftService();
+      final draft = _sampleDraft();
+
+      expect(await service.load(), isNull);
+
+      await service.save(draft);
+      final loaded = await service.load();
+      expect(loaded, isNotNull);
+      expect(loaded!.draftId, draft.draftId);
+      expect(loaded.completedDeliveries, hasLength(2));
+      expect(loaded.completedDeliveries.first.paidDistanceNoBypass, 11.0);
+
+      await service.clear();
+      expect(await service.load(), isNull);
+    });
+
+    test('битый JSON -> load() возвращает null и очищает ключ', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(OrderDraft.storageKey, '{bad json');
+
+      final loaded = await OrderDraftService().load();
+
+      expect(loaded, isNull);
+      expect(prefs.getString(OrderDraft.storageKey), isNull);
+    });
+
+    test('JSON не-объект -> load() возвращает null и очищает ключ', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(OrderDraft.storageKey, '[]');
+
+      final loaded = await OrderDraftService().load();
+
+      expect(loaded, isNull);
+      expect(prefs.getString(OrderDraft.storageKey), isNull);
+    });
+  });
+
+  group('evaluateOrderDraft', () {
+    final now = DateTime(2026, 1, 10, 12, 0);
+
+    OrderDraft draft({int? shiftId = 42, DateTime? orderStartAt}) {
+      return OrderDraft(
+        draftId: 'draft-id',
+        shiftId: shiftId,
+        serviceName: 'Яндекс Еда',
+        coefficient: 1.0,
+        orderStartAt: orderStartAt ?? DateTime(2026, 1, 10, 9, 0),
+        savedAt: now,
+      );
+    }
+
+    test('та же активная смена и свежий черновик -> resumable', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(),
+        activeShiftId: 42,
+        isShiftActive: true,
+        isShiftPaused: false,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.resumable);
+    });
+
+    test('смена не активна -> orphaned', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(),
+        activeShiftId: 42,
+        isShiftActive: false,
+        isShiftPaused: false,
+        isShiftCompleted: true,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.orphaned);
+    });
+
+    test('другая смена -> orphaned', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(),
+        activeShiftId: 43,
+        isShiftActive: true,
+        isShiftPaused: false,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.orphaned);
+    });
+
+    test('смены нет (shiftId == null) -> orphaned', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(),
+        activeShiftId: null,
+        isShiftActive: true,
+        isShiftPaused: false,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.orphaned);
+    });
+
+    test('черновик без shiftId -> orphaned', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(shiftId: null),
+        activeShiftId: null,
+        isShiftActive: true,
+        isShiftPaused: false,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.orphaned);
+    });
+
+    test('смена на паузе -> orphaned', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(),
+        activeShiftId: 42,
+        isShiftActive: true,
+        isShiftPaused: true,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.orphaned);
+    });
+
+    test('черновик старше 24 ч -> orphaned', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(orderStartAt: now.subtract(const Duration(hours: 25))),
+        activeShiftId: 42,
+        isShiftActive: true,
+        isShiftPaused: false,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.orphaned);
+    });
+
+    test('черновик ровно 24 ч -> resumable (граница включительна)', () {
+      final decision = evaluateOrderDraft(
+        draft: draft(orderStartAt: now.subtract(const Duration(hours: 24))),
+        activeShiftId: 42,
+        isShiftActive: true,
+        isShiftPaused: false,
+        isShiftCompleted: false,
+        now: now,
+      );
+      expect(decision, OrderDraftDecision.resumable);
+    });
+  });
+
+  group('formatDraftStartTime', () {
+    final now = DateTime(2026, 1, 10, 12, 0);
+
+    test('сегодня', () {
+      expect(
+        formatDraftStartTime(DateTime(2026, 1, 10, 9, 5), now: now),
+        'сегодня в 09:05',
+      );
+    });
+
+    test('вчера', () {
+      expect(
+        formatDraftStartTime(DateTime(2026, 1, 9, 21, 30), now: now),
+        'вчера в 21:30',
+      );
+    });
+
+    test('раньше — дата и время', () {
+      expect(
+        formatDraftStartTime(DateTime(2026, 1, 8, 7, 45), now: now),
+        '08.01.2026 07:45',
+      );
+    });
+  });
+}
