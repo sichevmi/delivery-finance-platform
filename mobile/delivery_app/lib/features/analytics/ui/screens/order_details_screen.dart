@@ -97,8 +97,7 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           ]),
           const SizedBox(height: 16),
           _section('Пробег и время', [
-            _row('Платный пробег',
-                '${o.totalPaidDistance.toStringAsFixed(2)} км'),
+            _row('Общий пробег', '${o.totalDistance.toStringAsFixed(2)} км'),
             _row('Общее время', _formatDuration(o.totalTimeSeconds)),
           ]),
           const SizedBox(height: 16),

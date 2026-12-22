@@ -21,7 +21,7 @@ class ShiftState {
   final Duration totalWorkTime;
   final Duration totalIdleTime;
   final Duration totalOrderTime;
-  final double totalPaidDistance;
+  final double totalDistance;
   final double totalIdleDistance;
   final double processedIdleDistance;
   final int ordersCount;
@@ -95,7 +95,7 @@ class ShiftState {
     this.totalWorkTime = Duration.zero,
     this.totalIdleTime = Duration.zero,
     this.totalOrderTime = Duration.zero,
-    this.totalPaidDistance = 0.0,
+    this.totalDistance = 0.0,
     this.totalIdleDistance = 0.0,
     this.processedIdleDistance = 0.0,
     this.ordersCount = 0,
@@ -118,7 +118,7 @@ class ShiftState {
     Duration? totalWorkTime,
     Duration? totalIdleTime,
     Duration? totalOrderTime,
-    double? totalPaidDistance,
+    double? totalDistance,
     double? totalIdleDistance,
     double? processedIdleDistance,
     int? ordersCount,
@@ -140,7 +140,7 @@ class ShiftState {
       totalWorkTime: totalWorkTime ?? this.totalWorkTime,
       totalIdleTime: totalIdleTime ?? this.totalIdleTime,
       totalOrderTime: totalOrderTime ?? this.totalOrderTime,
-      totalPaidDistance: totalPaidDistance ?? this.totalPaidDistance,
+      totalDistance: totalDistance ?? this.totalDistance,
       totalIdleDistance: totalIdleDistance ?? this.totalIdleDistance,
       processedIdleDistance:
           processedIdleDistance ?? this.processedIdleDistance,
@@ -255,7 +255,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
         await _apiService.completeShift(
           state.shiftId!,
           durationSeconds: state.totalWorkTime.inSeconds,
-          totalPaidDistance: _roundToTwo(state.totalPaidDistance),
+          totalDistance: _roundToTwo(state.totalDistance),
           totalIdleDistance: _roundToTwo(state.totalIdleDistance),
           totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
           ordersCount: state.ordersCount,
@@ -325,7 +325,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       await _apiService.updateShiftState(
         state.shiftId!,
         durationSeconds: currentWorkSeconds,
-        totalPaidDistance: _roundToTwo(state.totalPaidDistance),
+        totalDistance: _roundToTwo(state.totalDistance),
         totalIdleDistance: _roundToTwo(state.totalIdleDistance),
         totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
         ordersCount: state.ordersCount,
@@ -385,7 +385,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
         isCompleted: isCompleted,
         shiftStartTime: shift.startTime,
         shiftId: shift.id,
-        totalPaidDistance: shift.totalPaidDistance ?? 0.0,
+        totalDistance: shift.totalDistance ?? 0.0,
         totalIdleDistance: shift.totalIdleDistance ?? 0.0,
         ordersCount: shift.ordersCount ?? 0,
         totalIncome: shift.totalIncome ?? 0.0,
@@ -459,7 +459,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
         totalWorkTime: Duration.zero,
         totalIdleTime: Duration.zero,
         totalOrderTime: Duration.zero,
-        totalPaidDistance: 0.0,
+        totalDistance: 0.0,
         totalIdleDistance: 0.0,
         processedIdleDistance: 0.0,
         ordersCount: 0,
@@ -562,7 +562,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
         durationSeconds: state.currentWorkTime.inSeconds,
         addedWorkSeconds: addedWork.inSeconds,
         addedIdleSeconds: addedIdle.inSeconds,
-        totalPaidDistance: _roundToTwo(state.totalPaidDistance),
+        totalDistance: _roundToTwo(state.totalDistance),
         totalIdleDistance: _roundToTwo(state.totalIdleDistance),
         totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
         ordersCount: state.ordersCount,
@@ -610,7 +610,7 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
       await _apiService.completeShift(
         state.shiftId!,
         durationSeconds: state.totalWorkTime.inSeconds,
-        totalPaidDistance: _roundToTwo(state.totalPaidDistance),
+        totalDistance: _roundToTwo(state.totalDistance),
         totalIdleDistance: _roundToTwo(state.totalIdleDistance),
         totalOrderTimeSeconds: state.totalOrderTime.inSeconds,
         ordersCount: state.ordersCount,
@@ -709,15 +709,14 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
     final newTotalExpenses = _roundToTwo(state.totalExpenses + expenses);
     final newNetProfit =
         _roundToTwo((state.totalIncome + income) - newTotalExpenses);
-    final newTotalPaidDistance =
-        _roundToTwo(state.totalPaidDistance + paidDistance);
+    final newTotalDistance = _roundToTwo(state.totalDistance + paidDistance);
     final newTotalOrderTime = state.totalOrderTime + orderTime;
 
     state = state.copyWith(
       isOnOrder: false,
       orderStartTime: null,
       totalOrderTime: newTotalOrderTime,
-      totalPaidDistance: newTotalPaidDistance,
+      totalDistance: newTotalDistance,
       ordersCount: state.ordersCount + 1,
       totalIncome: _roundToTwo(state.totalIncome + income),
       totalExpenses: newTotalExpenses,

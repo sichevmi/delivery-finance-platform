@@ -105,7 +105,7 @@ class ApiClient {
     int? durationSeconds,
     required int addedWorkSeconds,
     required int addedIdleSeconds,
-    required double totalPaidDistance,
+    required double totalDistance,
     required double totalIdleDistance,
     required int totalOrderTimeSeconds,
     required int ordersCount,
@@ -118,7 +118,7 @@ class ApiClient {
         'durationSeconds': durationSeconds ?? 0, // <-- ВСЕГДА передаём
         'addedWorkSeconds': addedWorkSeconds,
         'addedIdleSeconds': addedIdleSeconds,
-        'totalPaidDistance': totalPaidDistance,
+        'totalDistance': totalDistance,
         'totalIdleDistance': totalIdleDistance,
         'totalOrderTimeSeconds': totalOrderTimeSeconds,
         'ordersCount': ordersCount,
@@ -159,7 +159,7 @@ class ApiClient {
   Future<Map<String, dynamic>> completeShift(
     int shiftId, {
     int? durationSeconds,
-    double? totalPaidDistance,
+    double? totalDistance,
     double? totalIdleDistance,
     int? totalOrderTimeSeconds,
     int? ordersCount,
@@ -170,7 +170,7 @@ class ApiClient {
     try {
       final data = <String, dynamic>{
         'durationSeconds': durationSeconds ?? 0, // <-- ВСЕГДА передаём
-        'totalPaidDistance': totalPaidDistance ?? 0.0,
+        'totalDistance': totalDistance ?? 0.0,
         'totalIdleDistance': totalIdleDistance ?? 0.0,
         'totalOrderTimeSeconds': totalOrderTimeSeconds ?? 0,
         'ordersCount': ordersCount ?? 0,
@@ -197,7 +197,7 @@ class ApiClient {
   Future<Map<String, dynamic>> updateShiftState(
     int shiftId, {
     int? durationSeconds,
-    double? totalPaidDistance,
+    double? totalDistance,
     double? totalIdleDistance,
     int? totalOrderTimeSeconds,
     int? ordersCount,
@@ -208,8 +208,7 @@ class ApiClient {
     try {
       final data = <String, dynamic>{};
       if (durationSeconds != null) data['durationSeconds'] = durationSeconds;
-      if (totalPaidDistance != null)
-        data['totalPaidDistance'] = totalPaidDistance;
+      if (totalDistance != null) data['totalDistance'] = totalDistance;
       if (totalIdleDistance != null)
         data['totalIdleDistance'] = totalIdleDistance;
       if (totalOrderTimeSeconds != null)
@@ -242,7 +241,7 @@ class ApiClient {
         'serviceName': data['serviceName'],
         'coefficient': data['coefficient'],
         'deliveryNumber': data['deliveryNumber'],
-        'totalPaidDistance': data['totalPaidDistance'],
+        'totalDistance': data['totalDistance'],
         'totalIncome': data['totalIncome'],
         'totalExpenses': data['totalExpenses'],
         'netProfit': data['netProfit'],

@@ -6,7 +6,7 @@ class Order {
   final String serviceName;
   final double coefficient;
   final int deliveryNumber;
-  final double totalPaidDistance;
+  final double totalDistance;
   final double totalIncome;
   final double totalExpenses;
   final double netProfit;
@@ -23,7 +23,7 @@ class Order {
     required this.serviceName,
     this.coefficient = 1.0,
     this.deliveryNumber = 1,
-    this.totalPaidDistance = 0.0,
+    this.totalDistance = 0.0,
     this.totalIncome = 0.0,
     this.totalExpenses = 0.0,
     this.netProfit = 0.0,
@@ -42,8 +42,7 @@ class Order {
       serviceName: json['serviceName'] ?? '',
       coefficient: _roundToTwo((json['coefficient'] ?? 1.0).toDouble()),
       deliveryNumber: json['deliveryNumber'] ?? 1,
-      totalPaidDistance:
-          _roundToTwo((json['totalPaidDistance'] ?? 0).toDouble()),
+      totalDistance: _roundToTwo((json['totalDistance'] ?? 0).toDouble()),
       totalIncome: _roundToTwo((json['totalIncome'] ?? 0).toDouble()),
       totalExpenses: _roundToTwo((json['totalExpenses'] ?? 0).toDouble()),
       netProfit: _roundToTwo((json['netProfit'] ?? 0).toDouble()),
@@ -66,7 +65,7 @@ class Order {
       'serviceName': serviceName,
       'coefficient': _roundToTwo(coefficient),
       'deliveryNumber': deliveryNumber,
-      'totalPaidDistance': _roundToTwo(totalPaidDistance),
+      'totalDistance': _roundToTwo(totalDistance),
       'totalIncome': _roundToTwo(totalIncome),
       'totalExpenses': _roundToTwo(totalExpenses),
       'netProfit': _roundToTwo(netProfit),

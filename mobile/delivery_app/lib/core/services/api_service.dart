@@ -111,7 +111,7 @@ class ApiService {
           shift.id,
           addedWorkSeconds: 0,
           addedIdleSeconds: 0,
-          totalPaidDistance: 0,
+          totalDistance: 0,
           totalIdleDistance: 0,
           totalOrderTimeSeconds: 0,
           ordersCount: 0,
@@ -145,7 +145,7 @@ class ApiService {
     int? durationSeconds,
     required int addedWorkSeconds,
     required int addedIdleSeconds,
-    required double totalPaidDistance,
+    required double totalDistance,
     required double totalIdleDistance,
     required int totalOrderTimeSeconds,
     required int ordersCount,
@@ -159,7 +159,7 @@ class ApiService {
         durationSeconds: durationSeconds ?? 0, // <-- Всегда передаём
         addedWorkSeconds: addedWorkSeconds,
         addedIdleSeconds: addedIdleSeconds,
-        totalPaidDistance: totalPaidDistance,
+        totalDistance: totalDistance,
         totalIdleDistance: totalIdleDistance,
         totalOrderTimeSeconds: totalOrderTimeSeconds,
         ordersCount: ordersCount,
@@ -191,7 +191,7 @@ class ApiService {
   Future<void> updateShiftState(
     int shiftId, {
     int? durationSeconds,
-    double? totalPaidDistance,
+    double? totalDistance,
     double? totalIdleDistance,
     int? totalOrderTimeSeconds,
     int? ordersCount,
@@ -205,7 +205,7 @@ class ApiService {
       await _apiClient.updateShiftState(
         shiftId,
         durationSeconds: durationSeconds,
-        totalPaidDistance: totalPaidDistance,
+        totalDistance: totalDistance,
         totalIdleDistance: totalIdleDistance,
         totalOrderTimeSeconds: totalOrderTimeSeconds,
         ordersCount: ordersCount,
@@ -223,7 +223,7 @@ class ApiService {
   Future<void> completeShift(
     int shiftId, {
     int? durationSeconds,
-    double? totalPaidDistance,
+    double? totalDistance,
     double? totalIdleDistance,
     int? totalOrderTimeSeconds,
     int? ordersCount,
@@ -235,7 +235,7 @@ class ApiService {
       await _apiClient.completeShift(
         shiftId,
         durationSeconds: durationSeconds ?? 0, // <-- Всегда передаём
-        totalPaidDistance: totalPaidDistance ?? 0.0,
+        totalDistance: totalDistance ?? 0.0,
         totalIdleDistance: totalIdleDistance ?? 0.0,
         totalOrderTimeSeconds: totalOrderTimeSeconds ?? 0,
         ordersCount: ordersCount ?? 0,

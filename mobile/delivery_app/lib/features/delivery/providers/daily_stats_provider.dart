@@ -5,7 +5,7 @@ import 'package:delivery_app/features/delivery/providers/shift_provider.dart';
 import 'package:delivery_app/features/delivery/providers/settings_provider.dart';
 
 class DailyStats {
-  final double totalPaidDistance;
+  final double totalOrderDistance;
   final double totalIdleDistance;
   final int ordersCount;
   final double totalIncome;
@@ -16,7 +16,7 @@ class DailyStats {
   final Duration totalOrderTime;
 
   DailyStats({
-    this.totalPaidDistance = 0.0,
+    this.totalOrderDistance = 0.0,
     this.totalIdleDistance = 0.0,
     this.ordersCount = 0,
     this.totalIncome = 0.0,
@@ -28,7 +28,7 @@ class DailyStats {
   });
 
   DailyStats copyWith({
-    double? totalPaidDistance,
+    double? totalOrderDistance,
     double? totalIdleDistance,
     int? ordersCount,
     double? totalIncome,
@@ -39,7 +39,7 @@ class DailyStats {
     Duration? totalOrderTime,
   }) {
     return DailyStats(
-      totalPaidDistance: totalPaidDistance ?? this.totalPaidDistance,
+      totalOrderDistance: totalOrderDistance ?? this.totalOrderDistance,
       totalIdleDistance: totalIdleDistance ?? this.totalIdleDistance,
       ordersCount: ordersCount ?? this.ordersCount,
       totalIncome: totalIncome ?? this.totalIncome,
@@ -52,9 +52,9 @@ class DailyStats {
   }
 
   double get totalDistance =>
-      _roundToTwo(totalPaidDistance + totalIdleDistance);
+      _roundToTwo(totalOrderDistance + totalIdleDistance);
   double get avgDistancePerOrder =>
-      ordersCount > 0 ? _roundToTwo(totalPaidDistance / ordersCount) : 0.0;
+      ordersCount > 0 ? _roundToTwo(totalOrderDistance / ordersCount) : 0.0;
   double get avgCheck =>
       ordersCount > 0 ? _roundToTwo(totalIncome / ordersCount) : 0.0;
 
@@ -164,7 +164,7 @@ Future<DailyStats> _calculateDailyStats(Ref ref) async {
 
   // ===== ВАЖНО: Используем ТОЛЬКО данные из shiftState =====
   int ordersCount = shiftState.ordersCount;
-  double totalPaid = shiftState.totalPaidDistance;
+  double totalPaid = shiftState.totalDistance;
   double totalIncome = shiftState.totalIncome;
   double totalExpenses = shiftState.totalExpenses;
   double netProfit = shiftState.netProfit;
@@ -180,7 +180,7 @@ Future<DailyStats> _calculateDailyStats(Ref ref) async {
   final roundToTwo = DailyStats._roundToTwo;
 
   return DailyStats(
-    totalPaidDistance: roundToTwo(totalPaid),
+    totalOrderDistance: roundToTwo(totalPaid),
     totalIdleDistance: roundToTwo(totalIdleDistance),
     ordersCount: ordersCount,
     totalIncome: roundToTwo(totalIncome),

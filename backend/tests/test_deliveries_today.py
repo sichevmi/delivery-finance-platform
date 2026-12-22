@@ -38,7 +38,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
         created_at=now,
         duration_seconds=3600,
         total_order_time_seconds=0,
-        total_paid_distance=12.5,
+        total_distance=12.5,
         total_idle_distance=3.5,
         orders_count=1,
         total_income=1500.0,
@@ -54,7 +54,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
         service_name="Яндекс Еда",
         coefficient=1.5,
         delivery_number=7,
-        total_paid_distance=12.5,
+        total_distance=12.5,
         total_income=1500.0,
         total_expenses=400.0,
         net_profit=1100.0,
@@ -93,7 +93,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert s["id"] == shift.id
     assert s["status"] == "active"
     assert s["durationSeconds"] == 3600
-    assert s["totalPaidDistance"] == 12.5
+    assert s["totalDistance"] == 12.5
     assert s["totalIdleDistance"] == 3.5
     assert s["ordersCount"] == 1
     assert s["totalIncome"] == 1500.0
@@ -110,7 +110,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert o["serviceName"] == "Яндекс Еда"
     assert o["coefficient"] == 1.5
     assert o["deliveryNumber"] == 7
-    assert o["totalPaidDistance"] == 12.5
+    assert o["totalDistance"] == 12.5
     assert o["totalIncome"] == 1500.0
     assert o["totalExpenses"] == 400.0
     assert o["netProfit"] == 1100.0

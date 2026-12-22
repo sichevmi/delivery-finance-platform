@@ -21,7 +21,7 @@ router = APIRouter()
 
 
 SHIFT_STAT_FIELDS = {
-    "totalPaidDistance": "total_paid_distance",
+    "totalDistance": "total_distance",
     "totalIdleDistance": "total_idle_distance",
     "totalOrderTimeSeconds": "total_order_time_seconds",
     "ordersCount": "orders_count",
@@ -38,7 +38,7 @@ def _shift_payload(shift: Shift) -> Dict[str, Any]:
         "id": shift.id,
         "startTime": shift.start_time,
         "status": shift.status,
-        "totalPaidDistance": shift.total_paid_distance,
+        "totalDistance": shift.total_distance,
         "totalIdleDistance": shift.total_idle_distance,
         "ordersCount": shift.orders_count,
         "durationSeconds": shift.duration_seconds,
@@ -140,7 +140,7 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "serviceName": order.service_name,
                     "coefficient": order.coefficient,
                     "deliveryNumber": order.delivery_number,
-                    "totalPaidDistance": order.total_paid_distance,
+                    "totalDistance": order.total_distance,
                     "totalIncome": order.total_income,
                     "totalExpenses": order.total_expenses,
                     "netProfit": order.net_profit,
@@ -185,7 +185,7 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "startTime": s.start_time,
                     "endTime": s.end_time,
                     "durationSeconds": duration,
-                    "totalPaidDistance": s.total_paid_distance or 0.0,
+                    "totalDistance": s.total_distance or 0.0,
                     "totalIdleDistance": s.total_idle_distance or 0.0,
                     "totalOrderTimeSeconds": order_time,
                     "ordersCount": s.orders_count or 0,
@@ -319,7 +319,7 @@ async def start_shift(db: Session = Depends(get_db), current_user=Depends(get_cu
             user_id=current_user.id,
             start_time=now.isoformat(),
             status="paused",
-            total_paid_distance=0.0,
+            total_distance=0.0,
             total_idle_distance=0.0,
             orders_count=0,
             total_income=0.0,
@@ -501,7 +501,7 @@ async def complete_shift(
 
         # НЕ обнуляем данные, если поле не передано
         shift.duration_seconds = request_data.get("durationSeconds", shift.duration_seconds)
-        shift.total_paid_distance = request_data.get("totalPaidDistance", shift.total_paid_distance)
+        shift.total_distance = request_data.get("totalDistance", shift.total_distance)
         shift.total_idle_distance = request_data.get("totalIdleDistance", shift.total_idle_distance)
         shift.total_order_time_seconds = request_data.get(
             "totalOrderTimeSeconds", shift.total_order_time_seconds
@@ -526,7 +526,7 @@ async def complete_shift(
                 "id": shift.id,
                 "status": "completed",
                 "durationSeconds": shift.duration_seconds,
-                "totalPaidDistance": shift.total_paid_distance,
+                "totalDistance": shift.total_distance,
                 "totalIdleDistance": shift.total_idle_distance,
                 "totalOrderTimeSeconds": shift.total_order_time_seconds,
                 "ordersCount": shift.orders_count,
@@ -584,7 +584,7 @@ async def create_order(
             service_name=data.get("serviceName", "Заказ"),
             coefficient=data.get("coefficient", 1.0),
             delivery_number=data.get("deliveryNumber", 1),
-            total_paid_distance=data.get("totalPaidDistance", 0.0),
+            total_distance=data.get("totalDistance", 0.0),
             total_income=data.get("totalIncome", 0.0),
             total_expenses=data.get("totalExpenses", 0.0),
             net_profit=data.get("netProfit", 0.0),
@@ -619,7 +619,7 @@ async def create_order(
         shift.total_income += order.total_income
         shift.total_expenses += order.total_expenses
         shift.net_profit += order.net_profit
-        shift.total_paid_distance += order.total_paid_distance
+        shift.total_distance += order.total_distance
         shift.updated_at = now
         db.commit()
 
@@ -631,7 +631,7 @@ async def create_order(
             "serviceName": order.service_name,
             "coefficient": order.coefficient,
             "deliveryNumber": order.delivery_number,
-            "totalPaidDistance": order.total_paid_distance,
+            "totalDistance": order.total_distance,
             "totalIncome": order.total_income,
             "totalExpenses": order.total_expenses,
             "netProfit": order.net_profit,

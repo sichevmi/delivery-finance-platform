@@ -123,7 +123,7 @@ class OrderDetails {
   final String? serviceName;
   final double? coefficient;
   final int? deliveryNumber;
-  final double totalPaidDistance;
+  final double totalDistance;
   final double totalIncome;
   final double totalExpenses;
   final double netProfit;
@@ -140,7 +140,7 @@ class OrderDetails {
     this.serviceName,
     this.coefficient,
     this.deliveryNumber,
-    required this.totalPaidDistance,
+    required this.totalDistance,
     required this.totalIncome,
     required this.totalExpenses,
     required this.netProfit,
@@ -158,7 +158,7 @@ class OrderDetails {
         serviceName: json['serviceName'] as String?,
         coefficient: (json['coefficient'] as num?)?.toDouble(),
         deliveryNumber: json['deliveryNumber'] as int?,
-        totalPaidDistance: ((json['totalPaidDistance'] ?? 0) as num).toDouble(),
+        totalDistance: ((json['totalDistance'] ?? 0) as num).toDouble(),
         totalIncome: ((json['totalIncome'] ?? 0) as num).toDouble(),
         totalExpenses: ((json['totalExpenses'] ?? 0) as num).toDouble(),
         netProfit: ((json['netProfit'] ?? 0) as num).toDouble(),

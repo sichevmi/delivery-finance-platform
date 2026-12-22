@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from app.modules.deliveries.models import Shift
 
 SHIFT_STATS = {
-    "totalPaidDistance": 12.5,
+    "totalDistance": 12.5,
     "totalIdleDistance": 3.5,
     "totalOrderTimeSeconds": 1800,
     "ordersCount": 2,
@@ -40,7 +40,7 @@ def test_start_shift_creates_paused_shift(client, auth_headers, auth_user, db_se
     data = response.json()
     assert data["id"] is not None
     assert data["status"] == "paused"
-    assert data["totalPaidDistance"] == 0.0
+    assert data["totalDistance"] == 0.0
     assert data["totalIdleDistance"] == 0.0
     assert data["ordersCount"] == 0
     assert data["durationSeconds"] == 0
@@ -111,7 +111,7 @@ def test_update_shift_state_saves_stats(client, auth_headers, db_session):
 
     db_session.expire_all()
     db_shift = db_session.query(Shift).filter(Shift.id == shift["id"]).first()
-    assert db_shift.total_paid_distance == 12.5
+    assert db_shift.total_distance == 12.5
     assert db_shift.total_idle_distance == 3.5
     assert db_shift.total_order_time_seconds == 1800
     assert db_shift.orders_count == 2
@@ -223,7 +223,7 @@ def test_complete_shift_saves_stats(client, auth_headers):
     assert shift["id"] == shift_id
     assert shift["status"] == "completed"
     assert shift["durationSeconds"] == 3600
-    assert shift["totalPaidDistance"] == 12.5
+    assert shift["totalDistance"] == 12.5
     assert shift["totalIdleDistance"] == 3.5
     assert shift["totalOrderTimeSeconds"] == 1800
     assert shift["ordersCount"] == 2

@@ -6,7 +6,7 @@ ORDER_PAYLOAD = {
     "serviceName": "Яндекс Еда",
     "coefficient": 1.5,
     "deliveryNumber": 7,
-    "totalPaidDistance": 12.5,
+    "totalDistance": 12.5,
     "totalIncome": 1500.0,
     "totalExpenses": 400.0,
     "netProfit": 1100.0,
@@ -87,7 +87,7 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     assert data["serviceName"] == "Яндекс Еда"
     assert data["coefficient"] == 1.5
     assert data["deliveryNumber"] == 7
-    assert data["totalPaidDistance"] == 12.5
+    assert data["totalDistance"] == 12.5
     assert data["totalIncome"] == 1500.0
     assert data["totalExpenses"] == 400.0
     assert data["netProfit"] == 1100.0
@@ -132,7 +132,7 @@ def test_create_order_increments_shift_counters(client, auth_headers, db_session
     assert shift.total_income == 3000.0
     assert shift.total_expenses == 800.0
     assert shift.net_profit == 2200.0
-    assert shift.total_paid_distance == 25.0
+    assert shift.total_distance == 25.0
 
 
 def test_create_order_defaults(client, auth_headers):
@@ -144,7 +144,7 @@ def test_create_order_defaults(client, auth_headers):
     assert data["serviceName"] == "Заказ"
     assert data["coefficient"] == 1.0
     assert data["deliveryNumber"] == 1
-    assert data["totalPaidDistance"] == 0.0
+    assert data["totalDistance"] == 0.0
     assert data["totalIncome"] == 0.0
     assert data["totalExpenses"] == 0.0
     assert data["netProfit"] == 0.0

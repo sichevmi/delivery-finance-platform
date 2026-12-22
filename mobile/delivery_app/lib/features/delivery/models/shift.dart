@@ -4,7 +4,7 @@ class Shift {
   final DateTime startTime;
   final DateTime? endTime;
   final Duration? duration;
-  final double totalPaidDistance;
+  final double totalDistance;
   final double totalIdleDistance;
   final int ordersCount;
   final double totalIncome;
@@ -21,7 +21,7 @@ class Shift {
     required this.startTime,
     this.endTime,
     this.duration,
-    this.totalPaidDistance = 0.0,
+    this.totalDistance = 0.0,
     this.totalIdleDistance = 0.0,
     this.ordersCount = 0,
     this.totalIncome = 0.0,
@@ -66,8 +66,7 @@ class Shift {
       duration: json['durationSeconds'] != null
           ? Duration(seconds: json['durationSeconds'])
           : null,
-      totalPaidDistance:
-          _roundToTwo((json['totalPaidDistance'] ?? 0).toDouble()),
+      totalDistance: _roundToTwo((json['totalDistance'] ?? 0).toDouble()),
       totalIdleDistance:
           _roundToTwo((json['totalIdleDistance'] ?? 0).toDouble()),
       ordersCount: json['ordersCount'] ?? 0,

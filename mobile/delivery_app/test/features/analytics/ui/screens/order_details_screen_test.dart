@@ -18,7 +18,7 @@ OrderDetails _details({double? paidDistanceToClient}) {
     serviceName: 'Яндекс Еда',
     coefficient: 1.0,
     deliveryNumber: 1,
-    totalPaidDistance: 7.0,
+    totalDistance: 7.0,
     totalIncome: 695.0,
     totalExpenses: 49.0,
     netProfit: 646.0,

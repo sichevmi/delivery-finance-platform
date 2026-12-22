@@ -56,14 +56,14 @@ def test_summary_from_shifts_aggregates_and_handles_none():
     shifts = [
         SimpleNamespace(
             total_income=1000.0,
-            total_paid_distance=10.0,
+            total_distance=10.0,
             total_idle_distance=5.0,
             orders_count=2,
             duration_seconds=3600,
         ),
         SimpleNamespace(
             total_income=500.55,
-            total_paid_distance=4.5,
+            total_distance=4.5,
             total_idle_distance=None,
             orders_count=None,
             duration_seconds=None,
@@ -100,7 +100,7 @@ def test_analytics_year_summary_and_buckets(
         auth_user.id,
         created_at=datetime(2025, 3, 15, 10, 0),
         total_income=1000.0,
-        total_paid_distance=10.0,
+        total_distance=10.0,
         total_idle_distance=5.0,
         orders_count=2,
         duration_seconds=3600,
@@ -109,7 +109,7 @@ def test_analytics_year_summary_and_buckets(
         auth_user.id,
         created_at=datetime(2025, 3, 20, 10, 0),
         total_income=500.0,
-        total_paid_distance=4.0,
+        total_distance=4.0,
         total_idle_distance=1.0,
         orders_count=1,
         duration_seconds=1800,
@@ -184,7 +184,7 @@ def test_analytics_month_buckets_by_day(client, auth_headers, auth_user, make_sh
         auth_user.id,
         created_at=datetime(2025, 3, 15, 10, 0),
         total_income=1000.0,
-        total_paid_distance=10.0,
+        total_distance=10.0,
         total_idle_distance=5.0,
         orders_count=2,
         duration_seconds=3600,
@@ -193,7 +193,7 @@ def test_analytics_month_buckets_by_day(client, auth_headers, auth_user, make_sh
         auth_user.id,
         created_at=datetime(2025, 3, 20, 10, 0),
         total_income=500.0,
-        total_paid_distance=4.0,
+        total_distance=4.0,
         total_idle_distance=1.0,
         orders_count=1,
         duration_seconds=1800,
@@ -253,7 +253,7 @@ def test_analytics_day_tiles_are_orders(
         auth_user.id,
         created_at=datetime(2025, 3, 15, 8, 0),
         total_income=1000.0,
-        total_paid_distance=10.0,
+        total_distance=10.0,
         total_idle_distance=5.0,
         orders_count=2,
         duration_seconds=3600,
@@ -321,7 +321,7 @@ def test_order_details_returns_order_and_deliveries(
         service_name="Яндекс Еда",
         coefficient=1.5,
         delivery_number=7,
-        total_paid_distance=12.5,
+        total_distance=12.5,
         total_income=1500.0,
         total_expenses=400.0,
         net_profit=1100.0,
@@ -349,7 +349,7 @@ def test_order_details_returns_order_and_deliveries(
     assert data["serviceName"] == "Яндекс Еда"
     assert data["coefficient"] == 1.5
     assert data["deliveryNumber"] == 7
-    assert data["totalPaidDistance"] == 12.5
+    assert data["totalDistance"] == 12.5
     assert data["totalIncome"] == 1500.0
     assert data["totalExpenses"] == 400.0
     assert data["netProfit"] == 1100.0

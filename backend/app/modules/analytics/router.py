@@ -42,9 +42,9 @@ def _day_bounds(year: int, month: int, day: int):
 def _summary_from_shifts(shifts) -> dict:
     """Сводка по сменам: только total_income и оба пробега."""
     total_income = sum((s.total_income or 0.0) for s in shifts)
-    total_paid = sum((s.total_paid_distance or 0.0) for s in shifts)
+    total_order_distance = sum((s.total_distance or 0.0) for s in shifts)
     total_idle = sum((s.total_idle_distance or 0.0) for s in shifts)
-    total_distance = total_paid + total_idle
+    total_distance = total_order_distance + total_idle
     total_orders = sum((s.orders_count or 0) for s in shifts)
     total_time = sum((s.duration_seconds or 0) for s in shifts)
 
@@ -282,7 +282,7 @@ async def get_order_details(
         "serviceName": order.service_name,
         "coefficient": order.coefficient,
         "deliveryNumber": order.delivery_number,
-        "totalPaidDistance": order.total_paid_distance,
+        "totalDistance": order.total_distance,
         "totalIncome": order.total_income,
         "totalExpenses": order.total_expenses,
         "netProfit": order.net_profit,
