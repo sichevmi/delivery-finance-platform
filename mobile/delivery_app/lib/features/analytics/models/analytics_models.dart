@@ -180,7 +180,7 @@ class OrderDeliveryItem {
   final double? weight;
   final double? distanceToShop;
   final double? distanceToClient;
-  final double? paidDistanceToClient;
+  final double? paidDistanceNoBypass;
   final double? tip;
   final String? status;
 
@@ -190,7 +190,7 @@ class OrderDeliveryItem {
     this.weight,
     this.distanceToShop,
     this.distanceToClient,
-    this.paidDistanceToClient,
+    this.paidDistanceNoBypass,
     this.tip,
     this.status,
   });
@@ -202,8 +202,8 @@ class OrderDeliveryItem {
         weight: (json['weight'] as num?)?.toDouble(),
         distanceToShop: (json['distanceToShop'] as num?)?.toDouble(),
         distanceToClient: (json['distanceToClient'] as num?)?.toDouble(),
-        paidDistanceToClient:
-            (json['paidDistanceToClient'] as num?)?.toDouble(),
+        paidDistanceNoBypass:
+            (json['paidDistanceNoBypass'] as num?)?.toDouble(),
         tip: (json['tip'] as num?)?.toDouble(),
         status: json['status'] as String?,
       );

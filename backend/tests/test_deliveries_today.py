@@ -67,7 +67,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
         weight=3.5,
         distance_to_shop=1.5,
         distance_to_client=2.5,
-        paid_distance_to_client=11.0,
+        paid_distance_no_bypass=11.0,
         tip=0.0,
         status="active",
     )
@@ -126,7 +126,7 @@ def test_today_returns_shifts_and_orders_with_deliveries(
     assert d["weight"] == 3.5
     assert d["distanceToShop"] == 1.5
     assert d["distanceToClient"] == 2.5
-    assert d["paidDistanceToClient"] == 11.0
+    assert d["paidDistanceNoBypass"] == 11.0
     assert d["tip"] == 0.0
     assert d["status"] == "active"
     assert "timeToShop" not in d

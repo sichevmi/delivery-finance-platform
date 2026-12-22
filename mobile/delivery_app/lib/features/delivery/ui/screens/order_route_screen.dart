@@ -34,6 +34,9 @@ class _OrderRouteState {
   final bool useGps;
   final bool useBypass; // <-- НОВОЕ
   final double paidDistanceInput; // <-- НОВОЕ
+  // Зафиксированный «Пробег по системе заказчика» для текущей доставки
+  // (режим «Объезд»). null — объезда не было.
+  final double? paidDistanceNoBypass;
   final bool isPaused;
   final bool isWeightValid;
   final List<Delivery> completedDeliveries;
@@ -67,6 +70,7 @@ class _OrderRouteState {
     this.useGps = true,
     this.useBypass = false,
     this.paidDistanceInput = 0.0,
+    this.paidDistanceNoBypass,
     this.isPaused = false,
     this.isWeightValid = false,
     this.completedDeliveries = const [],
@@ -101,6 +105,8 @@ class _OrderRouteState {
     bool? useGps,
     bool? useBypass,
     double? paidDistanceInput,
+    double? paidDistanceNoBypass,
+    bool clearPaidDistanceNoBypass = false,
     bool? isPaused,
     bool? isWeightValid,
     List<Delivery>? completedDeliveries,
@@ -134,6 +140,9 @@ class _OrderRouteState {
       useGps: useGps ?? this.useGps,
       useBypass: useBypass ?? this.useBypass,
       paidDistanceInput: paidDistanceInput ?? this.paidDistanceInput,
+      paidDistanceNoBypass: clearPaidDistanceNoBypass
+          ? null
+          : (paidDistanceNoBypass ?? this.paidDistanceNoBypass),
       isPaused: isPaused ?? this.isPaused,
       isWeightValid: isWeightValid ?? this.isWeightValid,
       completedDeliveries: completedDeliveries ?? this.completedDeliveries,
@@ -275,7 +284,17 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           _state = _state.copyWith(distanceToShop: distance);
           break;
         case 2:
-          _state = _state.copyWith(distanceToClient: distance);
+          // Фиксируем введённый вручную «Пробег по системе заказчика»
+          // (режим «Объезд») до перехода в сегмент 3, где состояние
+          // useBypass/paidDistanceInput сбрасывается.
+          final paidNoBypass = _state.useBypass && _state.paidDistanceInput > 0
+              ? _state.paidDistanceInput
+              : null;
+          _state = _state.copyWith(
+            distanceToClient: distance,
+            paidDistanceNoBypass: paidNoBypass,
+            clearPaidDistanceNoBypass: paidNoBypass == null,
+          );
           break;
       }
     });
@@ -362,8 +381,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (_isProcessing) return;
 
     // Режим «Объезд»: без платного пробега по системе заказчика
-    // завершать доставку нельзя — показываем подсказку
-    if (_state.currentSegment == 3 &&
+    // завершать сегмент «К клиенту» нельзя — показываем подсказку
+    if (_state.currentSegment == 2 &&
         _state.useBypass &&
         _state.paidDistanceInput <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -489,12 +508,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
     // ===== ВАЖНО: Фактический и платный пробег =====
     final actualDistance = _state.distanceToClient;
-    final paidDistance = _state.useBypass
-        ? TripFinance.paidDistance(
-            actualDistance: actualDistance,
-            paidDistance: _state.paidDistanceInput,
-          )
-        : actualDistance;
+    // «Пробег по системе заказчика» зафиксирован в _saveCurrentSegmentData
+    // (сегмент 2); null — объезда не было.
+    final paidDistance = _state.paidDistanceNoBypass;
 
     final delivery = Delivery(
       id: 0,
@@ -502,7 +518,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       weight: _state.weight ?? 0.0,
       distanceToShop: _state.distanceToShop,
       distanceToClient: actualDistance,
-      paidDistanceToClient: paidDistance,
+      paidDistanceNoBypass: paidDistance,
       startAt: _state.deliveryStartAt ?? _state.orderStartAt,
       endAt: _state.segmentEndTime ?? DateTime.now(),
       tip: _state.tip,
@@ -585,19 +601,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
     if (!alreadyExists) {
       final actualDistance = _state.distanceToClient;
-      final paidDistance = _state.useBypass
-          ? TripFinance.paidDistance(
-              actualDistance: actualDistance,
-              paidDistance: _state.paidDistanceInput,
-            )
-          : actualDistance;
+      final paidDistance = _state.paidDistanceNoBypass;
       final currentDelivery = Delivery(
         id: 0,
         number: _state.deliveryNumber,
         weight: _state.weight ?? 0.0,
         distanceToShop: _state.distanceToShop,
         distanceToClient: actualDistance,
-        paidDistanceToClient: paidDistance,
+        paidDistanceNoBypass: paidDistance,
         startAt: _state.deliveryStartAt ?? _state.orderStartAt,
         endAt: _state.segmentEndTime ?? DateTime.now(),
         tip: _state.tip,
@@ -620,6 +631,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         useGps: true,
         useBypass: false,
         paidDistanceInput: 0.0,
+        clearPaidDistanceNoBypass: true,
         distanceToShop: 0.0,
         distanceToClient: 0.0,
         showManualShopInput: false,
@@ -734,7 +746,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       endAt: end,
       distanceToShop: distanceToShop,
       distanceToClient: 0,
-      paidDistanceToClient: 0,
+      paidDistanceNoBypass: null,
       tip: 0,
     );
 
@@ -780,7 +792,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               'endAt': end.toIso8601String(),
               'distanceToShop': distanceToShop,
               'distanceToClient': 0,
-              'paidDistanceToClient': 0.0,
+              'paidDistanceNoBypass': null,
               'tip': 0,
               'status': 'cancelled',
             }
@@ -856,7 +868,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       endAt: end,
       distanceToShop: distanceToShop,
       distanceToClient: distanceToClient,
-      paidDistanceToClient: distanceToClient,
+      paidDistanceNoBypass: null,
       tip: 0,
     );
 
@@ -909,7 +921,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
                 'endAt': end.toIso8601String(),
                 'distanceToShop': distanceToShop,
                 'distanceToClient': distanceToClient,
-                'paidDistanceToClient': distanceToClient,
+                'paidDistanceNoBypass': null,
                 'tip': 0,
                 'status': 'completed',
               }
@@ -1015,7 +1027,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
                       'endAt': d.endAt?.toIso8601String(),
                       'distanceToShop': d.distanceToShop,
                       'distanceToClient': d.distanceToClient,
-                      'paidDistanceToClient': d.paidDistanceToClient,
+                      'paidDistanceNoBypass': d.paidDistanceNoBypass,
                       'tip': d.tip,
                       'status': d.status,
                     })
@@ -1056,7 +1068,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           sum +
           TripFinance.paidDistance(
             actualDistance: d.distanceToClient,
-            paidDistance: d.paidDistanceToClient,
+            paidDistance: d.paidDistanceNoBypass,
           ),
     );
   }
@@ -1073,7 +1085,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     for (final d in _state.completedDeliveries) {
       final paid = TripFinance.paidDistance(
         actualDistance: d.distanceToClient,
-        paidDistance: d.paidDistanceToClient,
+        paidDistance: d.paidDistanceNoBypass,
       );
       total += TripFinance.deliveryIncome(
         paidKm: paid,

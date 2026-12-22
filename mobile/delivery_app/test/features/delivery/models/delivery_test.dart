@@ -1,54 +1,54 @@
 import 'package:delivery_app/features/delivery/models/delivery.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Delivery _delivery({double? paidDistanceToClient}) {
+Delivery _delivery({double? paidDistanceNoBypass}) {
   return Delivery(
     id: 0,
     number: 1,
     weight: 2.0,
     distanceToShop: 2.0,
     distanceToClient: 5.0,
-    paidDistanceToClient: paidDistanceToClient,
+    paidDistanceNoBypass: paidDistanceNoBypass,
   );
 }
 
 void main() {
-  group('Delivery.paidDistanceToClient', () {
-    test('toJson передаёт paidDistanceToClient', () {
-      final json = _delivery(paidDistanceToClient: 11.0).toJson();
+  group('Delivery.paidDistanceNoBypass', () {
+    test('toJson передаёт paidDistanceNoBypass', () {
+      final json = _delivery(paidDistanceNoBypass: 11.0).toJson();
 
       expect(json['distanceToClient'], 5.0);
-      expect(json['paidDistanceToClient'], 11.0);
+      expect(json['paidDistanceNoBypass'], 11.0);
     });
 
     test('toJson передаёт null, если платный пробег не задан', () {
       final json = _delivery().toJson();
 
-      expect(json.containsKey('paidDistanceToClient'), isTrue);
-      expect(json['paidDistanceToClient'], isNull);
+      expect(json.containsKey('paidDistanceNoBypass'), isTrue);
+      expect(json['paidDistanceNoBypass'], isNull);
     });
 
-    test('fromJson читает paidDistanceToClient', () {
+    test('fromJson читает paidDistanceNoBypass', () {
       final delivery = Delivery.fromJson({
         'id': 1,
         'number': 2,
         'weight': 2.0,
         'distanceToShop': 2.0,
         'distanceToClient': 5.0,
-        'paidDistanceToClient': 11.0,
+        'paidDistanceNoBypass': 11.0,
       });
 
       expect(delivery.distanceToClient, 5.0);
-      expect(delivery.paidDistanceToClient, 11.0);
+      expect(delivery.paidDistanceNoBypass, 11.0);
     });
 
-    test('fromJson без поля paidDistanceToClient даёт null', () {
+    test('fromJson без поля paidDistanceNoBypass даёт null', () {
       final delivery = Delivery.fromJson({
         'id': 1,
         'distanceToClient': 5.0,
       });
 
-      expect(delivery.paidDistanceToClient, isNull);
+      expect(delivery.paidDistanceNoBypass, isNull);
     });
   });
   group('Delivery.startAt/endAt', () {

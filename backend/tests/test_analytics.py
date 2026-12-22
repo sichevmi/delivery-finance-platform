@@ -336,7 +336,7 @@ def test_order_details_returns_order_and_deliveries(
         weight=3.5,
         distance_to_shop=1.5,
         distance_to_client=2.5,
-        paid_distance_to_client=11.0,
+        paid_distance_no_bypass=11.0,
         tip=100.0,
         status="completed",
     )
@@ -366,7 +366,7 @@ def test_order_details_returns_order_and_deliveries(
     assert delivery["weight"] == 3.5
     assert delivery["distanceToShop"] == 1.5
     assert delivery["distanceToClient"] == 2.5
-    assert delivery["paidDistanceToClient"] == 11.0
+    assert delivery["paidDistanceNoBypass"] == 11.0
     assert delivery["tip"] == 100.0
     assert delivery["status"] == "completed"
     assert "timeToShop" not in delivery

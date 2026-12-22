@@ -2,25 +2,25 @@ import 'package:delivery_app/features/analytics/models/analytics_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('OrderDeliveryItem.paidDistanceToClient', () {
-    test('fromJson читает paidDistanceToClient', () {
+  group('OrderDeliveryItem.paidDistanceNoBypass', () {
+    test('fromJson читает paidDistanceNoBypass', () {
       final item = OrderDeliveryItem.fromJson({
         'number': 1,
         'distanceToClient': 5.0,
-        'paidDistanceToClient': 11.0,
+        'paidDistanceNoBypass': 11.0,
       });
 
       expect(item.distanceToClient, 5.0);
-      expect(item.paidDistanceToClient, 11.0);
+      expect(item.paidDistanceNoBypass, 11.0);
     });
 
-    test('fromJson без поля paidDistanceToClient даёт null', () {
+    test('fromJson без поля paidDistanceNoBypass даёт null', () {
       final item = OrderDeliveryItem.fromJson({
         'number': 1,
         'distanceToClient': 5.0,
       });
 
-      expect(item.paidDistanceToClient, isNull);
+      expect(item.paidDistanceNoBypass, isNull);
     });
   });
 }

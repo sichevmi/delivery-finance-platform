@@ -4,7 +4,9 @@ class Delivery {
   final double weight;
   final double distanceToShop;
   final double distanceToClient; // фактический (для расходов)
-  final double? paidDistanceToClient; // платный (для дохода)
+  // «Пробег по системе заказчика» (режим «Объезд») — база дохода.
+  // null — объезда не было, используется фактический distanceToClient.
+  final double? paidDistanceNoBypass;
   final double tip;
   final String status;
   final DateTime? startAt;
@@ -16,7 +18,7 @@ class Delivery {
     required this.weight,
     required this.distanceToShop,
     required this.distanceToClient,
-    this.paidDistanceToClient,
+    this.paidDistanceNoBypass,
     this.tip = 0.0,
     this.status = 'active',
     this.startAt,
@@ -29,7 +31,7 @@ class Delivery {
     double? weight,
     double? distanceToShop,
     double? distanceToClient,
-    double? paidDistanceToClient,
+    double? paidDistanceNoBypass,
     double? tip,
     String? status,
     DateTime? startAt,
@@ -41,7 +43,7 @@ class Delivery {
       weight: weight ?? this.weight,
       distanceToShop: distanceToShop ?? this.distanceToShop,
       distanceToClient: distanceToClient ?? this.distanceToClient,
-      paidDistanceToClient: paidDistanceToClient ?? this.paidDistanceToClient,
+      paidDistanceNoBypass: paidDistanceNoBypass ?? this.paidDistanceNoBypass,
       tip: tip ?? this.tip,
       status: status ?? this.status,
       startAt: startAt ?? this.startAt,
@@ -56,8 +58,8 @@ class Delivery {
       weight: ((json['weight'] ?? 0.0) as num).toDouble(),
       distanceToShop: ((json['distanceToShop'] ?? 0.0) as num).toDouble(),
       distanceToClient: ((json['distanceToClient'] ?? 0.0) as num).toDouble(),
-      paidDistanceToClient: json['paidDistanceToClient'] != null
-          ? ((json['paidDistanceToClient']) as num).toDouble()
+      paidDistanceNoBypass: json['paidDistanceNoBypass'] != null
+          ? ((json['paidDistanceNoBypass']) as num).toDouble()
           : null,
       tip: ((json['tip'] ?? 0.0) as num).toDouble(),
       status: json['status'] ?? 'active',
@@ -72,7 +74,7 @@ class Delivery {
       'weight': weight,
       'distanceToShop': distanceToShop,
       'distanceToClient': distanceToClient,
-      'paidDistanceToClient': paidDistanceToClient,
+      'paidDistanceNoBypass': paidDistanceNoBypass,
       'tip': tip,
       'status': status,
       'startAt': startAt?.toIso8601String(),

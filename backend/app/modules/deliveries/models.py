@@ -69,9 +69,10 @@ class Delivery(Base):
     weight = Column(Float, default=0)
     distance_to_shop = Column(Float, default=0)
     distance_to_client = Column(Float, default=0)
-    # Платный пробег до клиента (км по системе заказчика, режим «Объезд»).
-    # NULL — обычный режим, используется фактический distance_to_client.
-    paid_distance_to_client = Column(Float, nullable=True)
+    # Платный пробег без объезда — введённый вручную «Пробег по системе заказчика»
+    # (режим «Объезд»). NULL — объезда не было, для дохода используется
+    # фактический distance_to_client.
+    paid_distance_no_bypass = Column(Float, nullable=True)
     tip = Column(Float, default=0.0)
     status = Column(String, default="active")
 

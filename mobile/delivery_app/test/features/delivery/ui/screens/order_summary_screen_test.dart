@@ -16,14 +16,14 @@ const _testPricing = PricingConfig(
   pricePerKm: 25.0,
 );
 
-Delivery _delivery({double? paidDistanceToClient}) {
+Delivery _delivery({double? paidDistanceNoBypass}) {
   return Delivery(
     id: 0,
     number: 1,
     weight: 2.0,
     distanceToShop: 2.0,
     distanceToClient: 5.0,
-    paidDistanceToClient: paidDistanceToClient,
+    paidDistanceNoBypass: paidDistanceNoBypass,
   );
 }
 
@@ -44,7 +44,7 @@ void main() {
         OrderSummaryScreen(
           serviceName: 'Яндекс Еда',
           coefficient: 1.0,
-          deliveries: [_delivery(paidDistanceToClient: 11.0)],
+          deliveries: [_delivery(paidDistanceNoBypass: 11.0)],
           totalCost: 695.0,
           totalTime: 300,
           totalDistance: 7.0,

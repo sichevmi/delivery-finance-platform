@@ -146,10 +146,10 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
           if (d.distanceToClient != null)
             Text('До клиента (факт): ${d.distanceToClient} км',
                 style: const TextStyle(color: Color(0xFF888888), fontSize: 12)),
-          if (d.paidDistanceToClient != null &&
-              d.paidDistanceToClient != d.distanceToClient)
+          if (d.paidDistanceNoBypass != null &&
+              d.paidDistanceNoBypass != d.distanceToClient)
             Text(
-                'До клиента (по системе заказчика): ${d.paidDistanceToClient} км',
+                'До клиента (по системе заказчика): ${d.paidDistanceNoBypass} км',
                 style: const TextStyle(color: Colors.orange, fontSize: 12)),
           if (d.tip != null && d.tip! > 0)
             Text('Чаевые: ${d.tip} ₽',

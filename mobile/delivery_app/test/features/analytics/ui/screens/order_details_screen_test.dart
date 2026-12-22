@@ -12,7 +12,7 @@ class _FakeAnalyticsRepository extends AnalyticsRepository {
   Future<OrderDetails> getOrderDetails(int orderId) async => details;
 }
 
-OrderDetails _details({double? paidDistanceToClient}) {
+OrderDetails _details({double? paidDistanceNoBypass}) {
   return OrderDetails(
     id: 1,
     serviceName: 'Яндекс Еда',
@@ -32,7 +32,7 @@ OrderDetails _details({double? paidDistanceToClient}) {
         weight: 2.0,
         distanceToShop: 2.0,
         distanceToClient: 5.0,
-        paidDistanceToClient: paidDistanceToClient,
+        paidDistanceNoBypass: paidDistanceNoBypass,
       ),
     ],
   );
@@ -52,7 +52,7 @@ void main() {
       'детали заказа показывают фактический и платный пробег до клиента',
       (tester) async {
     await tester.pumpWidget(
-      _buildScreen(_details(paidDistanceToClient: 11.0)),
+      _buildScreen(_details(paidDistanceNoBypass: 11.0)),
     );
     await tester.pumpAndSettle();
 

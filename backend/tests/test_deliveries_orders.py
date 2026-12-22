@@ -23,7 +23,7 @@ ORDER_PAYLOAD = {
             "timeReceiving": 30,
             "timeToClient": 180,
             "distanceToClient": 2.5,
-            "paidDistanceToClient": 11.0,
+            "paidDistanceNoBypass": 11.0,
             "timeDelivery": 30,
             "tip": 100.0,
         },
@@ -109,13 +109,13 @@ def test_create_order_creates_order_and_deliveries(client, auth_headers, auth_us
     assert first.weight == 3.5
     assert first.distance_to_shop == 1.5
     assert first.distance_to_client == 2.5
-    assert first.paid_distance_to_client == 11.0
+    assert first.paid_distance_no_bypass == 11.0
     assert first.tip == 100.0
     assert first.status == "completed"
 
     # Платный пробег не передан — остаётся NULL (обычный режим)
     second = by_number[2]
-    assert second.paid_distance_to_client is None
+    assert second.paid_distance_no_bypass is None
 
 
 def test_create_order_increments_shift_counters(client, auth_headers, db_session):

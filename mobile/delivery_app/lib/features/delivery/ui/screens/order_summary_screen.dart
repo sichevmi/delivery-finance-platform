@@ -81,7 +81,7 @@ class OrderSummaryScreen extends ConsumerWidget {
               sum +
               TripFinance.paidDistance(
                 actualDistance: d.distanceToClient,
-                paidDistance: d.paidDistanceToClient,
+                paidDistance: d.paidDistanceNoBypass,
               ),
         );
 
@@ -242,7 +242,7 @@ class OrderSummaryScreen extends ConsumerWidget {
                   ...deliveries.map((d) {
                     final paidKm = TripFinance.paidDistance(
                       actualDistance: d.distanceToClient,
-                      paidDistance: d.paidDistanceToClient,
+                      paidDistance: d.paidDistanceNoBypass,
                     );
                     final deliveryCost = TripFinance.deliveryIncome(
                       paidKm: paidKm,
@@ -454,12 +454,12 @@ class OrderSummaryScreen extends ConsumerWidget {
                       '${d.distanceToClient.toStringAsFixed(2)} км',
                       size: 12,
                     ),
-                    if (d.paidDistanceToClient != null &&
-                        (d.paidDistanceToClient! - d.distanceToClient).abs() >
+                    if (d.paidDistanceNoBypass != null &&
+                        (d.paidDistanceNoBypass! - d.distanceToClient).abs() >
                             0.001)
                       _buildChip(
                         Icons.attach_money,
-                        'по системе заказчика: ${d.paidDistanceToClient!.toStringAsFixed(2)} км',
+                        'по системе заказчика: ${d.paidDistanceNoBypass!.toStringAsFixed(2)} км',
                         size: 12,
                       ),
                   ],

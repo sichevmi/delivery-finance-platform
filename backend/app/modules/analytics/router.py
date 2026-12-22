@@ -298,7 +298,7 @@ async def get_order_details(
                 "weight": d.weight,
                 "distanceToShop": d.distance_to_shop,
                 "distanceToClient": d.distance_to_client,
-                "paidDistanceToClient": d.paid_distance_to_client,
+                "paidDistanceNoBypass": d.paid_distance_no_bypass,
                 "tip": d.tip,
                 "status": d.status,
                 "startAt": d.start_at.isoformat() if d.start_at else None,
