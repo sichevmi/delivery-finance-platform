@@ -1,6 +1,6 @@
 import calendar
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from app.core.database import get_db
@@ -14,6 +14,40 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 MONTH_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    """ISO-строка UTC с offset (+00:00) для ответов API.
+
+    В БД все naive-таймстампы — в UTC, поэтому naive трактуем как UTC.
+    """
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    return dt.isoformat()
+
+
+def _offset_delta(utc_offset_minutes: int) -> timedelta:
+    """Смещение локального пояса устройства от UTC (минуты → timedelta)."""
+    return timedelta(minutes=utc_offset_minutes)
+
+
+def _local_day_range_utc(
+    year: int, month: int, day: int, utc_offset_minutes: int
+) -> tuple[datetime, datetime]:
+    """Границы локального дня [start, end) в naive UTC.
+
+    Локальная полночь дня (year, month, day) переводится в UTC вычитанием
+    смещения устройства. Например, при +180 (MSK) 2026-01-10 00:00 локального
+    времени = 2026-01-09 21:00 UTC.
+    """
+    offset = _offset_delta(utc_offset_minutes)
+    start_local = datetime(year, month, day)
+    end_local = start_local + timedelta(days=1)
+    return start_local - offset, end_local - offset
 
 
 def _order_duration_seconds(order: Order) -> int:
@@ -62,20 +96,21 @@ async def get_analytics(
     month: Optional[int] = Query(None),
     day: Optional[int] = Query(None),
     period: str = Query("year"),
+    utcOffsetMinutes: int = Query(0, ge=-720, le=840),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
     try:
         if period == "year":
-            return _year_data(db, current_user.id, year)
+            return _year_data(db, current_user.id, year, utcOffsetMinutes)
         if period == "month":
             if month is None:
                 raise HTTPException(400, "month is required")
-            return _month_data(db, current_user.id, year, month)
+            return _month_data(db, current_user.id, year, month, utcOffsetMinutes)
         if period == "day":
             if month is None or day is None:
                 raise HTTPException(400, "month and day are required")
-            return _day_data(db, current_user.id, year, month, day)
+            return _day_data(db, current_user.id, year, month, day, utcOffsetMinutes)
         raise HTTPException(400, f"Unknown period: {period}")
     except HTTPException:
         raise
@@ -89,9 +124,10 @@ async def get_analytics(
 # ============================================================
 
 
-def _year_data(db: Session, user_id: int, year: int) -> dict:
-    start = datetime(year, 1, 1)
-    end = datetime(year + 1, 1, 1)
+def _year_data(db: Session, user_id: int, year: int, utc_offset_minutes: int = 0) -> dict:
+    offset = _offset_delta(utc_offset_minutes)
+    start = datetime(year, 1, 1) - offset
+    end = datetime(year + 1, 1, 1) - offset
 
     shifts = (
         db.query(Shift)
@@ -111,7 +147,7 @@ def _year_data(db: Session, user_id: int, year: int) -> dict:
     for s in shifts:
         if not s.created_at:
             continue
-        m = s.created_at.month
+        m = (s.created_at + offset).month
         month_buckets[m]["income"] += s.total_income or 0.0
         month_buckets[m]["orders"] += s.orders_count or 0
 
@@ -150,8 +186,13 @@ def _year_data(db: Session, user_id: int, year: int) -> dict:
 # ============================================================
 
 
-def _month_data(db: Session, user_id: int, year: int, month: int) -> dict:
+def _month_data(
+    db: Session, user_id: int, year: int, month: int, utc_offset_minutes: int = 0
+) -> dict:
+    offset = _offset_delta(utc_offset_minutes)
     start, end = _month_bounds(year, month)
+    start = start - offset
+    end = end - offset
 
     shifts = (
         db.query(Shift)
@@ -170,7 +211,7 @@ def _month_data(db: Session, user_id: int, year: int, month: int) -> dict:
     for s in shifts:
         if not s.created_at:
             continue
-        d = s.created_at.day
+        d = (s.created_at + offset).day
         if d in day_buckets:
             day_buckets[d]["income"] += s.total_income or 0.0
             day_buckets[d]["orders"] += s.orders_count or 0
@@ -208,8 +249,15 @@ def _month_data(db: Session, user_id: int, year: int, month: int) -> dict:
 # ============================================================
 
 
-def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dict:
-    start, end = _day_bounds(year, month, day)
+def _day_data(
+    db: Session,
+    user_id: int,
+    year: int,
+    month: int,
+    day: int,
+    utc_offset_minutes: int = 0,
+) -> dict:
+    start, end = _local_day_range_utc(year, month, day, utc_offset_minutes)
 
     # Сводка за день — по сменам
     shifts = (
@@ -248,8 +296,8 @@ def _day_data(db: Session, user_id: int, year: int, month: int, day: int) -> dic
                 "serviceName": o.service_name or "Заказ",
                 "profit": round(o.total_income or 0.0, 2),
                 "deliveriesCount": deliveries_count,
-                "startDate": o.start_at.isoformat() if o.start_at else None,
-                "endDate": o.end_at.isoformat() if o.end_at else None,
+                "startDate": _iso_utc(o.start_at),
+                "endDate": _iso_utc(o.end_at),
             }
         )
 
@@ -291,8 +339,8 @@ async def get_order_details(
         "totalTimeSeconds": _order_duration_seconds(order),
         "shopAddress": order.shop_address,
         "status": order.status,
-        "startAt": order.start_at.isoformat() if order.start_at else None,
-        "endAt": order.end_at.isoformat() if order.end_at else None,
+        "startAt": _iso_utc(order.start_at),
+        "endAt": _iso_utc(order.end_at),
         "deliveries": [
             {
                 "id": d.id,
@@ -303,8 +351,8 @@ async def get_order_details(
                 "paidDistanceNoBypass": d.paid_distance_no_bypass,
                 "tip": d.tip,
                 "status": d.status,
-                "startAt": d.start_at.isoformat() if d.start_at else None,
-                "endAt": d.end_at.isoformat() if d.end_at else None,
+                "startAt": _iso_utc(d.start_at),
+                "endAt": _iso_utc(d.end_at),
             }
             for d in deliveries
         ],

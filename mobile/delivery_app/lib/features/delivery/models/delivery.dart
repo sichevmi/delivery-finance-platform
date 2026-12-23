@@ -77,8 +77,8 @@ class Delivery {
       'paidDistanceNoBypass': paidDistanceNoBypass,
       'tip': tip,
       'status': status,
-      'startAt': startAt?.toIso8601String(),
-      'endAt': endAt?.toIso8601String(),
+      'startAt': startAt?.toUtc().toIso8601String(),
+      'endAt': endAt?.toUtc().toIso8601String(),
     };
   }
 

@@ -299,8 +299,8 @@ def test_analytics_day_tiles_are_orders(
     assert tiles[0]["serviceName"] == "Купер"
     assert tiles[0]["profit"] == 600.12
     assert tiles[0]["deliveriesCount"] == 0
-    assert tiles[0]["startDate"] == "2025-03-15T12:00:00"
-    assert tiles[0]["endDate"] == "2025-03-15T12:00:00"
+    assert tiles[0]["startDate"] == "2025-03-15T12:00:00+00:00"
+    assert tiles[0]["endDate"] == "2025-03-15T12:00:00+00:00"
 
     assert tiles[1]["orderId"] == order1.id
     assert tiles[1]["serviceName"] == "Самокат"
@@ -430,8 +430,8 @@ def test_order_details_returns_order_and_deliveries(
     assert data["totalTimeSeconds"] == 3600
     assert data["shopAddress"] == "ул. Складская, 5"
     assert data["status"] == "active"
-    assert data["startAt"] == "2025-03-15T09:00:00"
-    assert data["endAt"] == "2025-03-15T10:00:00"
+    assert data["startAt"] == "2025-03-15T09:00:00+00:00"
+    assert data["endAt"] == "2025-03-15T10:00:00+00:00"
     assert "createdAt" not in data
 
     assert len(data["deliveries"]) == 1
@@ -484,9 +484,68 @@ def test_order_details_uses_start_end_at_for_total_time(
     response = client.get(f"/api/v1/analytics/order/{order.id}", headers=auth_headers)
     assert response.status_code == 200
     data = response.json()
-    assert data["startAt"] == "2026-01-10T09:00:00"
-    assert data["endAt"] == "2026-01-10T09:45:00"
+    assert data["startAt"] == "2026-01-10T09:00:00+00:00"
+    assert data["endAt"] == "2026-01-10T09:45:00+00:00"
     assert data["totalTimeSeconds"] == 2700
     delivery = data["deliveries"][0]
-    assert delivery["startAt"] == "2026-01-10T09:10:00"
-    assert delivery["endAt"] == "2026-01-10T09:40:00"
+    assert delivery["startAt"] == "2026-01-10T09:10:00+00:00"
+    assert delivery["endAt"] == "2026-01-10T09:40:00+00:00"
+
+
+# ============================================================
+# ЕДИНОЕ ВРЕМЯ: границы дня/месяца по смещению устройства
+# ============================================================
+
+
+def test_local_day_range_utc_offset_shifts_boundaries():
+    """При offset=+180 (MSK) 10 января локально = [9 янв 21:00 UTC, 10 янв 21:00 UTC)."""
+    from app.modules.analytics.router import _local_day_range_utc
+
+    start, end = _local_day_range_utc(2026, 1, 10, 180)
+    assert start == datetime(2026, 1, 9, 21, 0)
+    assert end == datetime(2026, 1, 10, 21, 0)
+
+    start, end = _local_day_range_utc(2026, 1, 10, 0)
+    assert start == datetime(2026, 1, 10, 0, 0)
+    assert end == datetime(2026, 1, 11, 0, 0)
+
+
+def test_analytics_day_respects_utc_offset(client, auth_headers, auth_user, make_order):
+    """Заказ 22:30 UTC 9 янв = 01:30 MSK 10 янв: при offset=180 — в дне 10-го."""
+    order = make_order(
+        auth_user.id,
+        status="completed",
+        start_at=datetime(2026, 1, 9, 22, 30),
+        total_income=500.0,
+    )
+
+    response = client.get(
+        "/api/v1/analytics",
+        params={
+            "year": 2026,
+            "period": "day",
+            "month": 1,
+            "day": 10,
+            "utcOffsetMinutes": 180,
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    tiles = response.json()["periodTiles"]
+    assert [t["orderId"] for t in tiles] == [order.id]
+    assert tiles[0]["startDate"] == "2026-01-09T22:30:00+00:00"
+
+    # Без смещения (UTC) тот же заказ относится к 9 января
+    response = client.get(
+        "/api/v1/analytics",
+        params={"year": 2026, "period": "day", "month": 1, "day": 10},
+        headers=auth_headers,
+    )
+    assert response.json()["periodTiles"] == []
+
+    response = client.get(
+        "/api/v1/analytics",
+        params={"year": 2026, "period": "day", "month": 1, "day": 9},
+        headers=auth_headers,
+    )
+    assert [t["orderId"] for t in response.json()["periodTiles"]] == [order.id]

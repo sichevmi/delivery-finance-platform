@@ -360,13 +360,14 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       'totalIncome': totalIncome ?? 0.0,
       'totalExpenses': totalExpenses ?? 0.0,
       'netProfit': netProfit ?? 0.0,
-      'startAt': _state.orderStartAt?.toIso8601String(),
+      // Время на сервер — всегда в UTC (ISO с 'Z'); UI показывает в локальном.
+      'startAt': _state.orderStartAt?.toUtc().toIso8601String(),
       'shopAddress': _state.shopAddressForOrder ?? '',
     };
     if (isTerminal) {
       // total_distance и endAt имеют смысл только для завершённого заказа.
       payload['totalDistance'] = totalDistance ?? _calculateTotalDistance();
-      payload['endAt'] = (endAt ?? DateTime.now()).toIso8601String();
+      payload['endAt'] = (endAt ?? DateTime.now()).toUtc().toIso8601String();
     }
     if (includeDeliveries || deliveries != null) {
       payload['deliveries'] = deliveries != null

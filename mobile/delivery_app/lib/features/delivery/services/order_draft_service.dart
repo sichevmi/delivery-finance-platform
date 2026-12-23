@@ -261,12 +261,13 @@ class OrderSyncPayload {
   }
 
   /// Сериализация завершённой/сохранённой доставки для API.
+  /// Время — в UTC (ISO с 'Z').
   static Map<String, dynamic> mapDelivery(Delivery d) {
     return {
       'number': d.number,
       'weight': d.weight,
-      'startAt': d.startAt?.toIso8601String(),
-      'endAt': d.endAt?.toIso8601String(),
+      'startAt': d.startAt?.toUtc().toIso8601String(),
+      'endAt': d.endAt?.toUtc().toIso8601String(),
       'distanceToShop': d.distanceToShop,
       'distanceToClient': d.distanceToClient,
       'paidDistanceNoBypass': d.paidDistanceNoBypass,
@@ -297,7 +298,7 @@ class OrderSyncPayload {
       result.add({
         'number': currentDeliveryNumber,
         'weight': weight ?? 0.0,
-        'startAt': startAt?.toIso8601String(),
+        'startAt': startAt?.toUtc().toIso8601String(),
         'endAt': null,
         'distanceToShop': distanceToShop,
         'distanceToClient': distanceToClient,
@@ -309,8 +310,8 @@ class OrderSyncPayload {
       result.add({
         'number': currentDeliveryNumber,
         'weight': weight ?? 0.0,
-        'startAt': startAt?.toIso8601String(),
-        'endAt': (endAt ?? DateTime.now()).toIso8601String(),
+        'startAt': startAt?.toUtc().toIso8601String(),
+        'endAt': (endAt ?? DateTime.now()).toUtc().toIso8601String(),
         'distanceToShop': distanceToShop,
         'distanceToClient': distanceToClient,
         'paidDistanceNoBypass': paidDistanceNoBypass,

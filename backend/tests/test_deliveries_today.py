@@ -1,4 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+
+from app.modules.deliveries.router import _local_day_range_utc
 
 # ============================================================
 # GET /api/v1/sync/today
@@ -204,13 +206,13 @@ def test_today_returns_start_end_at_and_computed_total_time(
     response = client.get("/api/v1/sync/today", headers=auth_headers)
     assert response.status_code == 200
     o = response.json()["orders"][0]
-    assert o["startAt"] == "2026-01-10T09:00:00"
-    assert o["endAt"] == "2026-01-10T09:30:00"
+    assert o["startAt"] == "2026-01-10T09:00:00+00:00"
+    assert o["endAt"] == "2026-01-10T09:30:00+00:00"
     # Длительность берётся из end_at - start_at
     assert o["totalTimeSeconds"] == 1800
     d = o["deliveries"][0]
-    assert d["startAt"] == "2026-01-10T09:05:00"
-    assert d["endAt"] == "2026-01-10T09:25:00"
+    assert d["startAt"] == "2026-01-10T09:05:00+00:00"
+    assert d["endAt"] == "2026-01-10T09:25:00+00:00"
 
 
 def test_today_excludes_unfinished_orders(client, auth_headers, auth_user, make_shift, make_order):
@@ -258,3 +260,48 @@ def test_today_order_time_fallback_excludes_unfinished(
     assert response.status_code == 200
     shift_data = response.json()["shifts"][0]
     assert shift_data["totalOrderTimeSeconds"] == 600
+
+
+# ============================================================
+# ЕДИНОЕ ВРЕМЯ: naive UTC в БД, локальный день по utcOffsetMinutes
+# ============================================================
+
+
+def test_local_day_range_utc_msk_early_morning():
+    """00:30 MSK 10 января = 21:30 UTC 9 января — относится к локальному дню 10-го."""
+    now_utc = datetime(2026, 1, 9, 22, 30)
+    today, start, end = _local_day_range_utc(now_utc, 180)
+    assert today == date(2026, 1, 10)
+    assert start == datetime(2026, 1, 9, 21, 0)
+    assert end == datetime(2026, 1, 10, 21, 0)
+    assert start <= now_utc < end
+
+
+def test_local_day_range_utc_default_offset_zero():
+    now_utc = datetime(2026, 1, 9, 22, 30)
+    today, start, end = _local_day_range_utc(now_utc, 0)
+    assert today == date(2026, 1, 9)
+    assert start == datetime(2026, 1, 9, 0, 0)
+    assert end == datetime(2026, 1, 10, 0, 0)
+
+
+def test_today_date_respects_utc_offset_minutes(client, auth_headers):
+    """Поле date в /sync/today — локальная дата устройства по его смещению."""
+    for offset in (-720, 0, 180, 720):
+        expected = (datetime.utcnow() + timedelta(minutes=offset)).date().isoformat()
+        response = client.get(
+            "/api/v1/sync/today",
+            params={"utcOffsetMinutes": offset},
+            headers=auth_headers,
+        )
+        assert response.status_code == 200
+        assert response.json()["date"] == expected
+
+
+def test_today_rejects_too_large_utc_offset(client, auth_headers):
+    response = client.get(
+        "/api/v1/sync/today",
+        params={"utcOffsetMinutes": 5000},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422

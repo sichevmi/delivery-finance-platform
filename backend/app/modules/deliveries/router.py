@@ -1,5 +1,5 @@
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from app.core.database import get_db
@@ -13,7 +13,7 @@ from app.modules.deliveries.models import (
 )
 from app.modules.users.dependencies import get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -72,6 +72,34 @@ def _parse_dt(value: Any):
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt
+
+
+def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+    """ISO-строка UTC с offset (+00:00) для ответов API.
+
+    В БД все naive-таймстампы — в UTC (единое правило), поэтому naive
+    трактуем как UTC; aware приводим к UTC.
+    """
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    else:
+        dt = dt.astimezone(timezone.utc)
+    return dt.isoformat()
+
+
+def _local_day_range_utc(now_utc: datetime, utc_offset_minutes: int):
+    """Локальный день устройства → (date, start_utc, end_utc) в naive UTC.
+
+    В БД время naive UTC, а «сегодня» для пользователя — его локальный день:
+    полночь локального дня переводится в UTC вычитанием смещения.
+    """
+    local_now = now_utc + timedelta(minutes=utc_offset_minutes)
+    day_start = datetime(local_now.year, local_now.month, local_now.day) - timedelta(
+        minutes=utc_offset_minutes
+    )
+    return local_now.date(), day_start, day_start + timedelta(days=1)
 
 
 def _order_duration_seconds(order: Order) -> int:
@@ -133,8 +161,8 @@ def _delivery_payload(delivery: Delivery) -> Dict[str, Any]:
         "paidDistanceNoBypass": delivery.paid_distance_no_bypass,
         "tip": delivery.tip or 0.0,
         "status": delivery.status,
-        "startAt": delivery.start_at.isoformat() if delivery.start_at else None,
-        "endAt": delivery.end_at.isoformat() if delivery.end_at else None,
+        "startAt": _iso_utc(delivery.start_at),
+        "endAt": _iso_utc(delivery.end_at),
     }
 
 
@@ -155,8 +183,8 @@ def _order_payload(order: Order, deliveries) -> Dict[str, Any]:
         "totalTimeSeconds": _order_duration_seconds(order),
         "shopAddress": order.shop_address,
         "status": order.status,
-        "startAt": order.start_at.isoformat() if order.start_at else None,
-        "endAt": order.end_at.isoformat() if order.end_at else None,
+        "startAt": _iso_utc(order.start_at),
+        "endAt": _iso_utc(order.end_at),
         "deliveries": [_delivery_payload(d) for d in deliveries],
     }
 
@@ -248,10 +276,16 @@ def _order_deliveries(db: Session, order_id: int):
 
 
 @router.get("/sync/today")
-async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get_current_user)):
-    """Получение данных за сегодня"""
+async def get_today_data(
+    utcOffsetMinutes: int = Query(0, ge=-720, le=840),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Получение данных за сегодня (день — в поясе устройства, utcOffsetMinutes)."""
     try:
-        today = date.today()
+        # В БД время naive UTC; «сегодня» — локальный день устройства.
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        today, day_start, day_end = _local_day_range_utc(now_utc, utcOffsetMinutes)
 
         shifts = (
             db.query(Shift)
@@ -259,7 +293,10 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                 Shift.user_id == current_user.id,
                 or_(
                     Shift.status.in_(["active", "paused"]),
-                    func.date(Shift.created_at) == today,
+                    and_(
+                        Shift.created_at >= day_start,
+                        Shift.created_at < day_end,
+                    ),
                 ),
             )
             .order_by(Shift.created_at.desc())
@@ -276,7 +313,10 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     Order.status.notin_(UNFINISHED_ORDER_STATUSES),
                     or_(
                         Order.shift_id.in_(active_shift_ids),
-                        func.date(Order.start_at) == today,
+                        and_(
+                            Order.start_at >= day_start,
+                            Order.start_at < day_end,
+                        ),
                     ),
                 )
                 .order_by(Order.start_at.desc())
@@ -288,7 +328,10 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                 .filter(
                     Order.user_id == current_user.id,
                     Order.status.notin_(UNFINISHED_ORDER_STATUSES),
-                    func.date(Order.start_at) == today,
+                    and_(
+                        Order.start_at >= day_start,
+                        Order.start_at < day_end,
+                    ),
                 )
                 .order_by(Order.start_at.desc())
                 .all()
@@ -332,7 +375,7 @@ async def get_today_data(db: Session = Depends(get_db), current_user=Depends(get
                     "totalExpenses": s.total_expenses or 0.0,
                     "netProfit": s.net_profit or 0.0,
                     "status": s.status,
-                    "createdAt": s.created_at.isoformat() if s.created_at else None,
+                    "createdAt": _iso_utc(s.created_at),
                     "totalIdleTimeSeconds": idle_time,
                     "pausedAt": s.paused_at,
                     "resumedAt": s.resumed_at,

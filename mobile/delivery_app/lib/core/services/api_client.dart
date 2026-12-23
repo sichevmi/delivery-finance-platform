@@ -321,7 +321,12 @@ class ApiClient {
 
   Future<Map<String, dynamic>> getTodayData() async {
     try {
-      final response = await _dio.get('/sync/today');
+      // «Сегодня» — локальный день устройства; сервер считает границы в UTC.
+      final offsetMinutes = DateTime.now().timeZoneOffset.inMinutes;
+      final response = await _dio.get(
+        '/sync/today',
+        queryParameters: {'utcOffsetMinutes': offsetMinutes},
+      );
       return response.data;
     } catch (e) {
       logMessage('⚠️ Ошибка getTodayData: $e',

@@ -21,6 +21,8 @@ class AnalyticsRepository {
           if (month != null) 'month': month,
           if (day != null) 'day': day,
           'period': period.name,
+          // День/месяц/год — в поясе устройства; сервер считает границы в UTC.
+          'utcOffsetMinutes': DateTime.now().timeZoneOffset.inMinutes,
         },
       );
       return AnalyticsData.fromJson(response.data as Map<String, dynamic>);

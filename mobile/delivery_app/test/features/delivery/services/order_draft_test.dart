@@ -324,8 +324,28 @@ void main() {
       final current = list[1];
       expect(current['number'], 2);
       expect(current['status'], 'cancelled');
-      expect(current['endAt'], end.toIso8601String());
+      expect(current['endAt'], end.toUtc().toIso8601String());
       expect(current['distanceToShop'], 1.5);
+    });
+
+    test('время в payload — UTC с Z (startAt/endAt доставок и заказа)', () {
+      final start = DateTime(2026, 1, 10, 10, 0);
+      final end = DateTime(2026, 1, 10, 11, 0);
+      final list = OrderSyncPayload.buildDeliveries(
+        orderStatus: 'cancelled',
+        completedDeliveries: completed,
+        currentDeliveryNumber: 2,
+        startAt: start,
+        endAt: end,
+      );
+
+      // Завершённая доставка: время уже в UTC
+      expect(list[0]['startAt'], startsWith('2026-01-10T'));
+      expect(list[0]['startAt'], endsWith('Z'));
+      // Текущая (cancelled): переведена из локального в UTC
+      expect(list[1]['startAt'], start.toUtc().toIso8601String());
+      expect(list[1]['endAt'], end.toUtc().toIso8601String());
+      expect(list[1]['endAt'], endsWith('Z'));
     });
 
     test('legacy-статус active маппится в completed', () {

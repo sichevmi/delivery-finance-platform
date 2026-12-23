@@ -1,6 +1,7 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
 from app.modules.deliveries.models import Delivery, Order, Shift
+from app.modules.deliveries.router import _iso_utc
 
 ORDER_PAYLOAD = {
     "serviceName": "Яндекс Еда",
@@ -281,8 +282,8 @@ def test_create_order_stores_start_end_at(client, auth_headers, db_session):
     response = _create_order(client, auth_headers, payload)
     assert response.status_code == 200
     data = response.json()
-    assert data["startAt"] == "2026-01-10T09:00:00"
-    assert data["endAt"] == "2026-01-10T10:00:00"
+    assert data["startAt"] == "2026-01-10T09:00:00+00:00"
+    assert data["endAt"] == "2026-01-10T10:00:00+00:00"
     # Длительность считается из таймстампов: 1 час == 3600 сек
     assert data["totalTimeSeconds"] == 3600
 
@@ -313,8 +314,8 @@ def test_create_order_start_at_falls_back_to_total_time_seconds(client, auth_hea
     response = _create_order(client, auth_headers, payload)
     assert response.status_code == 200
     data = response.json()
-    assert data["endAt"] == "2026-01-10T12:00:00"
-    assert data["startAt"] == "2026-01-10T11:50:00"
+    assert data["endAt"] == "2026-01-10T12:00:00+00:00"
+    assert data["startAt"] == "2026-01-10T11:50:00+00:00"
     assert data["totalTimeSeconds"] == 600
 
     db_session.expire_all()
@@ -770,7 +771,7 @@ def test_in_progress_order_has_null_end_at(client, auth_headers, db_session):
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "in_progress"
-    assert data["startAt"] == "2026-01-10T09:00:00"
+    assert data["startAt"] == "2026-01-10T09:00:00+00:00"
     assert data["endAt"] is None
 
     db_session.expire_all()
@@ -833,7 +834,7 @@ def test_upsert_completed_sets_end_at_from_payload_or_now(client, auth_headers):
         ),
     )
     assert done.status_code == 200
-    assert done.json()["endAt"] == "2026-01-10T10:00:00"
+    assert done.json()["endAt"] == "2026-01-10T10:00:00+00:00"
 
     # Без endAt завершение заполняет end_at текущим временем
     other_uuid = "66666666-2222-4222-8333-444444444444"
@@ -997,4 +998,17 @@ def test_patch_order_completed_does_not_overwrite_existing_end_at(
         f"/api/v1/orders/{order.id}", json={"status": "completed"}, headers=auth_headers
     )
     assert response.status_code == 200
-    assert response.json()["endAt"] == "2026-01-10T09:30:00"
+    assert response.json()["endAt"] == "2026-01-10T09:30:00+00:00"
+
+
+# ============================================================
+# ЕДИНОЕ ВРЕМЯ: сериализация UTC с offset
+# ============================================================
+
+
+def test_iso_utc_serialization():
+    """Naive в БД трактуется как UTC, aware приводится к UTC (всегда +00:00)."""
+    assert _iso_utc(None) is None
+    assert _iso_utc(datetime(2026, 1, 10, 9, 0)) == "2026-01-10T09:00:00+00:00"
+    msk = datetime(2026, 1, 10, 12, 0, tzinfo=timezone(timedelta(hours=3)))
+    assert _iso_utc(msk) == "2026-01-10T09:00:00+00:00"
