@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/weight_input.dart';
+import 'package:delivery_app/features/delivery/ui/widgets/slide_to_confirm.dart';
 
 class SegmentContent extends StatelessWidget {
   final int currentSegment;
@@ -117,21 +118,19 @@ class SegmentContent extends StatelessWidget {
               tip: tip,
               onTipChanged: onTipChanged,
             ),
-            // ===== КНОПКА ВОЗВРАТА =====
+            // ===== КНОПКА ВОЗВРАТА (свайп для защиты от случайного нажатия) =====
             if (onReturnToShop != null) ...[
               const SizedBox(height: 12),
-              OutlinedButton.icon(
-                onPressed: onReturnToShop,
-                icon: const Icon(Icons.assignment_return),
-                label: const Text('Возврат в магазин'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.orange,
-                  side: const BorderSide(color: Colors.orange),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
+              SlideToConfirm(
+                label: 'Возврат в магазин',
+                icon: Icons.assignment_return,
+                height: 48,
+                trackColor: const Color(0xFF2C2C2C),
+                accentColor: Colors.orange,
+                thumbColor: Colors.orange,
+                textColor: Colors.orange,
+                borderColor: Colors.orange,
+                onConfirmed: onReturnToShop!,
               ),
             ],
           ],
