@@ -786,7 +786,10 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       final newUseGps = !_state.useGps;
       _state = _state.copyWith(
         useGps: newUseGps,
-        distance: newUseGps ? _state.gpsDistance : _state.distance,
+        // При переходе в ручной режим поле ввода всегда пустое:
+        // накопленный GPS-пробег остаётся в gpsDistance и в ручное поле
+        // не подставляется (пользователь вводит значение сам).
+        distance: newUseGps ? _state.gpsDistance : 0.0,
       );
     });
     _scheduleDraftSave();
