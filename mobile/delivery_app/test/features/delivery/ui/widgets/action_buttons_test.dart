@@ -43,7 +43,7 @@ void main() {
       expect(calls, 1);
     });
 
-    testWidgets('сегмент 2 — обычная кнопка, тап срабатывает', (tester) async {
+    testWidgets('сегмент 2 — свайп-кнопка, тап не срабатывает', (tester) async {
       var calls = 0;
       await tester.pumpWidget(_wrap(ActionButtons(
         currentSegment: 2,
@@ -52,10 +52,46 @@ void main() {
         onMainAction: () => calls++,
       )));
 
-      expect(find.byType(SlideToConfirm), findsNothing);
+      expect(find.byType(SlideToConfirm), findsOneWidget);
+      expect(find.text('Выдать бандероль #2'), findsOneWidget);
       await tester.tap(find.text('Выдать бандероль #2'));
       await tester.pump();
+      expect(calls, 0);
+    });
+
+    testWidgets('сегмент 2 — свайп вызывает onMainAction', (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(_wrap(ActionButtons(
+        currentSegment: 2,
+        deliveryNumber: 1,
+        isWeightValid: true,
+        onMainAction: () => calls++,
+      )));
+
+      expect(find.text('Выдать бандероль'), findsOneWidget);
+      await _swipe(tester, find.byType(SlideToConfirm));
       expect(calls, 1);
+    });
+
+    testWidgets('сегмент 2 — частичный свайп не срабатывает', (tester) async {
+      var calls = 0;
+      await tester.pumpWidget(_wrap(ActionButtons(
+        currentSegment: 2,
+        deliveryNumber: 2,
+        isWeightValid: true,
+        onMainAction: () => calls++,
+      )));
+
+      final finder = find.byType(SlideToConfirm);
+      final gesture = await tester.startGesture(tester.getCenter(finder));
+      await gesture.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(calls, 0);
     });
 
     testWidgets('сегмент 1 — свайп-кнопка, вес не валиден → не срабатывает',
