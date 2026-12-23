@@ -58,17 +58,38 @@ def _apply_shift_stats(shift: Shift, data: Dict[str, Any]) -> None:
             setattr(shift, attr, data[api_key])
 
 
+def _parse_epoch(value: float):
+    """Epoch (секунды или миллисекунды) → naive UTC (или None)."""
+    try:
+        ts = float(value)
+        # Порог: 1e11 секунд — это уже 5138 год, значит пришли миллисекунды
+        # (1797993176637 мс = 2026-12-23 02:32:56.637 UTC).
+        if abs(ts) >= 1e11:
+            ts /= 1000.0
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError, TypeError):
+        return None
+    return dt.replace(tzinfo=None)
+
+
 def _parse_dt(value: Any):
-    """Парсит ISO-строку или datetime в naive UTC (или None)."""
-    if not value:
+    """Парсит ISO-строку, datetime или epoch (сек/мс) в naive UTC (или None)."""
+    if not value or isinstance(value, bool):
         return None
     if isinstance(value, datetime):
         dt = value
+    elif isinstance(value, (int, float)):
+        return _parse_epoch(value)
     else:
+        text = str(value).strip()
         try:
-            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            # Защита: битый/legacy-клиент мог прислать epoch числом в строке.
+            try:
+                return _parse_epoch(float(text))
+            except ValueError:
+                return None
     if dt.tzinfo is not None:
         dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt

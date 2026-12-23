@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from app.modules.deliveries.models import Delivery, Order, Shift
-from app.modules.deliveries.router import _iso_utc
+from app.modules.deliveries.router import _iso_utc, _parse_dt
 
 ORDER_PAYLOAD = {
     "serviceName": "Яндекс Еда",
@@ -1012,3 +1012,63 @@ def test_iso_utc_serialization():
     assert _iso_utc(datetime(2026, 1, 10, 9, 0)) == "2026-01-10T09:00:00+00:00"
     msk = datetime(2026, 1, 10, 12, 0, tzinfo=timezone(timedelta(hours=3)))
     assert _iso_utc(msk) == "2026-01-10T09:00:00+00:00"
+
+
+# ============================================================
+# _parse_dt: ISO, datetime и epoch (секунды/миллисекунды)
+# ============================================================
+
+
+def test_parse_dt_epoch_milliseconds():
+    """Epoch в миллисекундах → naive UTC (1797993176637 = 2026-12-23 02:32:56.637)."""
+    assert _parse_dt(1797993176637) == datetime(2026, 12, 23, 2, 32, 56, 637000)
+
+
+def test_parse_dt_epoch_seconds_int_and_float():
+    assert _parse_dt(1797993176) == datetime(2026, 12, 23, 2, 32, 56)
+    assert _parse_dt(1797993176.5) == datetime(2026, 12, 23, 2, 32, 56, 500000)
+
+
+def test_parse_dt_epoch_as_string():
+    assert _parse_dt("1797993176637") == datetime(2026, 12, 23, 2, 32, 56, 637000)
+    assert _parse_dt("1797993176.5") == datetime(2026, 12, 23, 2, 32, 56, 500000)
+
+
+def test_parse_dt_iso_behaviour_unchanged():
+    """ISO-строки и datetime парсятся как раньше (naive UTC на выходе)."""
+    assert _parse_dt("2026-01-10T09:00:00Z") == datetime(2026, 1, 10, 9, 0)
+    assert _parse_dt("2026-01-10T12:00:00+03:00") == datetime(2026, 1, 10, 9, 0)
+    assert _parse_dt("2026-01-10T09:00:00") == datetime(2026, 1, 10, 9, 0)
+    assert _parse_dt(datetime(2026, 1, 10, 9, 0)) == datetime(2026, 1, 10, 9, 0)
+    aware = datetime(2026, 1, 10, 12, 0, tzinfo=timezone(timedelta(hours=3)))
+    assert _parse_dt(aware) == datetime(2026, 1, 10, 9, 0)
+
+
+def test_parse_dt_invalid_returns_none():
+    assert _parse_dt(None) is None
+    assert _parse_dt("") is None
+    assert _parse_dt(True) is None
+    assert _parse_dt(False) is None
+    assert _parse_dt("abc") is None
+    assert _parse_dt("nan") is None
+    assert _parse_dt(1e30) is None
+
+
+def test_create_order_accepts_epoch_start_at(client, auth_headers, auth_user, db_session):
+    """POST /orders с startAt числом (epoch мс) сохраняет клиентское время, а не «сервер-сейчас»."""
+    _active_shift_id(client, auth_headers)
+    payload = _order_payload(
+        clientUuid="22222222-3333-4444-8555-666666666666", status="in_progress"
+    )
+    payload["startAt"] = 1797993176637
+    response = _create_order(client, auth_headers, payload)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["startAt"] == "2026-12-23T02:32:56.637000+00:00"
+    assert data["endAt"] is None
+
+    db_session.expire_all()
+    order = db_session.query(Order).filter(Order.id == data["id"]).first()
+    assert order.start_at == datetime(2026, 12, 23, 2, 32, 56, 637000)
+    assert order.end_at is None
+    assert order.status == "in_progress"
