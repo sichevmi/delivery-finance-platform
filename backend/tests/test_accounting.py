@@ -1,0 +1,660 @@
+"""Тесты подсистемы «Домашняя бухгалтерия» (модуль accounting)."""
+
+from decimal import Decimal
+
+BASE = "/api/v1/accounting"
+
+
+def _d(value) -> Decimal:
+    """Decimal из JSON-значения (Pydantic может отдавать Decimal строкой)."""
+    return Decimal(str(value))
+
+
+def _create_account(client, headers, name="Наличные", **kwargs):
+    payload = {"name": name, "type": "cash"}
+    payload.update(kwargs)
+    response = client.post(f"{BASE}/accounts", json=payload, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _get_categories(client, headers, kind=None):
+    params = {"kind": kind} if kind else None
+    response = client.get(f"{BASE}/categories", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _first_category(client, headers, kind):
+    categories = _get_categories(client, headers, kind=kind)
+    assert categories, f"Нет категорий вида {kind}"
+    return categories[0]
+
+
+def _create_transaction(
+    client, headers, account_id, category_id, amount, occurred_at, comment=None
+):
+    payload = {
+        "accountId": account_id,
+        "categoryId": category_id,
+        "amount": str(amount),
+        "occurredAt": occurred_at,
+    }
+    if comment is not None:
+        payload["comment"] = comment
+    response = client.post(f"{BASE}/transactions", json=payload, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# ============================================================
+# ДОСТУП / АВТОРИЗАЦИЯ
+# ============================================================
+
+
+def test_accounting_requires_auth(client):
+    assert client.get(f"{BASE}/accounts").status_code in (401, 403)
+    assert client.get(f"{BASE}/categories").status_code in (401, 403)
+    assert client.get(f"{BASE}/transactions").status_code in (401, 403)
+    assert client.get(f"{BASE}/reports/summary").status_code in (401, 403)
+
+
+# ============================================================
+# ДЕФОЛТНЫЕ КАТЕГОРИИ
+# ============================================================
+
+
+def test_default_categories_created_lazily(client, auth_headers):
+    categories = _get_categories(client, auth_headers)
+    income = [c for c in categories if c["kind"] == "income"]
+    expense = [c for c in categories if c["kind"] == "expense"]
+    assert len(income) == 4
+    assert len(expense) == 6
+    assert all(c["isArchived"] is False for c in categories)
+    assert {"Зарплата", "Продукты"} <= {c["name"] for c in categories}
+
+    # Повторный вызов не дублирует категории
+    assert len(_get_categories(client, auth_headers)) == len(categories)
+
+
+def test_default_categories_are_per_user(client, auth_headers, second_user_headers):
+    first = _get_categories(client, auth_headers)
+    second = _get_categories(client, second_user_headers)
+    assert {c["id"] for c in first}.isdisjoint(c["id"] for c in second)
+
+
+def test_categories_filter_by_kind(client, auth_headers):
+    income = _get_categories(client, auth_headers, kind="income")
+    assert income and all(c["kind"] == "income" for c in income)
+
+
+# ============================================================
+# СЧЕТА: CRUD
+# ============================================================
+
+
+def test_create_and_list_accounts(client, auth_headers):
+    created = _create_account(
+        client, auth_headers, name="Карта", type="card", initialBalance="1000.50"
+    )
+    assert created["name"] == "Карта"
+    assert created["type"] == "card"
+    assert created["currency"] == "RUB"
+    assert _d(created["initialBalance"]) == Decimal("1000.50")
+    assert _d(created["balance"]) == Decimal("1000.50")
+    assert created["isArchived"] is False
+
+    response = client.get(f"{BASE}/accounts", headers=auth_headers)
+    assert response.status_code == 200
+    accounts = response.json()
+    assert len(accounts) == 1
+    assert accounts[0]["id"] == created["id"]
+
+
+def test_update_account_rename_and_archive(client, auth_headers):
+    account = _create_account(client, auth_headers, name="Кошелёк")
+    response = client.patch(
+        f"{BASE}/accounts/{account['id']}",
+        json={"name": "Кошелёк 2", "isArchived": True},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["name"] == "Кошелёк 2"
+    assert updated["isArchived"] is True
+
+    # По умолчанию архивные скрыты
+    assert client.get(f"{BASE}/accounts", headers=auth_headers).json() == []
+    with_archived = client.get(
+        f"{BASE}/accounts", params={"includeArchived": "true"}, headers=auth_headers
+    ).json()
+    assert [a["id"] for a in with_archived] == [account["id"]]
+
+
+def test_delete_account_without_transactions(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    response = client.delete(f"{BASE}/accounts/{account['id']}", headers=auth_headers)
+    assert response.status_code == 204
+    assert client.get(f"{BASE}/accounts", headers=auth_headers).json() == []
+
+
+def test_delete_account_with_transactions_returns_400(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    _create_transaction(
+        client, auth_headers, account["id"], category["id"], 100, "2026-01-10T12:00:00"
+    )
+
+    response = client.delete(f"{BASE}/accounts/{account['id']}", headers=auth_headers)
+    assert response.status_code == 400
+    assert client.get(f"{BASE}/accounts", headers=auth_headers).json()
+
+
+def test_account_balance_includes_transactions(client, auth_headers):
+    account = _create_account(client, auth_headers, initialBalance="100.00")
+    income_category = _first_category(client, auth_headers, "income")
+    expense_category = _first_category(client, auth_headers, "expense")
+
+    _create_transaction(
+        client, auth_headers, account["id"], income_category["id"], "50.25", "2026-01-10T10:00:00"
+    )
+    _create_transaction(
+        client, auth_headers, account["id"], expense_category["id"], "30.10", "2026-01-11T10:00:00"
+    )
+
+    accounts = client.get(f"{BASE}/accounts", headers=auth_headers).json()
+    assert _d(accounts[0]["balance"]) == Decimal("120.15")
+
+
+def test_account_validation_errors(client, auth_headers):
+    response = client.post(
+        f"{BASE}/accounts", json={"name": "", "type": "cash"}, headers=auth_headers
+    )
+    assert response.status_code == 422
+    response = client.post(
+        f"{BASE}/accounts", json={"name": "Счёт", "type": "crypto"}, headers=auth_headers
+    )
+    assert response.status_code == 422
+
+
+# ============================================================
+# КАТЕГОРИИ: CRUD
+# ============================================================
+
+
+def test_create_update_archive_category(client, auth_headers):
+    response = client.post(
+        f"{BASE}/categories",
+        json={"name": "Такси", "kind": "expense", "icon": "🚕"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+    category = response.json()
+    assert category["name"] == "Такси"
+    assert category["kind"] == "expense"
+    assert category["icon"] == "🚕"
+    assert category["parentId"] is None
+
+    response = client.patch(
+        f"{BASE}/categories/{category['id']}",
+        json={"name": "Такси и каршеринг", "color": "#ff0000"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["name"] == "Такси и каршеринг"
+    assert updated["color"] == "#ff0000"
+
+    # Архив скрывает категорию из списка по умолчанию
+    client.patch(
+        f"{BASE}/categories/{category['id']}", json={"isArchived": True}, headers=auth_headers
+    )
+    listed_ids = {c["id"] for c in _get_categories(client, auth_headers)}
+    assert category["id"] not in listed_ids
+
+    response = client.delete(f"{BASE}/categories/{category['id']}", headers=auth_headers)
+    assert response.status_code == 204
+
+
+def test_category_parent_must_match_kind(client, auth_headers):
+    income = _first_category(client, auth_headers, "income")
+    response = client.post(
+        f"{BASE}/categories",
+        json={"name": "Подкатегория", "kind": "expense", "parentId": income["id"]},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+    # Подкатегория того же типа — ок
+    expense = _first_category(client, auth_headers, "expense")
+    response = client.post(
+        f"{BASE}/categories",
+        json={"name": "Продукты в кафе", "kind": "expense", "parentId": expense["id"]},
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+    assert response.json()["parentId"] == expense["id"]
+
+
+def test_delete_category_with_transactions_returns_400(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    _create_transaction(
+        client, auth_headers, account["id"], category["id"], 10, "2026-01-10T12:00:00"
+    )
+    response = client.delete(f"{BASE}/categories/{category['id']}", headers=auth_headers)
+    assert response.status_code == 400
+
+
+def test_delete_category_with_children_returns_400(client, auth_headers):
+    parent = _first_category(client, auth_headers, "expense")
+    response = client.post(
+        f"{BASE}/categories",
+        json={"name": "Дети", "kind": "expense", "parentId": parent["id"]},
+        headers=auth_headers,
+    )
+    assert response.status_code == 201
+
+    response = client.delete(f"{BASE}/categories/{parent['id']}", headers=auth_headers)
+    assert response.status_code == 400
+
+
+# ============================================================
+# ОПЕРАЦИИ
+# ============================================================
+
+
+def test_create_transaction_kind_comes_from_category(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    income_category = _first_category(client, auth_headers, "income")
+    expense_category = _first_category(client, auth_headers, "expense")
+
+    income = _create_transaction(
+        client, auth_headers, account["id"], income_category["id"], "1500.00", "2026-01-10T09:30:00"
+    )
+    assert income["kind"] == "income"
+    assert _d(income["amount"]) == Decimal("1500.00")
+    assert income["occurredAt"].startswith("2026-01-10T09:30:00")
+    assert income["accountId"] == account["id"]
+    assert income["categoryId"] == income_category["id"]
+
+    expense = _create_transaction(
+        client, auth_headers, account["id"], expense_category["id"], "250.50", "2026-01-11T18:00:00"
+    )
+    assert expense["kind"] == "expense"
+
+
+def test_create_transaction_validation(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+
+    # Нулевая сумма
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": account["id"],
+            "categoryId": category["id"],
+            "amount": "0",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+    # Несуществующий счёт
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": 99999,
+            "categoryId": category["id"],
+            "amount": "10",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 404
+
+    # Архивный счёт
+    archived = _create_account(client, auth_headers, name="Старый")
+    client.patch(
+        f"{BASE}/accounts/{archived['id']}", json={"isArchived": True}, headers=auth_headers
+    )
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": archived["id"],
+            "categoryId": category["id"],
+            "amount": "10",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+
+def test_update_transaction_syncs_kind_and_fields(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    income_category = _first_category(client, auth_headers, "income")
+    expense_category = _first_category(client, auth_headers, "expense")
+    transaction = _create_transaction(
+        client, auth_headers, account["id"], income_category["id"], "100", "2026-01-10T12:00:00"
+    )
+
+    response = client.patch(
+        f"{BASE}/transactions/{transaction['id']}",
+        json={
+            "categoryId": expense_category["id"],
+            "amount": "42.42",
+            "comment": "Исправлено",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["kind"] == "expense"
+    assert updated["categoryId"] == expense_category["id"]
+    assert _d(updated["amount"]) == Decimal("42.42")
+    assert updated["comment"] == "Исправлено"
+
+    # PATCH без comment не затирает его (exclude_unset)
+    response = client.patch(
+        f"{BASE}/transactions/{transaction['id']}",
+        json={"amount": "43.00"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["comment"] == "Исправлено"
+
+
+def test_delete_transaction(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    transaction = _create_transaction(
+        client, auth_headers, account["id"], category["id"], "10", "2026-01-10T12:00:00"
+    )
+    response = client.delete(f"{BASE}/transactions/{transaction['id']}", headers=auth_headers)
+    assert response.status_code == 204
+    response = client.get(f"{BASE}/transactions/{transaction['id']}", headers=auth_headers)
+    assert response.status_code == 404
+
+
+def test_list_transactions_filters_and_sums(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    second_account = _create_account(client, auth_headers, name="Карта", type="card")
+    income_category = _first_category(client, auth_headers, "income")
+    expense_category = _first_category(client, auth_headers, "expense")
+
+    _create_transaction(
+        client,
+        auth_headers,
+        account["id"],
+        income_category["id"],
+        "1000.00",
+        "2026-01-05T10:00:00",
+        comment="Зарплата за январь",
+    )
+    _create_transaction(
+        client,
+        auth_headers,
+        account["id"],
+        expense_category["id"],
+        "200.00",
+        "2026-02-03T12:00:00",
+        comment="Продукты",
+    )
+    _create_transaction(
+        client,
+        auth_headers,
+        second_account["id"],
+        expense_category["id"],
+        "50.00",
+        "2026-02-10T12:00:00",
+        comment="Такси",
+    )
+
+    # Все операции: сортировка по дате desc и суммы
+    response = client.get(f"{BASE}/transactions", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 3
+    assert [_d(item["amount"]) for item in data["items"]] == [
+        Decimal("50.00"),
+        Decimal("200.00"),
+        Decimal("1000.00"),
+    ]
+    assert _d(data["sumIncome"]) == Decimal("1000.00")
+    assert _d(data["sumExpense"]) == Decimal("250.00")
+
+    # Фильтр по типу
+    data = client.get(
+        f"{BASE}/transactions", params={"kind": "expense"}, headers=auth_headers
+    ).json()
+    assert data["total"] == 2
+    assert data["items"][0]["kind"] == "expense"
+
+    # Фильтр по периоду (включительно)
+    data = client.get(
+        f"{BASE}/transactions",
+        params={"dateFrom": "2026-02-01", "dateTo": "2026-02-28"},
+        headers=auth_headers,
+    ).json()
+    assert data["total"] == 2
+    assert _d(data["sumExpense"]) == Decimal("250.00")
+
+    # Фильтр по счёту и категории
+    data = client.get(
+        f"{BASE}/transactions", params={"accountId": second_account["id"]}, headers=auth_headers
+    ).json()
+    assert data["total"] == 1
+    assert data["items"][0]["comment"] == "Такси"
+
+    data = client.get(
+        f"{BASE}/transactions", params={"categoryId": income_category["id"]}, headers=auth_headers
+    ).json()
+    assert data["total"] == 1
+
+    # Поиск по комментарию (в SQLite ilike не знает регистр кириллицы,
+    # поэтому ищем по подстроке, совпадающей по регистру в обоих диалектах)
+    data = client.get(f"{BASE}/transactions", params={"q": "январь"}, headers=auth_headers).json()
+    assert data["total"] == 1
+    assert data["items"][0]["comment"] == "Зарплата за январь"
+
+    # Пагинация
+    data = client.get(
+        f"{BASE}/transactions", params={"limit": 1, "offset": 1}, headers=auth_headers
+    ).json()
+    assert data["total"] == 3
+    assert data["limit"] == 1
+    assert data["offset"] == 1
+    assert [_d(item["amount"]) for item in data["items"]] == [Decimal("200.00")]
+
+
+# ============================================================
+# ОТЧЁТЫ
+# ============================================================
+
+
+def _seed_report_data(client, headers):
+    account = _create_account(client, headers)
+    income_category = _first_category(client, headers, "income")
+    expense_category = _first_category(client, headers, "expense")
+    _create_transaction(
+        client, headers, account["id"], income_category["id"], "1000.00", "2026-01-15T10:00:00"
+    )
+    _create_transaction(
+        client, headers, account["id"], expense_category["id"], "300.00", "2026-01-20T10:00:00"
+    )
+    _create_transaction(
+        client, headers, account["id"], expense_category["id"], "200.00", "2026-03-05T10:00:00"
+    )
+    return account, income_category, expense_category
+
+
+def test_report_summary(client, auth_headers):
+    _seed_report_data(client, auth_headers)
+
+    response = client.get(f"{BASE}/reports/summary", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert _d(data["income"]) == Decimal("1000.00")
+    assert _d(data["expense"]) == Decimal("500.00")
+    assert _d(data["balance"]) == Decimal("500.00")
+    assert data["transactionsCount"] == 3
+
+    # За период только январь
+    data = client.get(
+        f"{BASE}/reports/summary",
+        params={"dateFrom": "2026-01-01", "dateTo": "2026-01-31"},
+        headers=auth_headers,
+    ).json()
+    assert _d(data["income"]) == Decimal("1000.00")
+    assert _d(data["expense"]) == Decimal("300.00")
+    assert data["transactionsCount"] == 2
+
+
+def test_report_by_category(client, auth_headers):
+    _seed_report_data(client, auth_headers)
+
+    response = client.get(
+        f"{BASE}/reports/by-category", params={"kind": "expense"}, headers=auth_headers
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["kind"] == "expense"
+    assert _d(data["total"]) == Decimal("500.00")
+    assert len(data["items"]) == 1
+    item = data["items"][0]
+    assert _d(item["amount"]) == Decimal("500.00")
+    assert item["share"] == 100.0
+
+    income = client.get(
+        f"{BASE}/reports/by-category", params={"kind": "income"}, headers=auth_headers
+    ).json()
+    assert _d(income["total"]) == Decimal("1000.00")
+    assert income["items"][0]["share"] == 100.0
+
+
+def test_report_by_category_shares(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    first = client.post(
+        f"{BASE}/categories", json={"name": "Кафе", "kind": "expense"}, headers=auth_headers
+    ).json()
+    second = client.post(
+        f"{BASE}/categories", json={"name": "Кино", "kind": "expense"}, headers=auth_headers
+    ).json()
+    _create_transaction(
+        client, auth_headers, account["id"], first["id"], "300.00", "2026-01-10T12:00:00"
+    )
+    _create_transaction(
+        client, auth_headers, account["id"], second["id"], "100.00", "2026-01-11T12:00:00"
+    )
+
+    data = client.get(
+        f"{BASE}/reports/by-category", params={"kind": "expense"}, headers=auth_headers
+    ).json()
+    assert [item["name"] for item in data["items"]] == ["Кафе", "Кино"]
+    assert data["items"][0]["share"] == 75.0
+    assert data["items"][1]["share"] == 25.0
+
+
+def test_report_monthly(client, auth_headers):
+    _seed_report_data(client, auth_headers)
+
+    response = client.get(f"{BASE}/reports/monthly", params={"year": 2026}, headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["year"] == 2026
+    months = data["months"]
+    assert len(months) == 12
+    assert months[0]["label"] == "Янв"
+    assert _d(months[0]["income"]) == Decimal("1000.00")
+    assert _d(months[0]["expense"]) == Decimal("300.00")
+    assert _d(months[0]["balance"]) == Decimal("700.00")
+    assert _d(months[1]["income"]) == Decimal("0.00")
+    assert _d(months[2]["expense"]) == Decimal("200.00")
+    assert _d(months[2]["balance"]) == Decimal("-200.00")
+
+    # Другой год — пусто
+    other = client.get(
+        f"{BASE}/reports/monthly", params={"year": 2025}, headers=auth_headers
+    ).json()
+    assert all(_d(m["balance"]) == Decimal("0.00") for m in other["months"])
+
+
+# ============================================================
+# ИЗОЛЯЦИЯ ПО ПОЛЬЗОВАТЕЛЯМ
+# ============================================================
+
+
+def test_user_isolation_accounts_and_transactions(client, auth_headers, second_user_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    transaction = _create_transaction(
+        client, auth_headers, account["id"], category["id"], "100", "2026-01-10T12:00:00"
+    )
+
+    # Второй пользователь не видит чужие данные
+    assert client.get(f"{BASE}/accounts", headers=second_user_headers).json() == []
+    assert client.get(f"{BASE}/transactions", headers=second_user_headers).json()["total"] == 0
+    assert (
+        client.get(f"{BASE}/reports/summary", headers=second_user_headers).json()[
+            "transactionsCount"
+        ]
+        == 0
+    )
+
+    # И не может ими управлять / использовать чужие ссылки
+    assert (
+        client.patch(
+            f"{BASE}/accounts/{account['id']}", json={"name": "X"}, headers=second_user_headers
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(f"{BASE}/accounts/{account['id']}", headers=second_user_headers).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"{BASE}/transactions/{transaction['id']}", headers=second_user_headers
+        ).status_code
+        == 404
+    )
+
+    second_account = _create_account(client, second_user_headers, name="Чужой кошелёк")
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": second_account["id"],
+            "categoryId": category["id"],  # категория первого пользователя
+            "amount": "10",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=second_user_headers,
+    )
+    assert response.status_code == 404
+
+
+def test_tz_aware_occurred_at_is_normalized_to_naive_utc(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    transaction = _create_transaction(
+        client, auth_headers, account["id"], category["id"], "10", "2026-01-10T15:00:00+03:00"
+    )
+    assert transaction["occurredAt"] == "2026-01-10T12:00:00"
+
+
+def test_accounting_does_not_touch_public_tables(db_session, client, auth_headers):
+    """Таблицы бухгалтерии лежат в отдельной схеме (в SQLite — отдельные префиксы acc_)."""
+    from app.modules.accounting.models import Account, Category, Transaction
+    from sqlalchemy import inspect
+
+    inspector = inspect(db_session.get_bind())
+    table_names = set(inspector.get_table_names())
+    assert {"acc_accounts", "acc_categories", "acc_transactions"} <= table_names
+    # Таблицы доставки на месте
+    assert {"users", "shifts", "orders", "deliveries"} <= table_names
+    # Модели используют схему accounting (в SQLite транслируется в main)
+    assert Account.__table__.schema == "accounting"
+    assert Category.__table__.schema == "accounting"
+    assert Transaction.__table__.schema == "accounting"

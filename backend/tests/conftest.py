@@ -24,6 +24,9 @@ engine = create_engine(
     TEST_DATABASE_URL,
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
+    # SQLite не поддерживает схемы нативно: таблицы схемы accounting
+    # (подсистема бухгалтерии) создаются в main как обычные таблицы.
+    execution_options={"schema_translate_map": {"accounting": None}},
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 

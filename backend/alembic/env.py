@@ -43,8 +43,15 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Импортируем модели
+from app.modules.accounting.models import Account as AccountingAccount  # noqa: F401
+from app.modules.accounting.models import Category as AccountingCategory
+from app.modules.accounting.models import Transaction as AccountingTransaction
 from app.modules.deliveries.models import Delivery, Order, Shift
 from app.modules.users.models import RefreshToken, User
+
+# Схемы, таблицы которых участвуют в миграциях (accounting — подсистема
+# «Домашняя бухгалтерия»). Остальные схемы (PostGIS и т.п.) игнорируем.
+ALLOWED_SCHEMAS = {None, "public", "accounting"}
 
 # Список таблиц, которые НЕ нужно трогать (PostGIS и т.д.)
 EXCLUDE_TABLES = [
@@ -93,7 +100,14 @@ EXCLUDE_TABLES = [
 
 
 def include_object(object, name, type_, reflected, compare_to):
-    """Исключаем PostGIS таблицы из миграций"""
+    """Исключаем PostGIS таблицы и чужие схемы из миграций"""
+    # Оставляем только схемы из ALLOWED_SCHEMAS (public/accounting/default)
+    if type_ in ("table", "index", "sequence", "unique_constraint", "foreign_key_constraint"):
+        schema = getattr(object, "schema", None)
+        if schema is None and getattr(object, "table", None) is not None:
+            schema = object.table.schema
+        if schema not in ALLOWED_SCHEMAS:
+            return False
     if type_ == "table" and name in EXCLUDE_TABLES:
         return False
     # Исключаем PostGIS индексы и последовательности
@@ -115,6 +129,7 @@ def run_migrations_offline():
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         include_object=include_object,
+        include_schemas=True,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -131,6 +146,7 @@ def run_migrations_online():
             connection=connection,
             target_metadata=target_metadata,
             include_object=include_object,
+            include_schemas=True,
         )
         with context.begin_transaction():
             context.run_migrations()

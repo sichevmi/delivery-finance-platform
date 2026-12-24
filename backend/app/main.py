@@ -1,5 +1,6 @@
 import logging
 
+from app.modules.accounting.router import router as accounting_router
 from app.modules.analytics.router import router as analytics_router
 from app.modules.billing.router import router as billing_router
 from app.modules.deliveries.router import router as deliveries_router
@@ -30,6 +31,7 @@ app.include_router(deliveries_router, prefix="/api/v1")
 app.include_router(analytics_router, prefix="/api/v1")
 app.include_router(notifications_router, prefix="/api/v1")
 app.include_router(billing_router, prefix="/api/v1")
+app.include_router(accounting_router, prefix="/api/v1")
 
 
 @app.get("/")

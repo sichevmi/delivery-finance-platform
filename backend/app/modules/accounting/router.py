@@ -1,0 +1,213 @@
+"""HTTP-роутер подсистемы «Домашняя бухгалтерия».
+
+Все эндпоинты требуют JWT (``get_current_user``) и работают только с
+данными текущего пользователя. Префикс: ``/api/v1/accounting``.
+"""
+
+import logging
+from datetime import date
+from typing import Optional
+
+from app.core.database import get_db
+from app.modules.accounting import schemas, services
+from app.modules.users.dependencies import get_current_user
+from app.modules.users.models import User
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/accounting", tags=["accounting"])
+
+
+# ============================================================
+# СЧЕТА
+# ============================================================
+
+
+@router.get("/accounts", response_model=list[schemas.AccountOut])
+def get_accounts(
+    includeArchived: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.list_accounts(db, current_user.id, include_archived=includeArchived)
+
+
+@router.post("/accounts", response_model=schemas.AccountOut, status_code=201)
+def create_account(
+    data: schemas.AccountCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.create_account(db, current_user.id, data)
+
+
+@router.patch("/accounts/{account_id}", response_model=schemas.AccountOut)
+def update_account(
+    account_id: int,
+    data: schemas.AccountUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.update_account(db, current_user.id, account_id, data)
+
+
+@router.delete("/accounts/{account_id}", status_code=204)
+def delete_account(
+    account_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    services.delete_account(db, current_user.id, account_id)
+
+
+# ============================================================
+# КАТЕГОРИИ
+# ============================================================
+
+
+@router.get("/categories", response_model=list[schemas.CategoryOut])
+def get_categories(
+    kind: Optional[schemas.Kind] = Query(default=None),
+    includeArchived: bool = Query(False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.list_categories(
+        db, current_user.id, kind=kind, include_archived=includeArchived
+    )
+
+
+@router.post("/categories", response_model=schemas.CategoryOut, status_code=201)
+def create_category(
+    data: schemas.CategoryCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.create_category(db, current_user.id, data)
+
+
+@router.patch("/categories/{category_id}", response_model=schemas.CategoryOut)
+def update_category(
+    category_id: int,
+    data: schemas.CategoryUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.update_category(db, current_user.id, category_id, data)
+
+
+@router.delete("/categories/{category_id}", status_code=204)
+def delete_category(
+    category_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    services.delete_category(db, current_user.id, category_id)
+
+
+# ============================================================
+# ОПЕРАЦИИ
+# ============================================================
+
+
+@router.get("/transactions", response_model=schemas.TransactionListOut)
+def get_transactions(
+    dateFrom: Optional[date] = Query(default=None),
+    dateTo: Optional[date] = Query(default=None),
+    kind: Optional[schemas.Kind] = Query(default=None),
+    categoryId: Optional[int] = Query(default=None),
+    accountId: Optional[int] = Query(default=None),
+    q: Optional[str] = Query(default=None, max_length=200),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.list_transactions(
+        db,
+        current_user.id,
+        date_from=dateFrom,
+        date_to=dateTo,
+        kind=kind,
+        category_id=categoryId,
+        account_id=accountId,
+        q=q,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/transactions", response_model=schemas.TransactionOut, status_code=201)
+def create_transaction(
+    data: schemas.TransactionCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.create_transaction(db, current_user.id, data)
+
+
+@router.get("/transactions/{transaction_id}", response_model=schemas.TransactionOut)
+def get_transaction(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.get_transaction(db, current_user.id, transaction_id)
+
+
+@router.patch("/transactions/{transaction_id}", response_model=schemas.TransactionOut)
+def update_transaction(
+    transaction_id: int,
+    data: schemas.TransactionUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.update_transaction(db, current_user.id, transaction_id, data)
+
+
+@router.delete("/transactions/{transaction_id}", status_code=204)
+def delete_transaction(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    services.delete_transaction(db, current_user.id, transaction_id)
+
+
+# ============================================================
+# ОТЧЁТЫ
+# ============================================================
+
+
+@router.get("/reports/summary", response_model=schemas.ReportSummaryOut)
+def get_report_summary(
+    dateFrom: Optional[date] = Query(default=None),
+    dateTo: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.report_summary(db, current_user.id, date_from=dateFrom, date_to=dateTo)
+
+
+@router.get("/reports/by-category", response_model=schemas.CategoryReportOut)
+def get_report_by_category(
+    kind: schemas.Kind = Query(default="expense"),
+    dateFrom: Optional[date] = Query(default=None),
+    dateTo: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.report_by_category(
+        db, current_user.id, kind=kind, date_from=dateFrom, date_to=dateTo
+    )
+
+
+@router.get("/reports/monthly", response_model=schemas.MonthlyReportOut)
+def get_report_monthly(
+    year: int = Query(..., ge=2000, le=2100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.report_monthly(db, current_user.id, year)
