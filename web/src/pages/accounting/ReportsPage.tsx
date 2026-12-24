@@ -1,8 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import * as api from "../../api/accounting";
 import type { CategoryReport, Kind, MonthlyReport, ReportSummary } from "../../api/accounting";
 import { ApiError } from "../../api/client";
-import { formatMoney, monthStartIso, todayIso } from "../../utils/format";
+import { formatCompact, formatMoney, monthStartIso, todayIso } from "../../utils/format";
+
+// Палитра срезов синхронизирована с CSS-переменными --chart-1..5 (styles.css):
+// в SVG-атрибутах fill var() поддерживается не всеми браузерами, поэтому hex.
+const PIE_COLORS = ["#e76e50", "#2a9d90", "#274754", "#e8c468", "#f4a462", "#94a3b8"];
+const INCOME_COLOR = "#1a9f61"; // --income
+const EXPENSE_COLOR = "#d64545"; // --expense
+const PIE_TOP_ITEMS = 5;
+
+interface PieDatum {
+  name: string;
+  value: number;
+}
 
 export default function ReportsPage() {
   const [dateFrom, setDateFrom] = useState(monthStartIso());
@@ -41,15 +65,27 @@ export default function ReportsPage() {
     void load();
   }, [load]);
 
-  // Масштаб для столбцов помесячного графика
-  const maxMonthly = monthly
-    ? Math.max(
-        1,
-        ...monthly.months.map((point) => Math.max(Number(point.income), Number(point.expense))),
-      )
-    : 1;
+  // Данные для графика по месяцам (Decimal-строки из API → числа)
+  const monthlyData = (monthly?.months ?? []).map((point) => ({
+    label: point.label,
+    income: Number(point.income),
+    expense: Number(point.expense),
+  }));
 
-  const barHeight = (value: string) => `${Math.max(1, (Number(value) / maxMonthly) * 100)}%`;
+  // Данные для круговой диаграммы по категориям: топ-5 + «Прочее»
+  const pieData: PieDatum[] = (() => {
+    const items = byCategory?.items ?? [];
+    if (items.length <= PIE_TOP_ITEMS + 1) {
+      return items.map((item) => ({ name: item.name, value: Number(item.amount) }));
+    }
+    const top = items
+      .slice(0, PIE_TOP_ITEMS)
+      .map((item) => ({ name: item.name, value: Number(item.amount) }));
+    const rest = items
+      .slice(PIE_TOP_ITEMS)
+      .reduce((sum, item) => sum + Number(item.amount), 0);
+    return [...top, { name: "Прочее", value: rest }];
+  })();
 
   return (
     <div>
@@ -118,25 +154,50 @@ export default function ReportsPage() {
         ) : !byCategory || byCategory.items.length === 0 ? (
           <div className="empty">За выбранный период операций нет.</div>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Категория</th>
-                  <th className="num">Сумма</th>
-                  <th className="num">Доля</th>
-                </tr>
-              </thead>
-              <tbody>
-                {byCategory.items.map((item) => (
-                  <tr key={item.categoryId}>
-                    <td>{item.name}</td>
-                    <td className="num">{formatMoney(item.amount)}</td>
-                    <td className="num">{item.share.toFixed(2)}%</td>
+          <div className="report-charts">
+            <div className="pie-box">
+              <ResponsiveContainer width="100%" height={220}>
+                <PieChart>
+                  <Pie
+                    data={pieData}
+                    dataKey="value"
+                    nameKey="name"
+                    innerRadius={52}
+                    outerRadius={84}
+                    paddingAngle={2}
+                  >
+                    {pieData.map((entry, index) => (
+                      <Cell key={entry.name} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                    ))}
+                  </Pie>
+                  <Tooltip
+                    formatter={(value, name) =>
+                      [formatMoney(Number(value)), String(name)] as [string, string]
+                    }
+                  />
+                </PieChart>
+              </ResponsiveContainer>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Категория</th>
+                    <th className="num">Сумма</th>
+                    <th className="num">Доля</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {byCategory.items.map((item) => (
+                    <tr key={item.categoryId}>
+                      <td>{item.name}</td>
+                      <td className="num">{formatMoney(item.amount)}</td>
+                      <td className="num">{item.share.toFixed(2)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -158,22 +219,47 @@ export default function ReportsPage() {
         ) : !monthly ? (
           <div className="empty">Нет данных.</div>
         ) : (
-          <div className="chart">
-            {monthly.months.map((point) => (
-              <div className="chart-col" key={point.month} title={`${point.label}: +${formatMoney(point.income)} / −${formatMoney(point.expense)}`}>
-                <div className="chart-bars">
-                  <div
-                    className="chart-bar chart-bar--income"
-                    style={{ height: barHeight(point.income) }}
-                  />
-                  <div
-                    className="chart-bar chart-bar--expense"
-                    style={{ height: barHeight(point.expense) }}
-                  />
-                </div>
-                <div className="chart-label">{point.label}</div>
-              </div>
-            ))}
+          <div className="chart-box">
+            <ResponsiveContainer width="100%" height={240}>
+              <BarChart data={monthlyData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e6eaf2" />
+                <XAxis
+                  dataKey="label"
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 11, fill: "#6b7488" }}
+                />
+                <YAxis
+                  width={64}
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 11, fill: "#6b7488" }}
+                  tickFormatter={(value) => formatCompact(Number(value))}
+                />
+                <Tooltip
+                  formatter={(value, name) =>
+                    [
+                      formatMoney(Number(value)),
+                      name === "income" ? "Доходы" : "Расходы",
+                    ] as [string, string]
+                  }
+                />
+                <Bar
+                  dataKey="income"
+                  name="income"
+                  fill={INCOME_COLOR}
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={14}
+                />
+                <Bar
+                  dataKey="expense"
+                  name="expense"
+                  fill={EXPENSE_COLOR}
+                  radius={[3, 3, 0, 0]}
+                  maxBarSize={14}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         )}
         {monthly && (

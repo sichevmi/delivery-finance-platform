@@ -28,7 +28,7 @@ endef
 endif
 
 .PHONY: help \
-        dev-up dev-down dev-logs dev-build dev-restart \
+        dev-up dev-down dev-logs dev-build dev-restart db-tunnel \
         migrate migrate-create db-shell \
         test test-cov \
         apk-debug apk-release apk-dev apk-test run-dev run-test \
@@ -50,6 +50,7 @@ help:
 	@echo "  dev-logs          - Show backend logs"
 	@echo "  dev-build         - Rebuild images"
 	@echo "  dev-restart       - Restart backend"
+	@echo "  db-tunnel         - SSH tunnel to test DB (localhost:5433 -> 195.19.20.178:5432)"
 	@echo ""
 	@echo "  migrate           - Apply migrations"
 	@echo "  migrate-create    - Create new migration"
@@ -103,6 +104,16 @@ dev-build:
 dev-restart:
 	@echo "Restarting backend..."
 	cd infrastructure && $(COMPOSE) --env-file .env.dev restart backend
+
+# SSH-туннель к БД тестового стенда (порты БД на стенде снаружи закрыты).
+# Запускать в отдельном терминале перед dev-up/dev-restart.
+# 0.0.0.0:5433 на хосте -> localhost:5438 на 195.19.20.178
+# ВАЖНО: на стенде контейнер delivery_db (delivery_test) опубликован на 5438
+#        (5432 на стенде занят системным postgres хоста).
+# 0.0.0.0, чтобы туннель был доступен из контейнера через host.docker.internal / 172.17.0.1.
+db-tunnel:
+	@echo "SSH tunnel: 0.0.0.0:5433 -> 195.19.20.178:5438 (Ctrl+C to stop)..."
+	ssh -i $(SSH_KEY) -L 0.0.0.0:5433:localhost:5438 $(TEST_HOST) -N
 
 build:
 	@echo "Building local images..."

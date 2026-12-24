@@ -8,6 +8,14 @@
   --primary-hover: #2a52c4;
   --income: #1a9f61;
   --expense: #d64545;
+  /* Палитра графиков (из прототипа Giga Studio / shadcn, HSL → hex).
+     В ReportsPage те же значения продублированы константами, т.к. var()
+     в SVG-атрибутах fill поддерживается не всеми браузерами. */
+  --chart-1: #e76e50;
+  --chart-2: #2a9d90;
+  --chart-3: #274754;
+  --chart-4: #e8c468;
+  --chart-5: #f4a462;
   --radius: 10px;
 }
 
@@ -76,6 +84,9 @@ a {
 }
 
 .nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 6px 12px;
   border-radius: 8px;
   color: var(--muted);
@@ -199,6 +210,12 @@ select {
   font-size: 12px;
 }
 
+.btn--with-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .alert {
   padding: 8px 12px;
   border-radius: 8px;
@@ -312,52 +329,7 @@ th {
   align-items: end;
 }
 
-/* ---------- Chart (CSS bars) ---------- */
-
-.chart {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  height: 180px;
-  padding-top: 8px;
-}
-
-.chart-col {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  height: 100%;
-  justify-content: flex-end;
-  min-width: 0;
-}
-
-.chart-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 140px;
-}
-
-.chart-bar {
-  width: 10px;
-  border-radius: 3px 3px 0 0;
-  min-height: 2px;
-}
-
-.chart-bar--income {
-  background: var(--income);
-}
-
-.chart-bar--expense {
-  background: var(--expense);
-}
-
-.chart-label {
-  font-size: 11px;
-  color: var(--muted);
-}
+/* ---------- Chart legend ---------- */
 
 .chart-legend {
   display: flex;
@@ -373,6 +345,29 @@ th {
   height: 10px;
   border-radius: 2px;
   margin-right: 4px;
+}
+
+/* ---------- Recharts ---------- */
+
+.chart-box {
+  width: 100%;
+  min-width: 0;
+}
+
+.report-charts {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.pie-box {
+  width: 100%;
+  min-width: 0;
+}
+
+.recharts-wrapper text {
+  font-family: inherit;
 }
 
 .kind-badge {
@@ -428,6 +423,9 @@ th {
   }
   .app-main {
     padding: 16px;
+  }
+  .report-charts {
+    grid-template-columns: 1fr;
   }
 }
 

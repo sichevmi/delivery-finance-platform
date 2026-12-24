@@ -18,10 +18,16 @@ services:
       context: ../backend
     container_name: delivery_backend
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      # Значение задаётся в .env.dev через BACKEND_DATABASE_URL
+      # (по умолчанию — локальная БД: postgresql://postgres:postgres@db:5432/delivery;
+      #  для delivery_test через SSH-туннель — host.docker.internal:5433)
+      DATABASE_URL: ${BACKEND_DATABASE_URL}
       SECRET_KEY: ${SECRET_KEY}
       REFRESH_SECRET_KEY: ${REFRESH_SECRET_KEY}
-      RUN_MIGRATIONS: "true"
+      RUN_MIGRATIONS: "${RUN_MIGRATIONS:-true}"
+    extra_hosts:
+      # Позволяет контейнеру обращаться к localhost хост-машины (SSH-туннель на 5433)
+      - "host.docker.internal:host-gateway"
     ports:
       - "${BACKEND_PORT}:8000"
     depends_on:
