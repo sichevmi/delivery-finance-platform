@@ -1,30 +1,132 @@
+import {
+  type LucideIcon,
+  Plus,
+  RefreshCw,
+  Scale,
+  Trash2,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 import * as api from "../../api/accounting";
 import type { Category, Kind, TransactionList } from "../../api/accounting";
 import { ApiError } from "../../api/client";
-import { formatMoney, nowLocalInput } from "../../utils/format";
+import { CategoryIcon } from "../../components/CategoryIcon";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
+import { formatDayMonth, formatMoney, nowLocalInput } from "../../utils/format";
 
 const PAGE_SIZE = 100;
+/** Значение «Все» для Radix Select (пустая строка зарезервирована под placeholder). */
+const ALL = "all";
 
 interface Filters {
   dateFrom: string;
   dateTo: string;
-  kind: Kind | "";
-  categoryId: string;
-  accountId: string;
+  kind: Kind | typeof ALL;
+  categoryId: string; // ALL | String(id)
+  accountId: string; // ALL | String(id)
   q: string;
 }
 
 const EMPTY_FILTERS: Filters = {
   dateFrom: "",
   dateTo: "",
-  kind: "",
-  categoryId: "",
-  accountId: "",
+  kind: ALL,
+  categoryId: ALL,
+  accountId: ALL,
   q: "",
 };
+
+/** «2026-12-25T14:30:00» → «25 декабря, 14:30». */
+function formatOccurredAt(iso: string): string {
+  const [datePart, timePart] = iso.split("T");
+  const day = formatDayMonth(datePart);
+  const time = timePart ? timePart.slice(0, 5) : "";
+  return time ? `${day}, ${time}` : day;
+}
+
+function hasActiveFilters(filters: Filters): boolean {
+  return (
+    filters.dateFrom !== "" ||
+    filters.dateTo !== "" ||
+    filters.kind !== ALL ||
+    filters.categoryId !== ALL ||
+    filters.accountId !== ALL ||
+    filters.q.trim() !== ""
+  );
+}
+
+interface StatCardProps {
+  label: string;
+  value: string;
+  hint: string;
+  Icon: LucideIcon;
+  tone?: "income" | "expense";
+}
+
+function StatCard({ label, value, hint, Icon, tone }: StatCardProps) {
+  return (
+    <Card>
+      <CardContent className="flex items-start justify-between gap-3 p-5">
+        <div className="min-w-0 space-y-1">
+          <div className="text-sm text-muted-foreground">{label}</div>
+          <div
+            className={cn(
+              "truncate text-2xl font-semibold tabular-nums tracking-tight",
+              tone === "income" && "text-income",
+              tone === "expense" && "text-expense",
+            )}
+          >
+            {value}
+          </div>
+          <div className="text-xs text-muted-foreground">{hint}</div>
+        </div>
+        <span
+          className={cn(
+            "flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
+            tone === "income" && "bg-income/10 text-income",
+            tone === "expense" && "bg-expense/10 text-expense",
+          )}
+          aria-hidden="true"
+        >
+          <Icon size={20} />
+        </span>
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function TransactionsPage() {
   const [accounts, setAccounts] = useState<api.Account[]>([]);
@@ -36,13 +138,16 @@ export default function TransactionsPage() {
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
+  const [formOpen, setFormOpen] = useState(false);
   const [formKind, setFormKind] = useState<Kind>("expense");
   const [formCategoryId, setFormCategoryId] = useState("");
   const [formAccountId, setFormAccountId] = useState("");
   const [formAmount, setFormAmount] = useState("");
   const [formOccurredAt, setFormOccurredAt] = useState(() => nowLocalInput());
   const [formComment, setFormComment] = useState("");
+  const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   // Справочники: счета и категории (GET /categories лениво создаёт дефолтные)
@@ -97,9 +202,9 @@ export default function TransactionsPage() {
     (): api.TransactionFilters => ({
       dateFrom: filters.dateFrom || undefined,
       dateTo: filters.dateTo || undefined,
-      kind: filters.kind || undefined,
-      categoryId: filters.categoryId ? Number(filters.categoryId) : undefined,
-      accountId: filters.accountId ? Number(filters.accountId) : undefined,
+      kind: filters.kind === ALL ? undefined : filters.kind,
+      categoryId: filters.categoryId === ALL ? undefined : Number(filters.categoryId),
+      accountId: filters.accountId === ALL ? undefined : Number(filters.accountId),
       q: filters.q.trim() || undefined,
     }),
     [filters],
@@ -139,20 +244,25 @@ export default function TransactionsPage() {
     }
   };
 
+  const handleFormOpenChange = (next: boolean) => {
+    setFormOpen(next);
+    if (!next) setFormError(null);
+  };
+
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
-    setError(null);
+    setFormError(null);
     const amount = Number(formAmount.replace(",", "."));
     if (!formAccountId) {
-      setError("Сначала создайте счёт");
+      setFormError("Сначала создайте счёт");
       return;
     }
     if (!formCategoryId) {
-      setError("Выберите категорию");
+      setFormError("Выберите категорию");
       return;
     }
     if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Сумма должна быть больше нуля");
+      setFormError("Сумма должна быть больше нуля");
       return;
     }
     setSaving(true);
@@ -168,9 +278,11 @@ export default function TransactionsPage() {
       setFormAmount("");
       setFormComment("");
       setFormOccurredAt(nowLocalInput());
+      setFormOpen(false);
+      toast.success("Операция добавлена");
       await loadTransactions();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось сохранить операцию");
+      setFormError(err instanceof ApiError ? err.message : "Не удалось сохранить операцию");
     } finally {
       setSaving(false);
     }
@@ -178,278 +290,432 @@ export default function TransactionsPage() {
 
   const handleDelete = async (id: number) => {
     if (!window.confirm("Удалить операцию?")) return;
+    setDeletingId(id);
     setError(null);
     try {
       await api.deleteTransaction(id);
+      toast.success("Операция удалена");
       await loadTransactions();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось удалить операцию");
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const setFilter = (patch: Partial<Filters>) => setFilters((prev) => ({ ...prev, ...patch }));
 
   return (
-    <div>
-      <div className="page-head">
-        <h1>Операции</h1>
-        <button type="button" className="btn" onClick={() => void loadTransactions()}>
-          Обновить
-        </button>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="m-0 text-2xl font-semibold tracking-tight">Операции</h1>
+          <p className="m-0 text-sm text-muted-foreground">
+            Доходы и расходы по счетам и категориям
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={loading}
+            onClick={() => void loadTransactions()}
+          >
+            <RefreshCw className={cn(loading && "animate-spin")} />
+            Обновить
+          </Button>
+          <Button
+            type="button"
+            disabled={refsLoaded && accounts.length === 0}
+            onClick={() => setFormOpen(true)}
+          >
+            <Plus />
+            Добавить операцию
+          </Button>
+        </div>
       </div>
 
       {refsLoaded && accounts.length === 0 && (
-        <div className="alert alert--info">
+        <div className="rounded-lg border border-dashed px-4 py-3 text-sm text-muted-foreground">
           Чтобы добавить операцию, сначала создайте счёт на странице{" "}
-          <Link to="/accounting/accounts">Счета</Link>.
+          <Link to="/accounting/accounts" className="font-medium underline underline-offset-4">
+            Счета
+          </Link>
+          .
         </div>
       )}
 
-      <form className="card form-grid" onSubmit={handleCreate}>
-        <label className="field">
-          <span>Тип</span>
-          <select value={formKind} onChange={(e) => setFormKind(e.target.value as Kind)}>
-            <option value="expense">Расход</option>
-            <option value="income">Доход</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>Категория</span>
-          <select
-            value={formCategoryId}
-            onChange={(e) => setFormCategoryId(e.target.value)}
-            disabled={formCategories.length === 0}
-          >
-            {formCategories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.icon ? `${category.icon} ` : ""}
-                {category.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>Счёт</span>
-          <select
-            value={formAccountId}
-            onChange={(e) => setFormAccountId(e.target.value)}
-            disabled={accounts.length === 0}
-          >
-            {accounts.length === 0 && <option value="">Нет счетов</option>}
-            {accounts.map((account) => (
-              <option key={account.id} value={account.id}>
-                {account.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field">
-          <span>Сумма</span>
-          <input
-            required
-            type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.00"
-            value={formAmount}
-            onChange={(e) => setFormAmount(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>Дата и время</span>
-          <input
-            required
-            type="datetime-local"
-            value={formOccurredAt}
-            onChange={(e) => setFormOccurredAt(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span>Комментарий</span>
-          <input
-            maxLength={500}
-            placeholder="Необязательно"
-            value={formComment}
-            onChange={(e) => setFormComment(e.target.value)}
-          />
-        </label>
-        <button
-          type="submit"
-          className="btn btn--primary"
-          disabled={saving || accounts.length === 0}
+      <Card>
+        <CardContent className="space-y-4 p-5">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+            <div className="space-y-1.5">
+              <Label htmlFor="filter-date-from" className="text-xs font-normal text-muted-foreground">
+                С даты
+              </Label>
+              <Input
+                id="filter-date-from"
+                type="date"
+                value={filters.dateFrom}
+                onChange={(e) => setFilter({ dateFrom: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="filter-date-to" className="text-xs font-normal text-muted-foreground">
+                По дату
+              </Label>
+              <Input
+                id="filter-date-to"
+                type="date"
+                value={filters.dateTo}
+                onChange={(e) => setFilter({ dateTo: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-normal text-muted-foreground">Тип</Label>
+              <Select
+                value={filters.kind}
+                onValueChange={(value) => setFilter({ kind: value as Kind | typeof ALL })}
+              >
+                <SelectTrigger aria-label="Тип">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>Все</SelectItem>
+                  <SelectItem value="income">Доходы</SelectItem>
+                  <SelectItem value="expense">Расходы</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-normal text-muted-foreground">Категория</Label>
+              <Select
+                value={filters.categoryId}
+                onValueChange={(value) => setFilter({ categoryId: value })}
+              >
+                <SelectTrigger aria-label="Категория">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>Все</SelectItem>
+                  {categories.map((category) => (
+                    <SelectItem key={category.id} value={String(category.id)}>
+                      <span className="flex items-center gap-2">
+                        <CategoryIcon
+                          icon={category.icon}
+                          color={category.color}
+                          kind={category.kind}
+                          size="sm"
+                        />
+                        {category.name}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs font-normal text-muted-foreground">Счёт</Label>
+              <Select
+                value={filters.accountId}
+                onValueChange={(value) => setFilter({ accountId: value })}
+              >
+                <SelectTrigger aria-label="Счёт">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>Все</SelectItem>
+                  {accounts.map((account) => (
+                    <SelectItem key={account.id} value={String(account.id)}>
+                      {account.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="filter-q" className="text-xs font-normal text-muted-foreground">
+                Поиск по комментарию
+              </Label>
+              <Input
+                id="filter-q"
+                placeholder="например, продукты"
+                value={filters.q}
+                onChange={(e) => setFilter({ q: e.target.value })}
+              />
+            </div>
+          </div>
+          {hasActiveFilters(filters) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setFilters(EMPTY_FILTERS)}
+            >
+              Сбросить фильтры
+            </Button>
+          )}
+        </CardContent>
+      </Card>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
         >
-          {saving ? "Сохраняем…" : "Добавить"}
-        </button>
-      </form>
-
-      <div className="card">
-        <h2>Фильтры</h2>
-        <div className="filters">
-          <label className="field">
-            <span>С даты</span>
-            <input
-              type="date"
-              value={filters.dateFrom}
-              onChange={(e) => setFilter({ dateFrom: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>По дату</span>
-            <input
-              type="date"
-              value={filters.dateTo}
-              onChange={(e) => setFilter({ dateTo: e.target.value })}
-            />
-          </label>
-          <label className="field">
-            <span>Тип</span>
-            <select
-              value={filters.kind}
-              onChange={(e) => setFilter({ kind: e.target.value as Kind | "" })}
-            >
-              <option value="">Все</option>
-              <option value="income">Доходы</option>
-              <option value="expense">Расходы</option>
-            </select>
-          </label>
-          <label className="field">
-            <span>Категория</span>
-            <select
-              value={filters.categoryId}
-              onChange={(e) => setFilter({ categoryId: e.target.value })}
-            >
-              <option value="">Все</option>
-              {categories.map((category) => (
-                <option key={category.id} value={category.id}>
-                  {category.icon ? `${category.icon} ` : ""}
-                  {category.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Счёт</span>
-            <select
-              value={filters.accountId}
-              onChange={(e) => setFilter({ accountId: e.target.value })}
-            >
-              <option value="">Все</option>
-              {accounts.map((account) => (
-                <option key={account.id} value={account.id}>
-                  {account.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span>Поиск по комментарию</span>
-            <input
-              placeholder="например, продукты"
-              value={filters.q}
-              onChange={(e) => setFilter({ q: e.target.value })}
-            />
-          </label>
-          <button type="button" className="btn" onClick={() => setFilters(EMPTY_FILTERS)}>
-            Сбросить
-          </button>
+          {error}
         </div>
-      </div>
-
-      {error && <div className="alert alert--error">{error}</div>}
+      )}
 
       {data && (
-        <div className="tiles">
-          <div className="tile">
-            <div className="tile-title">Доходы за период</div>
-            <div className="tile-value amount-income">+{formatMoney(data.sumIncome)}</div>
-          </div>
-          <div className="tile">
-            <div className="tile-title">Расходы за период</div>
-            <div className="tile-value amount-expense">−{formatMoney(data.sumExpense)}</div>
-          </div>
-          <div className="tile">
-            <div className="tile-title">Итого</div>
-            <div className="tile-value">
-              {formatMoney(Number(data.sumIncome) - Number(data.sumExpense))}
-            </div>
-          </div>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <StatCard
+            label="Доходы за период"
+            value={`+${formatMoney(data.sumIncome)} ₽`}
+            hint="По текущим фильтрам"
+            Icon={TrendingUp}
+            tone="income"
+          />
+          <StatCard
+            label="Расходы за период"
+            value={`−${formatMoney(data.sumExpense)} ₽`}
+            hint="По текущим фильтрам"
+            Icon={TrendingDown}
+            tone="expense"
+          />
+          <StatCard
+            label="Итого"
+            value={`${formatMoney(Number(data.sumIncome) - Number(data.sumExpense))} ₽`}
+            hint="Доходы минус расходы"
+            Icon={Scale}
+          />
         </div>
       )}
 
-      <div className="card table-wrap">
-        {loading ? (
-          <div className="empty">Загрузка…</div>
-        ) : !data || data.items.length === 0 ? (
-          <div className="empty">Операций нет.</div>
-        ) : (
-          <>
-            <table>
-              <thead>
-                <tr>
-                  <th>Дата</th>
-                  <th>Тип</th>
-                  <th>Категория</th>
-                  <th>Счёт</th>
-                  <th className="num">Сумма</th>
-                  <th>Комментарий</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {data.items.map((transaction) => {
-                  const category = categoryMap.get(transaction.categoryId);
-                  const account = accountMap.get(transaction.accountId);
-                  const isIncome = transaction.kind === "income";
-                  return (
-                    <tr key={transaction.id}>
-                      <td>{transaction.occurredAt.replace("T", " ").slice(0, 16)}</td>
-                      <td>
-                        <span className={`kind-badge kind-badge--${transaction.kind}`}>
-                          {isIncome ? "Доход" : "Расход"}
-                        </span>
-                      </td>
-                      <td>
-                        {category?.icon ? `${category.icon} ` : ""}
-                        {category?.name ?? `#${transaction.categoryId}`}
-                      </td>
-                      <td>{account?.name ?? `#${transaction.accountId}`}</td>
-                      <td className={`num ${isIncome ? "amount-income" : "amount-expense"}`}>
-                        {isIncome ? "+" : "−"}
-                        {formatMoney(transaction.amount)}
-                      </td>
-                      <td className="comment-cell">{transaction.comment || "—"}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn--small btn--danger"
-                          onClick={() => handleDelete(transaction.id)}
-                        >
-                          Удалить
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            <div className="table-footer">
-              <span className="muted">
-                Показано {data.items.length} из {data.total}
-              </span>
-              {data.items.length < data.total && (
-                <button
-                  type="button"
-                  className="btn btn--small"
-                  disabled={loadingMore}
-                  onClick={() => void handleLoadMore()}
-                >
-                  {loadingMore ? "Загружаем…" : "Показать ещё"}
-                </button>
-              )}
+      <Card>
+        <CardContent className="p-0">
+          {loading ? (
+            <div className="space-y-2 p-5">
+              {Array.from({ length: 6 }, (_, index) => (
+                <Skeleton key={index} className="h-10 w-full" />
+              ))}
             </div>
-          </>
-        )}
-      </div>
+          ) : !data || data.items.length === 0 ? (
+            <div className="m-5 flex h-[200px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+              Операций нет.
+            </div>
+          ) : (
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Категория</TableHead>
+                    <TableHead>Счёт</TableHead>
+                    <TableHead>Дата</TableHead>
+                    <TableHead className="text-right">Сумма</TableHead>
+                    <TableHead className="w-12" />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {data.items.map((transaction) => {
+                    const category = categoryMap.get(transaction.categoryId);
+                    const account = accountMap.get(transaction.accountId);
+                    const isIncome = transaction.kind === "income";
+                    return (
+                      <TableRow
+                        key={transaction.id}
+                        className={deletingId === transaction.id ? "opacity-50" : undefined}
+                      >
+                        <TableCell className="whitespace-nowrap">
+                          <div className="flex items-center gap-3">
+                            <CategoryIcon
+                              icon={category?.icon}
+                              color={category?.color}
+                              kind={transaction.kind}
+                              size="sm"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-medium">
+                                {category?.name ?? `#${transaction.categoryId}`}
+                              </div>
+                              {transaction.comment && (
+                                <div className="text-xs text-muted-foreground">
+                                  {transaction.comment}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-muted-foreground">
+                          {account?.name ?? `#${transaction.accountId}`}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap text-muted-foreground">
+                          {formatOccurredAt(transaction.occurredAt)}
+                        </TableCell>
+                        <TableCell
+                          className={cn(
+                            "whitespace-nowrap text-right font-medium tabular-nums",
+                            isIncome ? "text-income" : "text-expense",
+                          )}
+                        >
+                          {isIncome ? "+" : "−"}
+                          {formatMoney(transaction.amount)} ₽
+                        </TableCell>
+                        <TableCell className="w-12 text-right">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="text-muted-foreground hover:text-destructive"
+                            title="Удалить операцию"
+                            aria-label="Удалить операцию"
+                            disabled={deletingId === transaction.id}
+                            onClick={() => void handleDelete(transaction.id)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+              <div className="flex items-center justify-between gap-3 border-t px-4 py-3">
+                <span className="text-sm text-muted-foreground">
+                  Показано {data.items.length} из {data.total}
+                </span>
+                {data.items.length < data.total && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingMore}
+                    onClick={() => void handleLoadMore()}
+                  >
+                    {loadingMore ? "Загружаем…" : "Показать ещё"}
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Dialog open={formOpen} onOpenChange={handleFormOpenChange}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Новая операция</DialogTitle>
+            <DialogDescription>Доход или расход по счёту и категории</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreate} className="space-y-4">
+            <Tabs value={formKind} onValueChange={(value) => setFormKind(value as Kind)}>
+              <TabsList className="grid w-full grid-cols-2">
+                <TabsTrigger value="expense">Расход</TabsTrigger>
+                <TabsTrigger value="income">Доход</TabsTrigger>
+              </TabsList>
+            </Tabs>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="tx-category">Категория</Label>
+              <Select
+                value={formCategoryId}
+                onValueChange={setFormCategoryId}
+                disabled={formCategories.length === 0}
+              >
+                <SelectTrigger id="tx-category">
+                  <SelectValue placeholder="Выберите категорию" />
+                </SelectTrigger>
+                <SelectContent>
+                  {formCategories.map((category) => (
+                    <SelectItem key={category.id} value={String(category.id)}>
+                      <span className="flex items-center gap-2">
+                        <CategoryIcon
+                          icon={category.icon}
+                          color={category.color}
+                          kind={category.kind}
+                          size="sm"
+                        />
+                        {category.name}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="tx-account">Счёт</Label>
+                <Select
+                  value={formAccountId}
+                  onValueChange={setFormAccountId}
+                  disabled={accounts.length === 0}
+                >
+                  <SelectTrigger id="tx-account">
+                    <SelectValue placeholder="Нет счетов" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {accounts.map((account) => (
+                      <SelectItem key={account.id} value={String(account.id)}>
+                        {account.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="tx-amount">Сумма, ₽</Label>
+                <Input
+                  id="tx-amount"
+                  required
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="0.00"
+                  value={formAmount}
+                  onChange={(e) => setFormAmount(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="tx-occurred">Дата и время</Label>
+              <Input
+                id="tx-occurred"
+                required
+                type="datetime-local"
+                value={formOccurredAt}
+                onChange={(e) => setFormOccurredAt(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="tx-comment">Комментарий</Label>
+              <Input
+                id="tx-comment"
+                maxLength={500}
+                placeholder="Необязательно"
+                value={formComment}
+                onChange={(e) => setFormComment(e.target.value)}
+              />
+            </div>
+
+            {formError && (
+              <p role="alert" className="m-0 text-sm text-destructive">
+                {formError}
+              </p>
+            )}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={saving || accounts.length === 0}>
+                {saving ? "Сохраняем…" : "Добавить"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

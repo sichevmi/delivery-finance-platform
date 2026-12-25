@@ -120,6 +120,17 @@ export interface MonthlyReport {
   months: MonthlyPoint[];
 }
 
+export interface DailyPoint {
+  date: string; // YYYY-MM-DD (UTC)
+  amount: string;
+}
+
+export interface DailyReport {
+  kind: Kind;
+  total: string;
+  items: DailyPoint[];
+}
+
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -226,4 +237,12 @@ export function getReportByCategory(
 
 export function getReportMonthly(year: number): Promise<MonthlyReport> {
   return apiFetch<MonthlyReport>(`/accounting/reports/monthly${buildQuery({ year })}`);
+}
+
+export function getReportDaily(
+  kind: Kind,
+  dateFrom?: string,
+  dateTo?: string,
+): Promise<DailyReport> {
+  return apiFetch<DailyReport>(`/accounting/reports/daily${buildQuery({ kind, dateFrom, dateTo })}`);
 }

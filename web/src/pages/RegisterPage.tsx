@@ -1,6 +1,11 @@
+import { Landmark } from "lucide-react";
 import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ApiError } from "../api/client";
 import { useAuth } from "../store/auth";
 
@@ -15,7 +20,7 @@ export default function RegisterPage() {
   const [submitting, setSubmitting] = useState(false);
 
   if (isAuthenticated) {
-    return <Navigate to="/accounting/transactions" replace />;
+    return <Navigate to="/accounting/dashboard" replace />;
   }
 
   const handleSubmit = async (event: FormEvent) => {
@@ -32,7 +37,7 @@ export default function RegisterPage() {
     setSubmitting(true);
     try {
       await register(email.trim(), password);
-      navigate("/accounting/transactions", { replace: true });
+      navigate("/accounting/dashboard", { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось зарегистрироваться");
     } finally {
@@ -41,53 +46,72 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="auth-page">
-      <form className="card auth-card" onSubmit={handleSubmit}>
-        <h1>Регистрация</h1>
-        <p className="muted">Один аккаунт для доставки и бухгалтерии</p>
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <form className="w-full max-w-sm" onSubmit={handleSubmit}>
+        <Card>
+          <CardHeader className="items-center text-center">
+            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+              <Landmark className="h-5 w-5" />
+            </div>
+            <CardTitle className="text-xl">Регистрация</CardTitle>
+            <CardDescription>Один аккаунт для доставки и бухгалтерии</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="email">Email</Label>
+              <Input
+                id="email"
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="you@example.com"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
 
-        <label className="field">
-          <span>Email</span>
-          <input
-            type="email"
-            required
-            autoComplete="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </label>
+            <div className="space-y-1.5">
+              <Label htmlFor="password">Пароль</Label>
+              <Input
+                id="password"
+                type="password"
+                required
+                autoComplete="new-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
 
-        <label className="field">
-          <span>Пароль</span>
-          <input
-            type="password"
-            required
-            autoComplete="new-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-        </label>
+            <div className="space-y-1.5">
+              <Label htmlFor="confirm">Повторите пароль</Label>
+              <Input
+                id="confirm"
+                type="password"
+                required
+                autoComplete="new-password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+              />
+            </div>
 
-        <label className="field">
-          <span>Повторите пароль</span>
-          <input
-            type="password"
-            required
-            autoComplete="new-password"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-          />
-        </label>
+            {error && (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {error}
+              </div>
+            )}
 
-        {error && <div className="alert alert--error">{error}</div>}
+            <Button type="submit" className="w-full" disabled={submitting}>
+              {submitting ? "Создаём…" : "Создать аккаунт"}
+            </Button>
 
-        <button type="submit" className="btn btn--primary" disabled={submitting}>
-          {submitting ? "Создаём…" : "Создать аккаунт"}
-        </button>
-
-        <p className="muted">
-          Уже есть аккаунт? <Link to="/login">Войти</Link>
-        </p>
+            <p className="text-center text-sm text-muted-foreground">
+              Уже есть аккаунт?{" "}
+              <Link to="/login" className="font-medium text-foreground underline underline-offset-4">
+                Войти
+              </Link>
+            </p>
+          </CardContent>
+        </Card>
       </form>
     </div>
   );

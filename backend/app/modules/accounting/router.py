@@ -211,3 +211,14 @@ def get_report_monthly(
     current_user: User = Depends(get_current_user),
 ):
     return services.report_monthly(db, current_user.id, year)
+
+
+@router.get("/reports/daily", response_model=schemas.DailyReportOut)
+def get_report_daily(
+    kind: schemas.Kind = Query(default="expense"),
+    dateFrom: Optional[date] = Query(default=None),
+    dateTo: Optional[date] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.report_daily(db, current_user.id, kind=kind, date_from=dateFrom, date_to=dateTo)

@@ -57,6 +57,7 @@ def test_accounting_requires_auth(client):
     assert client.get(f"{BASE}/categories").status_code in (401, 403)
     assert client.get(f"{BASE}/transactions").status_code in (401, 403)
     assert client.get(f"{BASE}/reports/summary").status_code in (401, 403)
+    assert client.get(f"{BASE}/reports/daily").status_code in (401, 403)
 
 
 # ============================================================
@@ -72,6 +73,17 @@ def test_default_categories_created_lazily(client, auth_headers):
     assert len(expense) == 6
     assert all(c["isArchived"] is False for c in categories)
     assert {"Зарплата", "Продукты"} <= {c["name"] for c in categories}
+
+    # Иконки — ключи lucide (kebab-case, не эмодзи), цвет из палитры задан
+    for category in categories:
+        assert category["icon"] is not None
+        assert category["icon"].isascii(), category["icon"]
+        assert "-" in category["icon"] or category["icon"].isalpha(), category["icon"]
+        assert category["color"] is not None and category["color"].startswith("#")
+    by_name = {c["name"]: c for c in categories}
+    assert by_name["Продукты"]["icon"] == "shopping-cart"
+    assert by_name["Продукты"]["color"] == "#f97316"
+    assert by_name["Зарплата"]["icon"] == "briefcase"
 
     # Повторный вызов не дублирует категории
     assert len(_get_categories(client, auth_headers)) == len(categories)
@@ -579,6 +591,69 @@ def test_report_monthly(client, auth_headers):
         f"{BASE}/reports/monthly", params={"year": 2025}, headers=auth_headers
     ).json()
     assert all(_d(m["balance"]) == Decimal("0.00") for m in other["months"])
+
+
+def test_report_daily(client, auth_headers):
+    _seed_report_data(client, auth_headers)
+
+    # По умолчанию — расходы, все дни по возрастанию даты
+    response = client.get(f"{BASE}/reports/daily", headers=auth_headers)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["kind"] == "expense"
+    assert _d(data["total"]) == Decimal("500.00")
+    assert [(p["date"], _d(p["amount"])) for p in data["items"]] == [
+        ("2026-01-20", Decimal("300.00")),
+        ("2026-03-05", Decimal("200.00")),
+    ]
+
+    # За период — только январь
+    january = client.get(
+        f"{BASE}/reports/daily",
+        params={"dateFrom": "2026-01-01", "dateTo": "2026-01-31"},
+        headers=auth_headers,
+    ).json()
+    assert _d(january["total"]) == Decimal("300.00")
+    assert [p["date"] for p in january["items"]] == ["2026-01-20"]
+
+    # Статистика по доходам
+    income = client.get(
+        f"{BASE}/reports/daily", params={"kind": "income"}, headers=auth_headers
+    ).json()
+    assert income["kind"] == "income"
+    assert _d(income["total"]) == Decimal("1000.00")
+    assert [(p["date"], _d(p["amount"])) for p in income["items"]] == [
+        ("2026-01-15", Decimal("1000.00"))
+    ]
+
+
+def test_report_daily_sums_same_day(client, auth_headers):
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    _create_transaction(
+        client, auth_headers, account["id"], category["id"], "100.00", "2026-02-10T09:00:00"
+    )
+    _create_transaction(
+        client, auth_headers, account["id"], category["id"], "50.50", "2026-02-10T18:30:00"
+    )
+    _create_transaction(
+        client, auth_headers, account["id"], category["id"], "20.00", "2026-02-11T08:00:00"
+    )
+
+    data = client.get(f"{BASE}/reports/daily", headers=auth_headers).json()
+    assert _d(data["total"]) == Decimal("170.50")
+    assert [(p["date"], _d(p["amount"])) for p in data["items"]] == [
+        ("2026-02-10", Decimal("150.50")),
+        ("2026-02-11", Decimal("20.00")),
+    ]
+
+
+def test_report_daily_isolation(client, auth_headers, second_user_headers):
+    _seed_report_data(client, auth_headers)
+
+    data = client.get(f"{BASE}/reports/daily", headers=second_user_headers).json()
+    assert data["items"] == []
+    assert _d(data["total"]) == Decimal("0.00")
 
 
 # ============================================================

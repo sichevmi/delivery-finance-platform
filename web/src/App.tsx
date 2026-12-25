@@ -2,6 +2,7 @@ import { Suspense, lazy } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import RequireAuth from "./components/RequireAuth";
+import { Toaster } from "@/components/ui/sonner";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import AccountsPage from "./pages/accounting/AccountsPage";
@@ -9,9 +10,19 @@ import CategoriesPage from "./pages/accounting/CategoriesPage";
 import TransactionsPage from "./pages/accounting/TransactionsPage";
 import { AuthProvider } from "./store/auth";
 
-// Страница отчётов — единственное место, где используется recharts (~400 kB),
-// поэтому грузим её отдельным чанком только при переходе на /accounting/reports.
+// Дашборд и отчёты используют recharts (~400 kB), поэтому грузим их
+// отдельными чанками: основной бандл остаётся лёгким.
+const DashboardPage = lazy(() => import("./pages/accounting/DashboardPage"));
 const ReportsPage = lazy(() => import("./pages/accounting/ReportsPage"));
+
+/** Заглушка на время загрузки ленивого чанка (recharts-страницы). */
+function PageLoader() {
+  return (
+    <div className="flex min-h-[240px] items-center justify-center text-sm text-muted-foreground">
+      Загрузка…
+    </div>
+  );
+}
 
 /**
  * Маршруты приложения.
@@ -29,12 +40,20 @@ export default function App() {
 
           <Route element={<RequireAuth />}>
             <Route element={<Layout />}>
-              <Route path="/accounting" element={<Navigate to="/accounting/transactions" replace />} />
+              <Route path="/accounting" element={<Navigate to="/accounting/dashboard" replace />} />
+              <Route
+                path="/accounting/dashboard"
+                element={
+                  <Suspense fallback={<PageLoader />}>
+                    <DashboardPage />
+                  </Suspense>
+                }
+              />
               <Route path="/accounting/transactions" element={<TransactionsPage />} />
               <Route
                 path="/accounting/reports"
                 element={
-                  <Suspense fallback={<div className="empty">Загрузка…</div>}>
+                  <Suspense fallback={<PageLoader />}>
                     <ReportsPage />
                   </Suspense>
                 }
@@ -44,9 +63,10 @@ export default function App() {
             </Route>
           </Route>
 
-          <Route path="/" element={<Navigate to="/accounting/transactions" replace />} />
-          <Route path="*" element={<Navigate to="/accounting/transactions" replace />} />
+          <Route path="/" element={<Navigate to="/accounting/dashboard" replace />} />
+          <Route path="*" element={<Navigate to="/accounting/dashboard" replace />} />
         </Routes>
+        <Toaster position="top-right" />
       </BrowserRouter>
     </AuthProvider>
   );

@@ -176,3 +176,14 @@ class MonthlyPoint(AccountingBase):
 class MonthlyReportOut(AccountingBase):
     year: int
     months: list[MonthlyPoint]
+
+
+class DailyPoint(AccountingBase):
+    date: str  # YYYY-MM-DD (UTC)
+    amount: Decimal
+
+
+class DailyReportOut(AccountingBase):
+    kind: str
+    total: Decimal
+    items: list[DailyPoint]

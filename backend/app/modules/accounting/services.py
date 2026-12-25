@@ -21,20 +21,35 @@ ZERO = Decimal("0.00")
 
 MONTH_SHORT = ["Янв", "Фев", "Мар", "Апр", "Май", "Июн", "Июл", "Авг", "Сен", "Окт", "Ноя", "Дек"]
 
+# Иконки категорий — ключи lucide-react (kebab-case): фронтенд маппит ключ
+# на компонент иконки и заливает цветом из ``color``. Раньше хранились эмодзи,
+# миграция b2c3d4e5f6a7 переводит старые данные в ключи.
+CATEGORY_COLORS = [
+    "#ef4444",
+    "#f97316",
+    "#eab308",
+    "#22c55e",
+    "#14b8a6",
+    "#3b82f6",
+    "#6366f1",
+    "#a855f7",
+    "#ec4899",
+]
+
 DEFAULT_INCOME_CATEGORIES = [
-    ("Зарплата", "💼"),
-    ("Фриланс", "💻"),
-    ("Подарки", "🎁"),
-    ("Прочие доходы", "➕"),
+    ("Зарплата", "briefcase", "#22c55e"),
+    ("Фриланс", "laptop", "#3b82f6"),
+    ("Подарки", "gift", "#ec4899"),
+    ("Прочие доходы", "circle-plus", "#14b8a6"),
 ]
 
 DEFAULT_EXPENSE_CATEGORIES = [
-    ("Продукты", "🛒"),
-    ("Транспорт", "🚌"),
-    ("Жильё", "🏠"),
-    ("Здоровье", "💊"),
-    ("Развлечения", "🎮"),
-    ("Прочие расходы", "➖"),
+    ("Продукты", "shopping-cart", "#f97316"),
+    ("Транспорт", "bus", "#3b82f6"),
+    ("Жильё", "house", "#eab308"),
+    ("Здоровье", "pill", "#ef4444"),
+    ("Развлечения", "gamepad-2", "#a855f7"),
+    ("Прочие расходы", "circle-minus", "#6366f1"),
 ]
 
 
@@ -86,10 +101,10 @@ def ensure_defaults(db: Session, user_id: int) -> None:
     if existing is not None:
         return
 
-    for name, icon in DEFAULT_INCOME_CATEGORIES:
-        db.add(Category(user_id=user_id, name=name, kind="income", icon=icon))
-    for name, icon in DEFAULT_EXPENSE_CATEGORIES:
-        db.add(Category(user_id=user_id, name=name, kind="expense", icon=icon))
+    for name, icon, color in DEFAULT_INCOME_CATEGORIES:
+        db.add(Category(user_id=user_id, name=name, kind="income", icon=icon, color=color))
+    for name, icon, color in DEFAULT_EXPENSE_CATEGORIES:
+        db.add(Category(user_id=user_id, name=name, kind="expense", icon=icon, color=color))
     db.commit()
     logger.info("✅ Accounting default categories created for user %s", user_id)
 
@@ -595,3 +610,34 @@ def report_monthly(db: Session, user_id: int, year: int) -> schemas.MonthlyRepor
             )
         )
     return schemas.MonthlyReportOut(year=year, months=months)
+
+
+def report_daily(
+    db: Session,
+    user_id: int,
+    kind: str = "expense",
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
+) -> schemas.DailyReportOut:
+    """Суммы по дням за период (для графика «Расходы по дням» на дашборде)."""
+    conditions = _transactions_filters(user_id, date_from, date_to, kind=kind)
+    day = func.date(Transaction.occurred_at)
+
+    rows = (
+        db.query(day, func.coalesce(func.sum(Transaction.amount), 0))
+        .filter(*conditions)
+        .group_by(day)
+        .order_by(day.asc())
+        .all()
+    )
+
+    items = []
+    total = ZERO
+    for day_value, day_total in rows:
+        # SQLite возвращает строку "YYYY-MM-DD", PostgreSQL — datetime.date.
+        day_str = day_value if isinstance(day_value, str) else day_value.isoformat()
+        amount = _quantize(_to_decimal(day_total))
+        total += amount
+        items.append(schemas.DailyPoint(date=day_str, amount=amount))
+
+    return schemas.DailyReportOut(kind=kind, total=_quantize(total), items=items)
