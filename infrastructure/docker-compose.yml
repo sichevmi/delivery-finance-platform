@@ -18,10 +18,13 @@ services:
       context: ../backend
     container_name: delivery_backend
     environment:
-      # Значение задаётся в .env.dev через BACKEND_DATABASE_URL
+      # Значение задаётся в .env.dev / .env.test через BACKEND_DATABASE_URL
       # (по умолчанию — локальная БД: postgresql://postgres:postgres@db:5432/delivery;
-      #  для delivery_test через SSH-туннель — host.docker.internal:5433)
-      DATABASE_URL: ${BACKEND_DATABASE_URL}
+      #  для delivery_test через SSH-туннель — host.docker.internal:5433;
+      #  на стенде — postgresql://postgres:postgres@db:5432/delivery_test).
+      # Fallback обязателен: без него при отсутствии переменной DATABASE_URL пустой
+      # и backend падает на create_engine("") ещё до старта приложения.
+      DATABASE_URL: ${BACKEND_DATABASE_URL:-postgresql://postgres:postgres@db:5432/delivery}
       SECRET_KEY: ${SECRET_KEY}
       REFRESH_SECRET_KEY: ${REFRESH_SECRET_KEY}
       RUN_MIGRATIONS: "${RUN_MIGRATIONS:-true}"
