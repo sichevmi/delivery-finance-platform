@@ -9,8 +9,11 @@
 дня D учтены, операции (D+1) 00:00 и позже — нет.
 """
 
+import subprocess
+import sys
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from app.modules.accounting import interest
@@ -467,6 +470,34 @@ def test_celery_beat_schedule_and_task_registration():
     # Ежедневно в 00:05 UTC
     assert set(entry["schedule"].hour) == {0}
     assert set(entry["schedule"].minute) == {5}
+
+
+def test_worker_import_order_registers_users_table():
+    """Воркер импортирует только accounting — ``users`` должен попасть в metadata.
+
+    Иначе FK ``acc_*.user_id`` → ``users.id`` не резолвится и первый же
+    flush/commit падает с ``NoReferencedTableError: could not find table 'users'``.
+    Проверяем в отдельном интерпретаторе (как в celery_worker, без app.main).
+    """
+    code = (
+        "from app.core.database import Base\n"
+        "import app.modules.accounting.tasks  # noqa: F401\n"
+        "missing = [\n"
+        "    name\n"
+        "    for name in ('users', 'accounting.acc_accounts', 'accounting.acc_transactions')\n"
+        "    if name not in Base.metadata.tables\n"
+        "]\n"
+        "assert not missing, missing\n"
+        "print('OK')\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "OK" in result.stdout
 
 
 def test_celery_task_accrues_interest(db_session, auth_user, monkeypatch):

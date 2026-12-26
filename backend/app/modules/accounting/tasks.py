@@ -12,6 +12,12 @@ from app.core.celery_app import celery_app
 from app.core.database import SessionLocal
 from app.modules.accounting import interest
 
+# Воркер импортирует только accounting-модули (без FastAPI-роутеров, как в
+# app.main), поэтому модель User нужно зарегистрировать в Base.metadata явно.
+# Иначе FK acc_*.user_id → users.id не резолвится и на первом flush/commit
+# SQLAlchemy падает с NoReferencedTableError: could not find table 'users'.
+from app.modules.users import models as _users_models  # noqa: F401
+
 logger = logging.getLogger(__name__)
 
 
