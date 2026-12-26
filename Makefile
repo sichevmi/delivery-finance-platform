@@ -14,7 +14,9 @@ SSH = ssh -i $(SSH_KEY) $(TEST_HOST)
 # Параметры деплоя
 DRY_RUN ?= 0
 DEPLOY_REMOTE_DIR = /var/www/delivery-finance-platform
-DEPLOY_TEST_REMOTE_CMD = cd $(DEPLOY_REMOTE_DIR) && git pull origin develop && cd infrastructure && docker-compose --env-file .env.test down && docker-compose --env-file .env.test up -d && sleep 5 && docker exec $(BACKEND_CONTAINER) alembic upgrade head
+# Сборка web-бухгалтерии на стенде (Node.js v20 установлен на хосте)
+WEB_REMOTE_BUILD = cd $(DEPLOY_REMOTE_DIR)/web && npm ci --no-audit --no-fund && npm run build
+DEPLOY_TEST_REMOTE_CMD = cd $(DEPLOY_REMOTE_DIR) && git pull origin develop && cd web && npm ci --no-audit --no-fund && npm run build && cd ../infrastructure && docker-compose --env-file .env.test down && docker-compose --env-file .env.test up -d && sleep 5 && docker exec $(BACKEND_CONTAINER) alembic upgrade head
 
 # Обёртка для dry-run: при DRY_RUN=1 команды только печатаются (без запуска shell)
 ifeq ($(DRY_RUN),1)
@@ -34,6 +36,7 @@ endif
         apk-debug apk-release apk-dev apk-test run-dev run-test \
         deploy build preflight \
         deploy-test test-logs test-restart test-rebuild test-upgrade-deps \
+        web-build web-deploy web-nginx \
         clean clean-all init
 
 # ------------------------------
@@ -75,6 +78,10 @@ help:
 	@echo "  test-restart      - Restart backend on test server"
 	@echo "  test-rebuild      - Rebuild backend image on test server"
 	@echo "  test-upgrade-deps - Upgrade bcrypt and passlib on test server"
+	@echo ""
+	@echo "  web-build         - Build web accounting UI locally (web/dist)"
+	@echo "  web-deploy        - Build web accounting UI on test server (npm ci + build)"
+	@echo "  web-nginx         - Install nginx vhost for web UI on test server (port 80)"
 	@echo ""
 	@echo "  clean             - Clean Docker cache"
 	@echo "  clean-all         - Full Docker cleanup"
@@ -226,6 +233,27 @@ test-rebuild:
 	@echo "🛠 Пересборка образа бэкенда на тестовом сервере..."
 	$(SSH) 'cd /var/www/delivery-finance-platform/infrastructure && docker-compose --env-file .env.test build backend && docker-compose --env-file .env.test up -d'
 	@echo "✅ Образ пересобран и контейнеры перезапущены."
+
+# ------------------------------
+# Web-бухгалтерия (React + Vite)
+# ------------------------------
+# Статика раздаётся системным nginx стенда (vhost accounting-test, порт 80),
+# /api/ проксируется на delivery_backend (127.0.0.1:8001).
+
+web-build:
+	@echo "🏗 Сборка web-бухгалтерии локально..."
+	cd web && npm ci --no-audit --no-fund && npm run build
+	@echo "✅ Готово: web/dist"
+
+web-deploy:
+	@echo "🚀 Сборка web-бухгалтерии на тестовом сервере (195.19.20.178)..."
+	$(call RUN,$(SSH) "$(WEB_REMOTE_BUILD)")
+	@echo "✅ Статика собрана: /var/www/delivery-finance-platform/web/dist"
+
+web-nginx:
+	@echo "⚙️ Установка nginx-vhost для web-бухгалтерии на тестовом сервере..."
+	$(call RUN,$(SSH) "cp $(DEPLOY_REMOTE_DIR)/infrastructure/nginx/accounting-test.conf /etc/nginx/sites-available/accounting-test && ln -sf ../sites-available/accounting-test /etc/nginx/sites-enabled/accounting-test && nginx -t && systemctl reload nginx")
+	@echo "✅ nginx перезагружен: http://195.19.20.178/"
 
 # ------------------------------
 # Очистка

@@ -21,7 +21,10 @@ jobs:
           script: |
             cd /var/www/delivery-finance-platform
             git pull origin develop
-            cd infrastructure
+            cd web
+            npm ci --no-audit --no-fund
+            npm run build
+            cd ../infrastructure
             docker-compose --env-file .env.test down
             docker-compose --env-file .env.test up -d
             sleep 5
