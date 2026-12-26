@@ -119,6 +119,7 @@ def get_transactions(
     kind: Optional[schemas.Kind] = Query(default=None),
     categoryId: Optional[int] = Query(default=None),
     accountId: Optional[int] = Query(default=None),
+    source: Optional[schemas.TransactionSource] = Query(default=None),
     q: Optional[str] = Query(default=None, max_length=200),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -134,6 +135,7 @@ def get_transactions(
         category_id=categoryId,
         account_id=accountId,
         q=q,
+        source=source,
         limit=limit,
         offset=offset,
     )

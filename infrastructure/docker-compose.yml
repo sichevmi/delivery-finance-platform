@@ -27,6 +27,7 @@ services:
       DATABASE_URL: ${BACKEND_DATABASE_URL:-postgresql://postgres:postgres@db:5432/delivery}
       SECRET_KEY: ${SECRET_KEY}
       REFRESH_SECRET_KEY: ${REFRESH_SECRET_KEY}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       RUN_MIGRATIONS: "${RUN_MIGRATIONS:-true}"
     extra_hosts:
       # Позволяет контейнеру обращаться к localhost хост-машины (SSH-туннель на 5433)
@@ -35,9 +36,64 @@ services:
       - "${BACKEND_PORT}:8000"
     depends_on:
       - db
+      - redis
     volumes:
       - ../backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 
+  redis:
+    image: redis:7-alpine
+    container_name: delivery_redis
+    ports:
+      - "${REDIS_PORT:-6380}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Celery worker: выполняет задачи (начисление процентов по накопительным счетам)
+  celery_worker:
+    build:
+      context: ../backend
+    container_name: delivery_celery_worker
+    environment:
+      DATABASE_URL: ${BACKEND_DATABASE_URL:-postgresql://postgres:postgres@db:5432/delivery}
+      SECRET_KEY: ${SECRET_KEY}
+      REFRESH_SECRET_KEY: ${REFRESH_SECRET_KEY}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      # Миграции выполняет только backend — иначе гонка alembic upgrade head
+      RUN_MIGRATIONS: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ../backend:/app
+    command: celery -A app.core.celery_app worker --loglevel=info --concurrency=1
+
+  # Celery beat: расписание (ежедневное начисление процентов в 00:05 UTC)
+  celery_beat:
+    build:
+      context: ../backend
+    container_name: delivery_celery_beat
+    environment:
+      DATABASE_URL: ${BACKEND_DATABASE_URL:-postgresql://postgres:postgres@db:5432/delivery}
+      SECRET_KEY: ${SECRET_KEY}
+      REFRESH_SECRET_KEY: ${REFRESH_SECRET_KEY}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      RUN_MIGRATIONS: "false"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - redis
+    volumes:
+      - ../backend:/app
+    command: celery -A app.core.celery_app beat --loglevel=info
+
 volumes:
   postgres_data:
+  redis_data:

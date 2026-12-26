@@ -39,6 +39,14 @@ export function monthStartIso(): string {
     .slice(0, 10);
 }
 
+/** Последнее число текущего месяца в формате YYYY-MM-DD. */
+export function monthEndIso(): string {
+  const now = new Date();
+  const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const offset = lastDay.getTimezoneOffset();
+  return new Date(lastDay.getTime() - offset * 60_000).toISOString().slice(0, 10);
+}
+
 /** Текущие дата и время в формате YYYY-MM-DDTHH:mm (для input type="datetime-local"). */
 export function nowLocalInput(): string {
   const now = new Date();

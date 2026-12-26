@@ -1,10 +1,14 @@
 import { apiFetch } from "./client";
 
-export type AccountType = "cash" | "card" | "bank" | "savings";
+export type AccountType = "cash" | "card" | "savings";
 export type Kind = "income" | "expense";
+export type ConditionType = "daily_spend";
+export type InterestPayout = "daily";
+export type TransactionSource = "manual" | "interest" | "import";
 
 // Денежные поля приходят с backend как Decimal (в JSON — строка "123.45"),
 // поэтому в интерфейсах они типизированы как string и парсятся через Number().
+// Ставки процентов — в процентах годовых ("13.000" = 13% годовых).
 
 export interface Account {
   id: number;
@@ -13,6 +17,19 @@ export interface Account {
   currency: string;
   initialBalance: string;
   balance: string;
+  /** Базовая ставка, % годовых (только для type="savings"). */
+  interestRate: string | null;
+  /** Промо-ставка, % годовых; действует по promoUntil включительно. */
+  interestRatePromo: string | null;
+  /** Дата окончания промо (YYYY-MM-DD). */
+  promoUntil: string | null;
+  /** Условная ставка, % годовых: если по conditionAccountId был расход за день. */
+  interestRateConditional: string | null;
+  conditionAccountId: number | null;
+  interestPayout: InterestPayout;
+  conditionType: ConditionType | null;
+  /** Порог суммы расходов за день для условной ставки. */
+  conditionAmount: string | null;
   isArchived: boolean;
   createdAt: string | null;
   updatedAt: string | null;
@@ -23,6 +40,14 @@ export interface AccountPayload {
   type?: AccountType;
   currency?: string;
   initialBalance?: string;
+  interestRate?: string | null;
+  interestRatePromo?: string | null;
+  promoUntil?: string | null;
+  interestRateConditional?: string | null;
+  conditionAccountId?: number | null;
+  interestPayout?: InterestPayout;
+  conditionType?: ConditionType | null;
+  conditionAmount?: string | null;
   isArchived?: boolean;
 }
 
@@ -33,6 +58,8 @@ export interface Category {
   parentId: number | null;
   icon: string | null;
   color: string | null;
+  /** Системная категория («Проценты по вкладу») — нельзя архивировать/удалить. */
+  isSystem: boolean;
   isArchived: boolean;
   createdAt: string | null;
   updatedAt: string | null;
@@ -55,6 +82,10 @@ export interface Transaction {
   amount: string;
   occurredAt: string;
   comment: string | null;
+  /** Источник операции: manual — вручную, interest — начисление процентов. */
+  source: TransactionSource;
+  /** Пометка «%» (начисление процентов); редактирование/удаление не блокирует. */
+  isSystem: boolean;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -82,6 +113,7 @@ export interface TransactionFilters {
   kind?: Kind;
   categoryId?: number;
   accountId?: number;
+  source?: TransactionSource;
   q?: string;
   limit?: number;
   offset?: number;
@@ -194,6 +226,7 @@ export function getTransactions(filters: TransactionFilters = {}): Promise<Trans
     kind: filters.kind,
     categoryId: filters.categoryId,
     accountId: filters.accountId,
+    source: filters.source,
     q: filters.q,
     limit: filters.limit,
     offset: filters.offset,

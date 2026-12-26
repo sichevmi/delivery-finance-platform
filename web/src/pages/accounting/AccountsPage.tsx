@@ -1,22 +1,31 @@
 import {
-  Archive,
-  ArchiveRestore,
   Banknote,
+  ChevronRight,
   CreditCard,
   Landmark,
   PiggyBank,
   Plus,
-  Trash2,
+  Wallet,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import * as api from "../../api/accounting";
 import type { Account, AccountType } from "../../api/accounting";
 import { ApiError } from "../../api/client";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -28,28 +37,26 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { formatMoney } from "../../utils/format";
+import {
+  activeRateInfo,
+  EMPTY_INTEREST_VALUES,
+  interestPayload,
+  InterestFields,
+} from "../../components/InterestFields";
+import type { InterestFormValues } from "../../components/InterestFields";
+import { formatDayMonth, formatMoney } from "../../utils/format";
 
-interface AccountTypeMeta {
+export interface AccountTypeMeta {
   value: AccountType;
   label: string;
   Icon: LucideIcon;
 }
 
-const ACCOUNT_TYPES: AccountTypeMeta[] = [
+export const ACCOUNT_TYPES: AccountTypeMeta[] = [
   { value: "cash", label: "Наличные", Icon: Banknote },
   { value: "card", label: "Карта", Icon: CreditCard },
-  { value: "bank", label: "Банк", Icon: Landmark },
-  { value: "savings", label: "Накопления", Icon: PiggyBank },
+  { value: "savings", label: "Накопительный счёт", Icon: PiggyBank },
 ];
 
 const TYPE_BY_VALUE: Record<string, AccountTypeMeta> = Object.fromEntries(
@@ -57,9 +64,46 @@ const TYPE_BY_VALUE: Record<string, AccountTypeMeta> = Object.fromEntries(
 );
 
 /** Иконка и человекочитаемое название типа счёта (фолбэк — как пришло из API). */
-function accountTypeMeta(type: string): { Icon: LucideIcon; label: string } {
+export function accountTypeMeta(type: string): { Icon: LucideIcon; label: string } {
   const meta = TYPE_BY_VALUE[type];
   return meta ? { Icon: meta.Icon, label: meta.label } : { Icon: Landmark, label: type };
+}
+
+const RATE_BADGE_CLASS = "border-transparent bg-muted font-normal text-muted-foreground";
+
+/** Ставки накопительного счёта: действующая, промо (до даты), условная. */
+function SavingsRates({ account }: { account: Account }) {
+  if (account.type !== "savings") return null;
+  const active = activeRateInfo(account);
+  const promoUntil = account.promoUntil ? formatDayMonth(account.promoUntil) : null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+      {active ? (
+        <Badge
+          variant="outline"
+          className="border-transparent bg-primary/10 font-medium text-primary"
+        >
+          {active.mode === "promo" ? `промо ${Number(active.rate)}%` : `${Number(active.rate)}% годовых`}
+        </Badge>
+      ) : (
+        <Badge variant="outline" className={RATE_BADGE_CLASS}>
+          Ставка не задана
+        </Badge>
+      )}
+      {active?.mode === "promo" && promoUntil && (
+        <span className="text-xs text-muted-foreground">до {promoUntil}</span>
+      )}
+      {account.promoUntil && active?.mode !== "promo" && promoUntil && (
+        <span className="text-xs text-muted-foreground">промо истекло {promoUntil}</span>
+      )}
+      {account.interestRateConditional && account.conditionAccountId !== null && (
+        <Badge variant="outline" className={RATE_BADGE_CLASS}>
+          условная {Number(account.interestRateConditional)}%
+        </Badge>
+      )}
+    </div>
+  );
 }
 
 export default function AccountsPage() {
@@ -67,11 +111,15 @@ export default function AccountsPage() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<number | null>(null);
 
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [name, setName] = useState("");
   const [type, setType] = useState<AccountType>("cash");
   const [initialBalance, setInitialBalance] = useState("0");
+  const [interestValues, setInterestValues] = useState<InterestFormValues>(
+    EMPTY_INTEREST_VALUES,
+  );
+  const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -90,56 +138,45 @@ export default function AccountsPage() {
     void load();
   }, [load]);
 
-  const handleCreate = async (event: FormEvent) => {
+  const activeAccounts = useMemo(
+    () => accounts.filter((account) => !account.isArchived),
+    [accounts],
+  );
+
+  const totalBalance = useMemo(
+    () => activeAccounts.reduce((sum, account) => sum + Number(account.balance), 0),
+    [activeAccounts],
+  );
+
+  const openCreate = () => {
+    setName("");
+    setType("cash");
+    setInitialBalance("0");
+    setInterestValues(EMPTY_INTEREST_VALUES);
+    setFormError(null);
+    setDialogOpen(true);
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
     setSaving(true);
-    setError(null);
+    setFormError(null);
     try {
       await api.createAccount({
         name: trimmed,
         type,
         initialBalance: initialBalance || "0",
+        ...(type === "savings" ? interestPayload(interestValues) : {}),
       });
-      setName("");
-      setType("cash");
-      setInitialBalance("0");
       toast.success("Счёт добавлен");
+      setDialogOpen(false);
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось создать счёт");
+      setFormError(err instanceof ApiError ? err.message : "Не удалось создать счёт");
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleToggleArchive = async (account: Account) => {
-    setBusyId(account.id);
-    setError(null);
-    try {
-      await api.updateAccount(account.id, { isArchived: !account.isArchived });
-      toast.success(account.isArchived ? "Счёт возвращён" : "Счёт в архиве");
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось обновить счёт");
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleDelete = async (account: Account) => {
-    if (!window.confirm(`Удалить счёт «${account.name}»?`)) return;
-    setBusyId(account.id);
-    setError(null);
-    try {
-      await api.deleteAccount(account.id);
-      toast.success("Счёт удалён");
-      await load();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Не удалось удалить счёт");
-    } finally {
-      setBusyId(null);
     }
   };
 
@@ -149,44 +186,166 @@ export default function AccountsPage() {
         <div className="space-y-1">
           <h1 className="m-0 text-2xl font-semibold tracking-tight">Счета</h1>
           <p className="m-0 text-sm text-muted-foreground">
-            Наличные, карты и накопления — баланс считается по операциям
+            Наличные, карты и накопительные счета — баланс считается по операциям
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Switch
-            id="accounts-archived"
-            checked={includeArchived}
-            onCheckedChange={setIncludeArchived}
-          />
-          <Label htmlFor="accounts-archived" className="font-normal text-muted-foreground">
-            Показать архивные
-          </Label>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2">
+            <Switch
+              id="accounts-archived"
+              checked={includeArchived}
+              onCheckedChange={setIncludeArchived}
+            />
+            <Label htmlFor="accounts-archived" className="font-normal text-muted-foreground">
+              Показать архивные
+            </Label>
+          </div>
+          <Button type="button" onClick={openCreate}>
+            <Plus />
+            Новый счёт
+          </Button>
         </div>
       </div>
 
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          {error}
+        </div>
+      )}
+
       <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Новый счёт</CardTitle>
-          <CardDescription>Название, тип и начальный остаток на момент открытия</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleCreate} className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-[1fr_200px_200px]">
-              <div className="space-y-1.5">
-                <Label htmlFor="acc-name">Название</Label>
-                <Input
-                  id="acc-name"
-                  required
-                  maxLength={120}
-                  placeholder="Например, Наличные"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
+        <CardContent className="flex items-center justify-between gap-3 p-5">
+          <div className="min-w-0 space-y-1">
+            <div className="text-sm text-muted-foreground">Общий баланс</div>
+            <div
+              className={cn(
+                "truncate text-3xl font-semibold tabular-nums tracking-tight",
+                totalBalance < 0 && "text-expense",
+              )}
+            >
+              {formatMoney(totalBalance)} ₽
+            </div>
+            <div className="text-xs text-muted-foreground">
+              По активным счетам: {activeAccounts.length}
+            </div>
+          </div>
+          <span
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+            aria-hidden="true"
+          >
+            <Wallet size={22} />
+          </span>
+        </CardContent>
+      </Card>
+
+      {loading ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {Array.from({ length: 4 }, (_, index) => (
+            <Skeleton key={index} className="h-[76px] w-full rounded-xl" />
+          ))}
+        </div>
+      ) : accounts.length === 0 ? (
+        <Card>
+          <CardContent className="p-5">
+            <div className="flex h-[180px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+              Счетов пока нет — нажмите «Новый счёт», чтобы добавить первый.
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {accounts.map((account) => {
+            const { Icon, label } = accountTypeMeta(account.type);
+            return (
+              <Link
+                key={account.id}
+                to={`/accounting/accounts/${account.id}`}
+                className={cn(
+                  "group flex items-center gap-3 rounded-xl border bg-card p-4 text-card-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  account.isArchived && "opacity-60",
+                )}
+              >
+                <span
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  <Icon size={20} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate font-medium">{account.name}</span>
+                    {account.isArchived && (
+                      <Badge
+                        variant="outline"
+                        className="border-transparent bg-muted font-normal text-muted-foreground"
+                      >
+                        В архиве
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <SavingsRates account={account} />
+                </div>
+                <div
+                  className={cn(
+                    "shrink-0 text-right font-semibold tabular-nums",
+                    Number(account.balance) < 0 && "text-expense",
+                  )}
+                >
+                  {formatMoney(account.balance)} ₽
+                </div>
+                <ChevronRight
+                  size={18}
+                  className="shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                  aria-hidden="true"
                 />
-              </div>
+              </Link>
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setFormError(null);
+        }}
+      >
+        <DialogContent
+          className={cn(
+            "max-h-[90vh] overflow-y-auto",
+            type === "savings" ? "sm:max-w-2xl" : "sm:max-w-md",
+          )}
+        >
+          <DialogHeader>
+            <DialogTitle>Новый счёт</DialogTitle>
+            <DialogDescription>
+              Название, тип и начальный остаток на момент открытия
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="acc-name">Название</Label>
+              <Input
+                id="acc-name"
+                required
+                maxLength={120}
+                placeholder="Например, Наличные"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label>Тип</Label>
+                <Label htmlFor="acc-type">Тип</Label>
                 <Select value={type} onValueChange={(value) => setType(value as AccountType)}>
-                  <SelectTrigger aria-label="Тип счёта">
+                  <SelectTrigger id="acc-type" aria-label="Тип счёта">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -201,6 +360,7 @@ export default function AccountsPage() {
                   </SelectContent>
                 </Select>
               </div>
+
               <div className="space-y-1.5">
                 <Label htmlFor="acc-initial">Начальный остаток, ₽</Label>
                 <Input
@@ -212,114 +372,38 @@ export default function AccountsPage() {
                 />
               </div>
             </div>
-            <Button type="submit" disabled={saving}>
-              <Plus />
-              {saving ? "Сохраняем…" : "Добавить счёт"}
-            </Button>
+
+            {type === "savings" && (
+              <InterestFields
+                values={interestValues}
+                onChange={(patch) =>
+                  setInterestValues((prev) => ({ ...prev, ...patch }))
+                }
+                accounts={activeAccounts}
+                idPrefix="acc-new"
+              />
+            )}
+
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                {formError}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Сохраняем…" : "Добавить счёт"}
+              </Button>
+            </DialogFooter>
           </form>
-        </CardContent>
-      </Card>
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-        >
-          {error}
-        </div>
-      )}
-
-      <Card>
-        <CardContent className="p-0">
-          {loading ? (
-            <div className="space-y-2 p-5">
-              {Array.from({ length: 4 }, (_, index) => (
-                <Skeleton key={index} className="h-10 w-full" />
-              ))}
-            </div>
-          ) : accounts.length === 0 ? (
-            <div className="m-5 flex h-[200px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-              Счетов пока нет — добавьте первый счёт в форме выше.
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Счёт</TableHead>
-                  <TableHead>Тип</TableHead>
-                  <TableHead className="text-right">Начальный остаток</TableHead>
-                  <TableHead className="text-right">Текущий баланс</TableHead>
-                  <TableHead>Статус</TableHead>
-                  <TableHead className="w-24 text-right">Действия</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {accounts.map((account) => {
-                  const { Icon, label } = accountTypeMeta(account.type);
-                  return (
-                    <TableRow key={account.id} className={cn(account.isArchived && "opacity-60")}>
-                      <TableCell className="whitespace-nowrap">
-                        <div className="flex items-center gap-3">
-                          <span
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
-                            aria-hidden="true"
-                          >
-                            <Icon size={16} />
-                          </span>
-                          <span className="font-medium">{account.name}</span>
-                        </div>
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">{label}</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted-foreground">
-                        {formatMoney(account.initialBalance)} ₽
-                      </TableCell>
-                      <TableCell
-                        className={cn(
-                          "text-right font-medium tabular-nums",
-                          Number(account.balance) < 0 && "text-expense",
-                        )}
-                      >
-                        {formatMoney(account.balance)} ₽
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {account.isArchived ? "В архиве" : "Активен"}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground"
-                            title={account.isArchived ? "Вернуть из архива" : "В архив"}
-                            aria-label={account.isArchived ? "Вернуть из архива" : "В архив"}
-                            disabled={busyId === account.id}
-                            onClick={() => void handleToggleArchive(account)}
-                          >
-                            {account.isArchived ? <ArchiveRestore /> : <Archive />}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-destructive"
-                            title="Удалить счёт"
-                            aria-label="Удалить счёт"
-                            disabled={busyId === account.id}
-                            onClick={() => void handleDelete(account)}
-                          >
-                            <Trash2 />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

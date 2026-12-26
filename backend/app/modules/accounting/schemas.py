@@ -4,15 +4,21 @@
 на вход принимаются и camelCase (алиасы), и snake_case.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-AccountType = Literal["cash", "card", "bank", "savings"]
+AccountType = Literal["cash", "card", "savings"]
 Kind = Literal["income", "expense"]
+ConditionType = Literal["daily_spend"]
+InterestPayout = Literal["daily"]
+TransactionSource = Literal["manual", "interest", "import"]
+
+# Ставки — в процентах годовых (13.000 = 13%).
+RATE_MAX = Decimal("1000")
 
 
 class AccountingBase(BaseModel):
@@ -33,6 +39,15 @@ class AccountCreate(AccountingBase):
     type: AccountType = "cash"
     currency: str = Field(default="RUB", min_length=3, max_length=3)
     initial_balance: Decimal = Field(default=Decimal("0.00"))
+    # --- проценты по накопительному счёту (type='savings') ---
+    interest_rate: Optional[Decimal] = Field(default=None, ge=0, le=RATE_MAX)
+    interest_rate_promo: Optional[Decimal] = Field(default=None, ge=0, le=RATE_MAX)
+    promo_until: Optional[date] = None
+    interest_rate_conditional: Optional[Decimal] = Field(default=None, ge=0, le=RATE_MAX)
+    condition_account_id: Optional[int] = None
+    interest_payout: InterestPayout = "daily"
+    condition_type: Optional[ConditionType] = None
+    condition_amount: Optional[Decimal] = Field(default=None, ge=0)
 
     @field_validator("currency")
     @classmethod
@@ -46,6 +61,15 @@ class AccountUpdate(AccountingBase):
     currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
     initial_balance: Optional[Decimal] = None
     is_archived: Optional[bool] = None
+    # --- проценты: явный null в PATCH очищает значение ---
+    interest_rate: Optional[Decimal] = Field(default=None, ge=0, le=RATE_MAX)
+    interest_rate_promo: Optional[Decimal] = Field(default=None, ge=0, le=RATE_MAX)
+    promo_until: Optional[date] = None
+    interest_rate_conditional: Optional[Decimal] = Field(default=None, ge=0, le=RATE_MAX)
+    condition_account_id: Optional[int] = None
+    interest_payout: Optional[InterestPayout] = None
+    condition_type: Optional[ConditionType] = None
+    condition_amount: Optional[Decimal] = Field(default=None, ge=0)
 
     @field_validator("currency")
     @classmethod
@@ -60,6 +84,14 @@ class AccountOut(AccountingBase):
     currency: str
     initial_balance: Decimal
     balance: Decimal = Field(default=Decimal("0.00"))
+    interest_rate: Optional[Decimal] = None
+    interest_rate_promo: Optional[Decimal] = None
+    promo_until: Optional[date] = None
+    interest_rate_conditional: Optional[Decimal] = None
+    condition_account_id: Optional[int] = None
+    interest_payout: str = "daily"
+    condition_type: Optional[str] = None
+    condition_amount: Optional[Decimal] = None
     is_archived: bool
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
@@ -93,6 +125,7 @@ class CategoryOut(AccountingBase):
     parent_id: Optional[int]
     icon: Optional[str]
     color: Optional[str]
+    is_system: bool = False
     is_archived: bool
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
@@ -127,6 +160,8 @@ class TransactionOut(AccountingBase):
     amount: Decimal
     occurred_at: datetime
     comment: Optional[str]
+    source: str = "manual"
+    is_system: bool = False
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
 

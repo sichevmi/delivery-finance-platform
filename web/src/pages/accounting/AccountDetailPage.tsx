@@ -1,0 +1,894 @@
+import {
+  ArrowDownLeft,
+  ArrowLeft,
+  ArrowUpRight,
+  Pencil,
+  Percent,
+  Trash2,
+  Wallet,
+} from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
+import * as api from "../../api/accounting";
+import type {
+  Account,
+  AccountType,
+  Category,
+  Transaction,
+  TransactionList,
+} from "../../api/accounting";
+import { ApiError } from "../../api/client";
+import { CategoryIcon } from "../../components/CategoryIcon";
+import {
+  EMPTY_INTEREST_VALUES,
+  InterestFields,
+  activeRateInfo,
+  dailyForecast,
+  interestPayload,
+  interestValuesFromAccount,
+} from "../../components/InterestFields";
+import type { InterestFormValues } from "../../components/InterestFields";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+import { formatDayMonth, formatMoney } from "../../utils/format";
+import { ACCOUNT_TYPES, accountTypeMeta } from "./AccountsPage";
+
+const PAGE_SIZE = 50;
+
+/** «2026-12-25T14:30:00» → «25 декабря, 14:30». */
+function formatOccurredAt(iso: string): string {
+  const [datePart, timePart] = iso.split("T");
+  const day = formatDayMonth(datePart);
+  const time = timePart ? timePart.slice(0, 5) : "";
+  return time ? `${day}, ${time}` : day;
+}
+
+interface TileProps {
+  label: string;
+  value: string;
+  Icon: LucideIcon;
+  tone?: "income" | "expense";
+}
+
+function Tile({ label, value, Icon, tone }: TileProps) {
+  return (
+    <Card>
+      <CardContent className="flex items-start justify-between gap-3 p-4">
+        <div className="min-w-0 space-y-1">
+          <div className="text-xs text-muted-foreground">{label}</div>
+          <div
+            className={cn(
+              "truncate text-lg font-semibold tabular-nums tracking-tight",
+              tone === "income" && "text-income",
+              tone === "expense" && "text-expense",
+            )}
+          >
+            {value} ₽
+          </div>
+        </div>
+        <span
+          className={cn(
+            "flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground",
+            tone === "income" && "bg-income/10 text-income",
+            tone === "expense" && "bg-expense/10 text-expense",
+          )}
+          aria-hidden="true"
+        >
+          <Icon size={18} />
+        </span>
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function AccountDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const accountId = Number(id);
+  const navigate = useNavigate();
+
+  const [account, setAccount] = useState<Account | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [categories, setCategories] = useState<Map<number, Category>>(new Map());
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [data, setData] = useState<TransactionList | null>(null);
+  const [interestHistory, setInterestHistory] = useState<Transaction[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [formName, setFormName] = useState("");
+  const [formType, setFormType] = useState<AccountType>("cash");
+  const [formInitial, setFormInitial] = useState("0");
+  const [formArchived, setFormArchived] = useState(false);
+  const [formInterest, setFormInterest] = useState<InterestFormValues>(EMPTY_INTEREST_VALUES);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // Редактирование операции (включая начисления процентов: source=interest).
+  const [txDialogOpen, setTxDialogOpen] = useState(false);
+  const [editingTxId, setEditingTxId] = useState<number | null>(null);
+  const [txCategoryId, setTxCategoryId] = useState("");
+  const [txAmount, setTxAmount] = useState("");
+  const [txOccurredAt, setTxOccurredAt] = useState("");
+  const [txComment, setTxComment] = useState("");
+  const [txError, setTxError] = useState<string | null>(null);
+  const [txSaving, setTxSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    if (!Number.isFinite(accountId) || accountId <= 0) {
+      setNotFound(true);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [accountList, cats, txs, interestTxs] = await Promise.all([
+        api.getAccounts(true),
+        api.getCategories(undefined, true),
+        api.getTransactions({ accountId, limit: PAGE_SIZE, offset: 0 }),
+        api.getTransactions({ accountId, source: "interest", limit: PAGE_SIZE, offset: 0 }),
+      ]);
+      const found = accountList.find((item) => item.id === accountId) ?? null;
+      setAccount(found);
+      setAccounts(accountList);
+      setNotFound(found == null);
+      setCategories(new Map(cats.map((category) => [category.id, category])));
+      setData(txs);
+      setInterestHistory(interestTxs.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось загрузить счёт");
+    } finally {
+      setLoading(false);
+    }
+  }, [accountId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const loadMore = async () => {
+    if (!data) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const next = await api.getTransactions({
+        accountId,
+        limit: PAGE_SIZE,
+        offset: data.items.length,
+      });
+      setData({ ...next, items: [...data.items, ...next.items] });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось загрузить операции");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const typeMeta = useMemo(() => accountTypeMeta(account?.type ?? "cash"), [account]);
+  const TypeIcon = typeMeta.Icon;
+
+  // --- блок «Проценты» (только type="savings") ---
+  const isSavings = account?.type === "savings";
+  const interestActive = useMemo(
+    () => (isSavings && account ? activeRateInfo(account) : null),
+    [isSavings, account],
+  );
+  const conditionAccount = useMemo(
+    () => accounts.find((item) => item.id === account?.conditionAccountId) ?? null,
+    [accounts, account],
+  );
+  const interestTotal = useMemo(
+    () => interestHistory.reduce((sum, item) => sum + Number(item.amount), 0),
+    [interestHistory],
+  );
+  /** Счета, доступные как счёт-условие: активные, кроме самого счёта. */
+  const conditionCandidates = useMemo(
+    () => accounts.filter((item) => !item.isArchived && item.id !== account?.id),
+    [accounts, account],
+  );
+  const rateText = (value: string | null): string =>
+    value === null ? "—" : `${Number(value)}% годовых`;
+  const categoryList = useMemo(
+    () => Array.from(categories.values()).filter((item) => !item.isArchived),
+    [categories],
+  );
+  /** Прогноз в день/месяц по ставке (ставка в % годовых). */
+  const forecast = (rate: string | null) => {
+    if (!rate || !account) return null;
+    const perDay = dailyForecast(account.balance, rate);
+    return { perDay, perMonth: Math.round(perDay * 30 * 100) / 100 };
+  };
+
+  const openEdit = () => {
+    if (!account) return;
+    setFormName(account.name);
+    setFormType(account.type);
+    setFormInitial(account.initialBalance);
+    setFormArchived(account.isArchived);
+    setFormInterest(interestValuesFromAccount(account));
+    setFormError(null);
+    setDialogOpen(true);
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!account) return;
+    const trimmed = formName.trim();
+    if (!trimmed) return;
+    setSaving(true);
+    setFormError(null);
+    try {
+      await api.updateAccount(account.id, {
+        name: trimmed,
+        type: formType,
+        initialBalance: formInitial || "0",
+        isArchived: formArchived,
+        ...(formType === "savings" ? interestPayload(formInterest) : {}),
+      });
+      toast.success("Счёт обновлён");
+      setDialogOpen(false);
+      await load();
+    } catch (err) {
+      setFormError(err instanceof ApiError ? err.message : "Не удалось обновить счёт");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const openTxEdit = (transaction: Transaction) => {
+    setEditingTxId(transaction.id);
+    setTxCategoryId(String(transaction.categoryId));
+    setTxAmount(transaction.amount);
+    // «2026-12-25T14:30:00» → «2026-12-25T14:30» (datetime-local)
+    setTxOccurredAt(transaction.occurredAt.slice(0, 16));
+    setTxComment(transaction.comment ?? "");
+    setTxError(null);
+    setTxDialogOpen(true);
+  };
+
+  const handleTxSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (editingTxId === null) return;
+    const categoryId = Number(txCategoryId);
+    const amount = Number(txAmount);
+    if (!Number.isFinite(categoryId) || categoryId <= 0) {
+      setTxError("Выберите категорию");
+      return;
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setTxError("Сумма должна быть больше нуля");
+      return;
+    }
+    setTxSaving(true);
+    setTxError(null);
+    try {
+      await api.updateTransaction(editingTxId, {
+        categoryId,
+        amount: txAmount,
+        occurredAt: txOccurredAt.length === 16 ? `${txOccurredAt}:00` : txOccurredAt,
+        comment: txComment.trim() ? txComment.trim() : null,
+      });
+      toast.success("Операция обновлена");
+      setTxDialogOpen(false);
+      await load();
+    } catch (err) {
+      setTxError(err instanceof ApiError ? err.message : "Не удалось обновить операцию");
+    } finally {
+      setTxSaving(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!account) return;
+    if (!window.confirm(`Удалить счёт «${account.name}»?`)) return;
+    setBusyId(account.id);
+    setError(null);
+    try {
+      await api.deleteAccount(account.id);
+      toast.success("Счёт удалён");
+      navigate("/accounting/accounts");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось удалить счёт");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteTransaction = async (transactionId: number) => {
+    if (!window.confirm("Удалить операцию?")) return;
+    setBusyId(transactionId);
+    setError(null);
+    try {
+      await api.deleteTransaction(transactionId);
+      toast.success("Операция удалена");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Не удалось удалить операцию");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <Link
+            to="/accounting/accounts"
+            className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft size={16} />
+            Счета
+          </Link>
+          <div className="flex items-center gap-2">
+            <span
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+              aria-hidden="true"
+            >
+              <TypeIcon size={18} />
+            </span>
+            <h1 className="m-0 text-2xl font-semibold tracking-tight">
+              {account ? account.name : loading ? "…" : "Счёт"}
+            </h1>
+            {account?.isArchived && (
+              <Badge
+                variant="outline"
+                className="border-transparent bg-muted font-normal text-muted-foreground"
+              >
+                В архиве
+              </Badge>
+            )}
+          </div>
+          <p className="m-0 text-sm text-muted-foreground">
+            {typeMeta.label}
+            {account ? ` · открыт с остатком ${formatMoney(account.initialBalance)} ₽` : ""}
+          </p>
+        </div>
+
+        {account && (
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={openEdit}>
+              <Pencil />
+              Редактировать
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground hover:text-destructive"
+              title="Удалить счёт"
+              aria-label="Удалить счёт"
+              disabled={busyId === account.id}
+              onClick={() => void handleDeleteAccount()}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }, (_, index) => (
+              <Skeleton key={index} className="h-[78px] w-full rounded-xl" />
+            ))}
+          </div>
+          <Skeleton className="h-[220px] w-full rounded-xl" />
+        </div>
+      ) : notFound || !account ? (
+        <Card>
+          <CardContent className="p-5">
+            <div className="flex h-[180px] flex-col items-center justify-center gap-3 rounded-md border border-dashed text-sm text-muted-foreground">
+              Счёт не найден.
+              <Button asChild variant="outline" size="sm">
+                <Link to="/accounting/accounts">К списку счетов</Link>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      ) : (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Tile
+              label="Текущий баланс"
+              value={formatMoney(account.balance)}
+              Icon={Wallet}
+              tone={Number(account.balance) < 0 ? "expense" : undefined}
+            />
+            <Tile
+              label="Начальный остаток"
+              value={formatMoney(account.initialBalance)}
+              Icon={TypeIcon}
+            />
+            <Tile
+              label="Поступления"
+              value={formatMoney(data?.sumIncome ?? "0")}
+              Icon={ArrowUpRight}
+              tone="income"
+            />
+            <Tile
+              label="Списания"
+              value={formatMoney(data?.sumExpense ?? "0")}
+              Icon={ArrowDownLeft}
+              tone="expense"
+            />
+          </div>
+
+          {isSavings && (
+            <Card>
+              <CardContent className="space-y-4 p-4">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="flex h-8 w-8 items-center justify-center rounded-md bg-income/10 text-income"
+                    aria-hidden="true"
+                  >
+                    <Percent size={16} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium">Проценты</div>
+                    <div className="text-xs text-muted-foreground">
+                      Начисление раз в день за прошедший день; ставки — % годовых
+                    </div>
+                  </div>
+                  {interestActive && (
+                    <Badge
+                      variant="secondary"
+                      className="bg-income/10 text-income"
+                      title={
+                        interestActive.mode === "promo"
+                          ? "Действует промо-ставка"
+                          : "Действует базовая ставка"
+                      }
+                    >
+                      {interestActive.mode === "promo" ? "Промо " : ""}
+                      {Number(interestActive.rate)}% годовых
+                    </Badge>
+                  )}
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">Базовая ставка</div>
+                    <div className="font-medium tabular-nums">
+                      {rateText(account.interestRate)}
+                    </div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">Промо-ставка</div>
+                    <div className="font-medium tabular-nums">
+                      {rateText(account.interestRatePromo)}
+                      {account.promoUntil && (
+                        <span className="ml-1 text-xs font-normal text-muted-foreground">
+                          до {formatDayMonth(account.promoUntil)}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="space-y-0.5">
+                    <div className="text-xs text-muted-foreground">Условная ставка</div>
+                    <div className="font-medium tabular-nums">
+                      {rateText(account.interestRateConditional)}
+                    </div>
+                  </div>
+                </div>
+
+                {account.conditionAccountId !== null && (
+                  <div className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+                    <span className="text-muted-foreground">Условие: </span>
+                    {account.conditionType === "daily_spend" || account.conditionType === null
+                      ? "расход по счёту "
+                      : "счёт "}
+                    <span className="font-medium">
+                      {conditionAccount ? conditionAccount.name : `#${account.conditionAccountId}`}
+                    </span>
+                    {account.conditionAmount !== null
+                      ? ` на сумму от ${formatMoney(account.conditionAmount)} ₽ за день`
+                      : " за день (любая сумма)"}
+                  </div>
+                )}
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {[account.interestRate, account.interestRateConditional].map((rate, index) => {
+                    const preview = forecast(rate);
+                    if (!preview) return null;
+                    return (
+                      <div key={index} className="rounded-lg border bg-muted/30 px-3 py-2 text-sm">
+                        <div className="text-xs text-muted-foreground">
+                          {index === 0 ? "Прогноз по базовой" : "Прогноз по условной"}
+                        </div>
+                        <div className="font-medium tabular-nums">
+                          +{formatMoney(String(preview.perDay))} ₽ / день
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">
+                            ≈ {formatMoney(String(preview.perMonth))} ₽ / 30 дней
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="space-y-2 border-t pt-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-sm font-medium">История начислений</div>
+                    {interestHistory.length > 0 && (
+                      <div className="text-xs text-muted-foreground">
+                        Всего: {formatMoney(String(interestTotal))} ₽
+                      </div>
+                    )}
+                  </div>
+
+                  {interestHistory.length === 0 ? (
+                    <div className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+                      Начислений пока нет. Проценты начисляются раз в день за прошедший день — на
+                      остаток на начало следующего дня.
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {interestHistory.slice(0, 10).map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/40"
+                        >
+                          <span className="truncate text-muted-foreground">
+                            {item.comment ?? formatDayMonth(item.occurredAt.slice(0, 10))}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <span className="font-medium tabular-nums text-income">
+                              +{formatMoney(item.amount)} ₽
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-muted-foreground"
+                              title="Редактировать начисление"
+                              aria-label="Редактировать начисление"
+                              onClick={() => openTxEdit(item)}
+                            >
+                              <Pencil size={14} />
+                            </Button>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardContent className="p-0">
+              <div className="flex items-center justify-between gap-2 border-b px-4 py-3">
+                <div className="font-medium">Операции по счёту</div>
+                <div className="text-xs text-muted-foreground">
+                  {data ? `Всего операций: ${data.total}` : ""}
+                </div>
+              </div>
+
+              {!data || data.items.length === 0 ? (
+                <div className="m-4 flex h-[140px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+                  Операций по этому счёту нет.
+                </div>
+              ) : (
+                <>
+                  <div>
+                    {data.items.map((transaction) => {
+                      const category = categories.get(transaction.categoryId);
+                      const isIncome = transaction.kind === "income";
+                      return (
+                        <div
+                          key={transaction.id}
+                          className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0"
+                        >
+                          <CategoryIcon
+                            icon={category?.icon}
+                            color={category?.color}
+                            kind={transaction.kind}
+                            size="sm"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5 font-medium">
+                              <span className="truncate">
+                                {category?.name ?? `Категория #${transaction.categoryId}`}
+                              </span>
+                              {transaction.source === "interest" && (
+                                <Badge
+                                  variant="secondary"
+                                  className="bg-income/10 text-income"
+                                  title="Начисление процентов по накопительному счёту"
+                                >
+                                  %
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {formatOccurredAt(transaction.occurredAt)}
+                              {transaction.comment ? ` · ${transaction.comment}` : ""}
+                            </div>
+                          </div>
+                          <div
+                            className={cn(
+                              "shrink-0 font-semibold tabular-nums",
+                              isIncome ? "text-income" : "text-expense",
+                            )}
+                          >
+                            {isIncome ? "+" : "−"}
+                            {formatMoney(transaction.amount)} ₽
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0 text-muted-foreground"
+                            title="Редактировать операцию"
+                            aria-label="Редактировать операцию"
+                            onClick={() => openTxEdit(transaction)}
+                          >
+                            <Pencil />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="shrink-0 text-muted-foreground hover:text-destructive"
+                            title="Удалить операцию"
+                            aria-label="Удалить операцию"
+                            disabled={busyId === transaction.id}
+                            onClick={() => void handleDeleteTransaction(transaction.id)}
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {data.items.length < data.total && (
+                    <div className="flex justify-center p-3">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={loadingMore}
+                        onClick={() => void loadMore()}
+                      >
+                        {loadingMore ? "Загружаем…" : "Показать ещё"}
+                      </Button>
+                    </div>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </>
+      )}
+
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(open) => {
+          setDialogOpen(open);
+          if (!open) setFormError(null);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Редактировать счёт</DialogTitle>
+            <DialogDescription>
+              Название, тип, начальный остаток и архив
+              {formType === "savings" ? ", ставки и условие начисления процентов" : ""}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="acc-edit-name">Название</Label>
+              <Input
+                id="acc-edit-name"
+                required
+                maxLength={120}
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="acc-edit-type">Тип</Label>
+                <Select value={formType} onValueChange={(value) => setFormType(value as AccountType)}>
+                  <SelectTrigger id="acc-edit-type" aria-label="Тип счёта">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {ACCOUNT_TYPES.map((item) => (
+                      <SelectItem key={item.value} value={item.value}>
+                        <span className="flex items-center gap-2">
+                          <item.Icon size={16} aria-hidden="true" />
+                          {item.label}
+                        </span>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="acc-edit-initial">Начальный остаток, ₽</Label>
+                <Input
+                  id="acc-edit-initial"
+                  type="number"
+                  step="0.01"
+                  value={formInitial}
+                  onChange={(e) => setFormInitial(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="acc-edit-archived"
+                checked={formArchived}
+                onCheckedChange={setFormArchived}
+              />
+              <Label htmlFor="acc-edit-archived" className="font-normal text-muted-foreground">
+                В архиве
+              </Label>
+            </div>
+
+            {formType === "savings" && (
+              <InterestFields
+                values={formInterest}
+                onChange={(patch) => setFormInterest((prev) => ({ ...prev, ...patch }))}
+                accounts={conditionCandidates}
+                idPrefix="acc-edit"
+              />
+            )}
+
+            {formError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                {formError}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? "Сохраняем…" : "Сохранить"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={txDialogOpen} onOpenChange={setTxDialogOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Редактировать операцию</DialogTitle>
+            <DialogDescription>
+              Начисления процентов (пометка «%») тоже можно менять и удалять
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleTxSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="acc-tx-category">Категория</Label>
+              <Select value={txCategoryId} onValueChange={setTxCategoryId}>
+                <SelectTrigger id="acc-tx-category">
+                  <SelectValue placeholder="Выберите категорию" />
+                </SelectTrigger>
+                <SelectContent>
+                  {categoryList.map((category) => (
+                    <SelectItem key={category.id} value={String(category.id)}>
+                      <span className="flex items-center gap-2">
+                        <CategoryIcon
+                          icon={category.icon}
+                          color={category.color}
+                          kind={category.kind}
+                          size="sm"
+                        />
+                        {category.name}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="acc-tx-amount">Сумма, ₽</Label>
+                <Input
+                  id="acc-tx-amount"
+                  required
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="0.00"
+                  value={txAmount}
+                  onChange={(e) => setTxAmount(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="acc-tx-occurred">Дата и время</Label>
+                <Input
+                  id="acc-tx-occurred"
+                  required
+                  type="datetime-local"
+                  value={txOccurredAt}
+                  onChange={(e) => setTxOccurredAt(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="acc-tx-comment">Комментарий</Label>
+              <Input
+                id="acc-tx-comment"
+                maxLength={500}
+                placeholder="Необязательно"
+                value={txComment}
+                onChange={(e) => setTxComment(e.target.value)}
+              />
+            </div>
+
+            {txError && (
+              <p role="alert" className="m-0 text-sm text-destructive">
+                {txError}
+              </p>
+            )}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setTxDialogOpen(false)}>
+                Отмена
+              </Button>
+              <Button type="submit" disabled={txSaving}>
+                {txSaving ? "Сохраняем…" : "Сохранить"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

@@ -5,6 +5,7 @@ import RequireAuth from "./components/RequireAuth";
 import { Toaster } from "@/components/ui/sonner";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
+import AccountDetailPage from "./pages/accounting/AccountDetailPage";
 import AccountsPage from "./pages/accounting/AccountsPage";
 import CategoriesPage from "./pages/accounting/CategoriesPage";
 import TransactionsPage from "./pages/accounting/TransactionsPage";
@@ -60,6 +61,7 @@ export default function App() {
               />
               <Route path="/accounting/categories" element={<CategoriesPage />} />
               <Route path="/accounting/accounts" element={<AccountsPage />} />
+              <Route path="/accounting/accounts/:id" element={<AccountDetailPage />} />
             </Route>
           </Route>
 

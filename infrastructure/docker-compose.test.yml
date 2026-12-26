@@ -20,14 +20,54 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-delivery_test}
       ENV_FILE: /app/infrastructure/.env.test
+      REDIS_URL: redis://redis:6379/0
       RUN_MIGRATIONS: "true"
     ports:
       - "8001:8000"
     depends_on:
       - db
+      - redis
     volumes:
       - ../backend:/app
     command: uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+
+  redis:
+    image: redis:7-alpine
+    container_name: delivery_redis
+    ports:
+      - "6381:6379"
+
+  celery_worker:
+    build:
+      context: ../backend
+    container_name: delivery_celery_worker
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-delivery_test}
+      ENV_FILE: /app/infrastructure/.env.test
+      REDIS_URL: redis://redis:6379/0
+      RUN_MIGRATIONS: "false"
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ../backend:/app
+    command: celery -A app.core.celery_app worker --loglevel=info --concurrency=1
+
+  celery_beat:
+    build:
+      context: ../backend
+    container_name: delivery_celery_beat
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-delivery_test}
+      ENV_FILE: /app/infrastructure/.env.test
+      REDIS_URL: redis://redis:6379/0
+      RUN_MIGRATIONS: "false"
+    depends_on:
+      - db
+      - redis
+    volumes:
+      - ../backend:/app
+    command: celery -A app.core.celery_app beat --loglevel=info
 
   nginx:
     image: nginx:alpine

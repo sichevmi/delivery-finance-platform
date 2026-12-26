@@ -69,10 +69,20 @@ def test_default_categories_created_lazily(client, auth_headers):
     categories = _get_categories(client, auth_headers)
     income = [c for c in categories if c["kind"] == "income"]
     expense = [c for c in categories if c["kind"] == "expense"]
-    assert len(income) == 4
+    # 4 базовых дохода + системная «Проценты по вкладу»
+    assert len(income) == 5
     assert len(expense) == 6
     assert all(c["isArchived"] is False for c in categories)
     assert {"Зарплата", "Продукты"} <= {c["name"] for c in categories}
+
+    # Системная категория для начислений процентов
+    interest = [c for c in categories if c["isSystem"]]
+    assert len(interest) == 1
+    assert interest[0]["name"] == "Проценты по вкладу"
+    assert interest[0]["kind"] == "income"
+    assert interest[0]["icon"] == "percent"
+    assert interest[0]["color"] == "#22c55e"
+    assert all(c["isSystem"] is False for c in categories if c is not interest[0])
 
     # Иконки — ключи lucide (kebab-case, не эмодзи), цвет из палитры задан
     for category in categories:
@@ -733,3 +743,251 @@ def test_accounting_does_not_touch_public_tables(db_session, client, auth_header
     assert Account.__table__.schema == "accounting"
     assert Category.__table__.schema == "accounting"
     assert Transaction.__table__.schema == "accounting"
+
+
+# ============================================================
+# НАКОПИТЕЛЬНЫЙ СЧЁТ «СЕЙВ»: ПАРАМЕТРЫ ПРОЦЕНТОВ (API)
+# ============================================================
+
+
+def test_bank_account_type_is_rejected(client, auth_headers):
+    """Тип bank убран: допустимы cash | card | savings."""
+    response = client.post(
+        f"{BASE}/accounts",
+        json={"name": "Банк", "type": "bank"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+    account = _create_account(client, auth_headers)
+    response = client.patch(
+        f"{BASE}/accounts/{account['id']}", json={"type": "bank"}, headers=auth_headers
+    )
+    assert response.status_code == 422
+
+
+def test_savings_account_interest_fields_roundtrip(client, auth_headers):
+    account = _create_account(
+        client,
+        auth_headers,
+        name="Сейв",
+        type="savings",
+        initialBalance="1000.00",
+        interestRate="13",
+        interestRatePromo="15.5",
+        promoUntil="2026-02-01",
+        interestRateConditional="16",
+        conditionType="daily_spend",
+        conditionAmount="5000",
+    )
+    assert account["type"] == "savings"
+    assert _d(account["interestRate"]) == Decimal("13")
+    assert _d(account["interestRatePromo"]) == Decimal("15.5")
+    assert account["promoUntil"] == "2026-02-01"
+    assert _d(account["interestRateConditional"]) == Decimal("16")
+    assert account["interestPayout"] == "daily"
+    assert account["conditionType"] == "daily_spend"
+    assert _d(account["conditionAmount"]) == Decimal("5000")
+    assert account["conditionAccountId"] is None
+
+    listed = client.get(f"{BASE}/accounts", headers=auth_headers).json()
+    assert _d(listed[0]["interestRate"]) == Decimal("13")
+
+
+def test_savings_patch_clears_nullable_interest_fields(client, auth_headers):
+    account = _create_account(
+        client,
+        auth_headers,
+        name="Сейв",
+        type="savings",
+        interestRate="13",
+        interestRatePromo="15",
+        promoUntil="2026-02-01",
+        interestRateConditional="16",
+        conditionAmount="5000",
+    )
+    # Явный null очищает значение, не переданные поля остаются
+    response = client.patch(
+        f"{BASE}/accounts/{account['id']}",
+        json={"interestRatePromo": None, "promoUntil": None, "conditionAmount": None},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated["interestRatePromo"] is None
+    assert updated["promoUntil"] is None
+    assert updated["conditionAmount"] is None
+    assert _d(updated["interestRate"]) == Decimal("13")
+    assert _d(updated["interestRateConditional"]) == Decimal("16")
+
+    # PATCH только имени не затирает ставки (exclude_unset)
+    response = client.patch(
+        f"{BASE}/accounts/{account['id']}", json={"name": "Сейв 2"}, headers=auth_headers
+    )
+    assert response.status_code == 200
+    assert _d(response.json()["interestRate"]) == Decimal("13")
+
+
+def test_savings_interest_rate_validation(client, auth_headers):
+    response = client.post(
+        f"{BASE}/accounts",
+        json={"name": "Сейв", "type": "savings", "interestRate": "-1"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+    response = client.post(
+        f"{BASE}/accounts",
+        json={"name": "Сейв", "type": "savings", "interestRate": "1001"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+    response = client.post(
+        f"{BASE}/accounts",
+        json={"name": "Сейв", "type": "savings", "interestPayout": "monthly"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+    response = client.post(
+        f"{BASE}/accounts",
+        json={"name": "Сейв", "type": "savings", "conditionType": "unknown"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 422
+
+
+def test_savings_condition_account_validation(client, auth_headers, second_user_headers):
+    savings = _create_account(client, auth_headers, name="Сейв", type="savings", interestRate="13")
+    card = _create_account(client, auth_headers, name="Карта", type="card")
+
+    # Другой свой счёт — можно
+    response = client.patch(
+        f"{BASE}/accounts/{savings['id']}",
+        json={"conditionAccountId": card["id"], "conditionType": "daily_spend"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["conditionAccountId"] == card["id"]
+
+    # Сам себя — 400
+    response = client.patch(
+        f"{BASE}/accounts/{savings['id']}",
+        json={"conditionAccountId": savings["id"]},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+    # Несуществующий счёт — 404
+    response = client.patch(
+        f"{BASE}/accounts/{savings['id']}",
+        json={"conditionAccountId": 999999},
+        headers=auth_headers,
+    )
+    assert response.status_code == 404
+
+    # Чужой счёт — 404
+    foreign = _create_account(client, second_user_headers, name="Чужая карта", type="card")
+    response = client.patch(
+        f"{BASE}/accounts/{savings['id']}",
+        json={"conditionAccountId": foreign["id"]},
+        headers=auth_headers,
+    )
+    assert response.status_code == 404
+
+    # Архивный счёт — 400
+    client.patch(f"{BASE}/accounts/{card['id']}", json={"isArchived": True}, headers=auth_headers)
+    response = client.patch(
+        f"{BASE}/accounts/{savings['id']}",
+        json={"conditionAccountId": card["id"]},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+    # Создание сразу со счётом-условием (архивный — 400)
+    response = client.post(
+        f"{BASE}/accounts",
+        json={
+            "name": "Сейв 2",
+            "type": "savings",
+            "interestRateConditional": "16",
+            "conditionAccountId": card["id"],
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+
+
+def test_delete_condition_account_clears_reference(client, auth_headers):
+    card = _create_account(client, auth_headers, name="Карта", type="card")
+    savings = _create_account(
+        client,
+        auth_headers,
+        name="Сейв",
+        type="savings",
+        interestRate="13",
+        interestRateConditional="16",
+        conditionAccountId=card["id"],
+    )
+    assert savings["conditionAccountId"] == card["id"]
+
+    response = client.delete(f"{BASE}/accounts/{card['id']}", headers=auth_headers)
+    assert response.status_code == 204
+
+    listed = client.get(f"{BASE}/accounts", headers=auth_headers).json()
+    assert listed[0]["id"] == savings["id"]
+    assert listed[0]["conditionAccountId"] is None
+    # Условная ставка осталась, но условие больше не выполнится
+    assert _d(listed[0]["interestRateConditional"]) == Decimal("16")
+
+
+def test_system_interest_category_is_protected(client, auth_headers):
+    categories = _get_categories(client, auth_headers)
+    interest = next(c for c in categories if c["isSystem"])
+
+    response = client.patch(
+        f"{BASE}/categories/{interest['id']}", json={"isArchived": True}, headers=auth_headers
+    )
+    assert response.status_code == 400
+
+    response = client.delete(f"{BASE}/categories/{interest['id']}", headers=auth_headers)
+    assert response.status_code == 400
+
+    # Переименование системной категории не запрещено
+    response = client.patch(
+        f"{BASE}/categories/{interest['id']}",
+        json={"name": "Проценты"},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["isSystem"] is True
+
+
+def test_transaction_source_is_manual_by_default(client, auth_headers):
+    """Клиент не может выставить source/isSystem — операция всегда ручная."""
+    account = _create_account(client, auth_headers)
+    category = _first_category(client, auth_headers, "expense")
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": account["id"],
+            "categoryId": category["id"],
+            "amount": "10",
+            "occurredAt": "2026-01-10T12:00:00",
+            "source": "interest",
+            "isSystem": True,
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+    transaction = response.json()
+    assert transaction["source"] == "manual"
+    assert transaction["isSystem"] is False
+
+    # Фильтр source работает
+    listed = client.get(f"{BASE}/transactions", params={"source": "interest"}, headers=auth_headers)
+    assert listed.status_code == 200
+    assert listed.json()["items"] == []
+    listed = client.get(f"{BASE}/transactions", params={"source": "manual"}, headers=auth_headers)
+    assert [t["id"] for t in listed.json()["items"]] == [transaction["id"]]

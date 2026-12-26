@@ -52,6 +52,11 @@ DEFAULT_EXPENSE_CATEGORIES = [
     ("Прочие расходы", "circle-minus", "#6366f1"),
 ]
 
+# Системная категория, в которую падают начисления процентов по накопительному счёту.
+INTEREST_CATEGORY_NAME = "Проценты по вкладу"
+INTEREST_CATEGORY_ICON = "percent"
+INTEREST_CATEGORY_COLOR = "#22c55e"
+
 
 # ============================================================
 # ВСПОМОГАТЕЛЬНОЕ
@@ -65,6 +70,13 @@ def _to_decimal(value) -> Decimal:
     if isinstance(value, Decimal):
         return value
     return Decimal(str(value))
+
+
+def _to_decimal_opt(value) -> Optional[Decimal]:
+    """Как ``_to_decimal``, но ``None`` остаётся ``None`` (nullable-поля ставок)."""
+    if value is None:
+        return None
+    return _to_decimal(value)
 
 
 def _quantize(value: Decimal) -> Decimal:
@@ -106,7 +118,58 @@ def ensure_defaults(db: Session, user_id: int) -> None:
     for name, icon, color in DEFAULT_EXPENSE_CATEGORIES:
         db.add(Category(user_id=user_id, name=name, kind="expense", icon=icon, color=color))
     db.commit()
+    ensure_interest_category(db, user_id)
     logger.info("✅ Accounting default categories created for user %s", user_id)
+
+
+def ensure_interest_category(db: Session, user_id: int, commit: bool = True) -> Category:
+    """Возвращает системную категорию «Проценты по вкладу», создавая её при отсутствии.
+
+    Ищем по ``is_system=True AND kind='income'`` (переименование категории
+    пользователем не ломает поиск). Если у пользователя уже есть категория
+    с таким именем (создана вручную), помечаем её системной и разархивируем.
+    """
+    category = (
+        db.query(Category)
+        .filter(
+            Category.user_id == user_id,
+            Category.kind == "income",
+            Category.is_system.is_(True),
+        )
+        .first()
+    )
+    if category is None:
+        category = (
+            db.query(Category)
+            .filter(
+                Category.user_id == user_id,
+                Category.kind == "income",
+                Category.name == INTEREST_CATEGORY_NAME,
+            )
+            .first()
+        )
+        if category is not None:
+            category.is_system = True
+
+    if category is None:
+        category = Category(
+            user_id=user_id,
+            name=INTEREST_CATEGORY_NAME,
+            kind="income",
+            icon=INTEREST_CATEGORY_ICON,
+            color=INTEREST_CATEGORY_COLOR,
+            is_system=True,
+        )
+        db.add(category)
+    elif category.is_archived:
+        category.is_archived = False
+
+    if commit:
+        db.commit()
+        db.refresh(category)
+    else:
+        db.flush()
+    return category
 
 
 # ============================================================
@@ -151,10 +214,39 @@ def _account_out(account: Account, balance: Decimal) -> schemas.AccountOut:
         currency=account.currency,
         initial_balance=_to_decimal(account.initial_balance),
         balance=_quantize(balance),
+        interest_rate=_to_decimal_opt(account.interest_rate),
+        interest_rate_promo=_to_decimal_opt(account.interest_rate_promo),
+        promo_until=account.promo_until,
+        interest_rate_conditional=_to_decimal_opt(account.interest_rate_conditional),
+        condition_account_id=account.condition_account_id,
+        interest_payout=account.interest_payout or "daily",
+        condition_type=account.condition_type,
+        condition_amount=_to_decimal_opt(account.condition_amount),
         is_archived=account.is_archived,
         created_at=account.created_at,
         updated_at=account.updated_at,
     )
+
+
+def _validate_condition_account(
+    db: Session, user_id: int, condition_account_id: Optional[int], self_id: Optional[int] = None
+) -> None:
+    """Проверяет счёт-условие: существует у пользователя, не в архиве, не сам счёт."""
+    if condition_account_id is None:
+        return
+    if self_id is not None and condition_account_id == self_id:
+        raise HTTPException(
+            status_code=400, detail="Счёт-условие не может совпадать с самим накопительным счётом"
+        )
+    account = (
+        db.query(Account)
+        .filter(Account.id == condition_account_id, Account.user_id == user_id)
+        .first()
+    )
+    if account is None:
+        raise HTTPException(status_code=404, detail="Счёт-условие не найден")
+    if account.is_archived:
+        raise HTTPException(status_code=400, detail="Счёт-условие в архиве — выберите другой счёт")
 
 
 def list_accounts(
@@ -173,17 +265,44 @@ def list_accounts(
 
 
 def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> schemas.AccountOut:
+    _validate_condition_account(db, user_id, data.condition_account_id)
     account = Account(
         user_id=user_id,
         name=data.name,
         type=data.type,
         currency=data.currency,
         initial_balance=_to_decimal(data.initial_balance),
+        interest_rate=_to_decimal_opt(data.interest_rate),
+        interest_rate_promo=_to_decimal_opt(data.interest_rate_promo),
+        promo_until=data.promo_until,
+        interest_rate_conditional=_to_decimal_opt(data.interest_rate_conditional),
+        condition_account_id=data.condition_account_id,
+        interest_payout=data.interest_payout,
+        condition_type=data.condition_type,
+        condition_amount=_to_decimal_opt(data.condition_amount),
     )
     db.add(account)
     db.commit()
     db.refresh(account)
     return _account_out(account, _to_decimal(account.initial_balance))
+
+
+# Nullable-поля процентов: явный null в PATCH очищает значение.
+_NULLABLE_INTEREST_FIELDS = (
+    "interest_rate",
+    "interest_rate_promo",
+    "promo_until",
+    "interest_rate_conditional",
+    "condition_account_id",
+    "condition_type",
+    "condition_amount",
+)
+_DECIMAL_INTEREST_FIELDS = (
+    "interest_rate",
+    "interest_rate_promo",
+    "interest_rate_conditional",
+    "condition_amount",
+)
 
 
 def update_account(
@@ -198,6 +317,20 @@ def update_account(
         account.initial_balance = _to_decimal(payload["initial_balance"])
     if "is_archived" in payload and payload["is_archived"] is not None:
         account.is_archived = payload["is_archived"]
+
+    if "condition_account_id" in payload:
+        _validate_condition_account(
+            db, user_id, payload["condition_account_id"], self_id=account.id
+        )
+    for field in _NULLABLE_INTEREST_FIELDS:
+        if field in payload:
+            value = payload[field]
+            if field in _DECIMAL_INTEREST_FIELDS:
+                value = _to_decimal_opt(value)
+            setattr(account, field, value)
+    if payload.get("interest_payout") is not None:
+        account.interest_payout = payload["interest_payout"]
+
     db.commit()
     db.refresh(account)
 
@@ -219,6 +352,11 @@ def delete_account(db: Session, user_id: int, account_id: int) -> None:
             status_code=400,
             detail="Нельзя удалить счёт с операциями — перенесите операции или архивируйте счёт",
         )
+    # Страховка для диалектов без FK ON DELETE SET NULL (SQLite в тестах):
+    # снимаем ссылки «счёт-условие» у накопительных счетов пользователя.
+    db.query(Account).filter(
+        Account.user_id == user_id, Account.condition_account_id == account_id
+    ).update({Account.condition_account_id: None}, synchronize_session=False)
     db.delete(account)
     db.commit()
 
@@ -259,6 +397,7 @@ def list_categories(
     include_archived: bool = False,
 ) -> list[schemas.CategoryOut]:
     ensure_defaults(db, user_id)
+    ensure_interest_category(db, user_id)
     query = db.query(Category).filter(Category.user_id == user_id)
     if kind is not None:
         query = query.filter(Category.kind == kind)
@@ -296,6 +435,12 @@ def update_category(
             _validate_parent(db, user_id, parent_id, category.kind, self_id=category.id)
         category.parent_id = parent_id
 
+    if "is_archived" in payload and payload["is_archived"] is True and category.is_system:
+        raise HTTPException(
+            status_code=400,
+            detail="Системную категорию нельзя архивировать — по ней начисляются проценты",
+        )
+
     for field in ("name", "icon", "color"):
         if field in payload and payload[field] is not None:
             setattr(category, field, payload[field])
@@ -309,6 +454,11 @@ def update_category(
 
 def delete_category(db: Session, user_id: int, category_id: int) -> None:
     category = _get_category_or_404(db, user_id, category_id)
+    if category.is_system:
+        raise HTTPException(
+            status_code=400,
+            detail="Системную категорию нельзя удалить — по ней начисляются проценты",
+        )
     has_transactions = (
         db.query(Transaction.id)
         .filter(Transaction.user_id == user_id, Transaction.category_id == category_id)
@@ -370,6 +520,7 @@ def _transactions_filters(
     category_id: Optional[int] = None,
     account_id: Optional[int] = None,
     q: Optional[str] = None,
+    source: Optional[str] = None,
 ):
     start, end = _date_range_bounds(date_from, date_to)
     conditions = [Transaction.user_id == user_id]
@@ -383,6 +534,8 @@ def _transactions_filters(
         conditions.append(Transaction.category_id == category_id)
     if account_id is not None:
         conditions.append(Transaction.account_id == account_id)
+    if source is not None:
+        conditions.append(Transaction.source == source)
     if q:
         conditions.append(Transaction.comment.ilike(f"%{q}%"))
     return conditions
@@ -397,12 +550,13 @@ def list_transactions(
     category_id: Optional[int] = None,
     account_id: Optional[int] = None,
     q: Optional[str] = None,
+    source: Optional[str] = None,
     limit: int = 100,
     offset: int = 0,
 ) -> schemas.TransactionListOut:
     ensure_defaults(db, user_id)
     conditions = _transactions_filters(
-        user_id, date_from, date_to, kind, category_id, account_id, q
+        user_id, date_from, date_to, kind, category_id, account_id, q, source
     )
 
     total = db.query(func.count(Transaction.id)).filter(*conditions).scalar() or 0
@@ -452,6 +606,8 @@ def create_transaction(
         amount=_to_decimal(data.amount),
         occurred_at=_normalize_dt(data.occurred_at),
         comment=data.comment,
+        source="manual",
+        is_system=False,
     )
     db.add(transaction)
     db.commit()

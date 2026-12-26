@@ -1,5 +1,6 @@
 import {
   type LucideIcon,
+  Pencil,
   Plus,
   RefreshCw,
   Scale,
@@ -12,9 +13,10 @@ import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import * as api from "../../api/accounting";
-import type { Category, Kind, TransactionList } from "../../api/accounting";
+import type { Category, Kind, Transaction, TransactionList } from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
@@ -141,6 +143,7 @@ export default function TransactionsPage() {
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
+  const [editingId, setEditingId] = useState<number | null>(null);
   const [formKind, setFormKind] = useState<Kind>("expense");
   const [formCategoryId, setFormCategoryId] = useState("");
   const [formAccountId, setFormAccountId] = useState("");
@@ -246,10 +249,37 @@ export default function TransactionsPage() {
 
   const handleFormOpenChange = (next: boolean) => {
     setFormOpen(next);
-    if (!next) setFormError(null);
+    if (!next) {
+      setFormError(null);
+      setEditingId(null);
+    }
   };
 
-  const handleCreate = async (event: FormEvent) => {
+  const openCreate = () => {
+    setEditingId(null);
+    setFormError(null);
+    setFormKind("expense");
+    setFormAmount("");
+    setFormComment("");
+    setFormOccurredAt(nowLocalInput());
+    setFormOpen(true);
+  };
+
+  /** Редактирование любой операции, включая начисления процентов (source=interest). */
+  const openEdit = (transaction: Transaction) => {
+    setEditingId(transaction.id);
+    setFormError(null);
+    setFormKind(transaction.kind);
+    setFormCategoryId(String(transaction.categoryId));
+    setFormAccountId(String(transaction.accountId));
+    setFormAmount(String(transaction.amount));
+    // «2026-01-25T00:00:00» → «2026-01-25T00:00» (формат datetime-local)
+    setFormOccurredAt(transaction.occurredAt.slice(0, 16));
+    setFormComment(transaction.comment ?? "");
+    setFormOpen(true);
+  };
+
+  const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
     const amount = Number(formAmount.replace(",", "."));
@@ -268,18 +298,25 @@ export default function TransactionsPage() {
     setSaving(true);
     try {
       const occurredAt = formOccurredAt.length === 16 ? `${formOccurredAt}:00` : formOccurredAt;
-      await api.createTransaction({
+      const payload: api.TransactionPayload = {
         accountId: Number(formAccountId),
         categoryId: Number(formCategoryId),
         amount: amount.toFixed(2),
         occurredAt,
         comment: formComment.trim() || null,
-      });
-      setFormAmount("");
-      setFormComment("");
-      setFormOccurredAt(nowLocalInput());
+      };
+      if (editingId !== null) {
+        await api.updateTransaction(editingId, payload);
+        toast.success("Операция обновлена");
+      } else {
+        await api.createTransaction(payload);
+        setFormAmount("");
+        setFormComment("");
+        setFormOccurredAt(nowLocalInput());
+        toast.success("Операция добавлена");
+      }
       setFormOpen(false);
-      toast.success("Операция добавлена");
+      setEditingId(null);
       await loadTransactions();
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : "Не удалось сохранить операцию");
@@ -327,7 +364,7 @@ export default function TransactionsPage() {
           <Button
             type="button"
             disabled={refsLoaded && accounts.length === 0}
-            onClick={() => setFormOpen(true)}
+            onClick={openCreate}
           >
             <Plus />
             Добавить операцию
@@ -512,7 +549,7 @@ export default function TransactionsPage() {
                     <TableHead>Счёт</TableHead>
                     <TableHead>Дата</TableHead>
                     <TableHead className="text-right">Сумма</TableHead>
-                    <TableHead className="w-12" />
+                    <TableHead className="w-24" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -534,8 +571,17 @@ export default function TransactionsPage() {
                               size="sm"
                             />
                             <div className="min-w-0">
-                              <div className="font-medium">
-                                {category?.name ?? `#${transaction.categoryId}`}
+                              <div className="flex items-center gap-1.5 font-medium">
+                                <span>{category?.name ?? `#${transaction.categoryId}`}</span>
+                                {transaction.source === "interest" && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="bg-income/10 text-income"
+                                    title="Начисление процентов по накопительному счёту"
+                                  >
+                                    %
+                                  </Badge>
+                                )}
                               </div>
                               {transaction.comment && (
                                 <div className="text-xs text-muted-foreground">
@@ -560,19 +606,32 @@ export default function TransactionsPage() {
                           {isIncome ? "+" : "−"}
                           {formatMoney(transaction.amount)} ₽
                         </TableCell>
-                        <TableCell className="w-12 text-right">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-destructive"
-                            title="Удалить операцию"
-                            aria-label="Удалить операцию"
-                            disabled={deletingId === transaction.id}
-                            onClick={() => void handleDelete(transaction.id)}
-                          >
-                            <Trash2 />
-                          </Button>
+                        <TableCell className="w-24 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="text-muted-foreground"
+                              title="Редактировать операцию"
+                              aria-label="Редактировать операцию"
+                              onClick={() => openEdit(transaction)}
+                            >
+                              <Pencil />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="text-muted-foreground hover:text-destructive"
+                              title="Удалить операцию"
+                              aria-label="Удалить операцию"
+                              disabled={deletingId === transaction.id}
+                              onClick={() => void handleDelete(transaction.id)}
+                            >
+                              <Trash2 />
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -603,10 +662,10 @@ export default function TransactionsPage() {
       <Dialog open={formOpen} onOpenChange={handleFormOpenChange}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Новая операция</DialogTitle>
+            <DialogTitle>{editingId !== null ? "Редактировать операцию" : "Новая операция"}</DialogTitle>
             <DialogDescription>Доход или расход по счёту и категории</DialogDescription>
           </DialogHeader>
-          <form onSubmit={handleCreate} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4">
             <Tabs value={formKind} onValueChange={(value) => setFormKind(value as Kind)}>
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="expense">Расход</TabsTrigger>
@@ -706,11 +765,15 @@ export default function TransactionsPage() {
             )}
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setFormOpen(false)}>
+              <Button type="button" variant="outline" onClick={() => handleFormOpenChange(false)}>
                 Отмена
               </Button>
               <Button type="submit" disabled={saving || accounts.length === 0}>
-                {saving ? "Сохраняем…" : "Добавить"}
+                {saving
+                  ? "Сохраняем…"
+                  : editingId !== null
+                    ? "Сохранить"
+                    : "Добавить"}
               </Button>
             </DialogFooter>
           </form>
