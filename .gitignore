@@ -10,6 +10,10 @@ venv/
 .pytest_cache/
 .mypy_cache/
 
+# Celery beat (runtime schedule state)
+celerybeat-schedule
+celerybeat-schedule.*
+
 # Node
 node_modules/
 dist/
