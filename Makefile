@@ -10,13 +10,18 @@ TEST_ENV = infrastructure/.env.test
 SSH_KEY = ~/.ssh/id_ed25519
 TEST_HOST = root@195.19.20.178
 SSH = ssh -i $(SSH_KEY) $(TEST_HOST)
+SCP = scp -i $(SSH_KEY)
 
 # Параметры деплоя
 DRY_RUN ?= 0
 DEPLOY_REMOTE_DIR = /var/www/delivery-finance-platform
-# Сборка web-бухгалтерии на стенде (Node.js v20 установлен на хосте)
-WEB_REMOTE_BUILD = cd $(DEPLOY_REMOTE_DIR)/web && npm ci --no-audit --no-fund && npm run build
-DEPLOY_TEST_REMOTE_CMD = cd $(DEPLOY_REMOTE_DIR) && git pull origin develop && cd web && npm ci --no-audit --no-fund && npm run build && cd ../infrastructure && docker-compose --env-file .env.test down && docker-compose --env-file .env.test up -d && sleep 5 && docker exec $(BACKEND_CONTAINER) alembic upgrade head
+DEPLOY_TEST_REMOTE_CMD = cd $(DEPLOY_REMOTE_DIR) && git pull origin develop && cd infrastructure && docker-compose --env-file .env.test down && docker-compose --env-file .env.test up -d && sleep 5 && docker exec $(BACKEND_CONTAINER) alembic upgrade head
+
+# Web-бухгалтерия: статика собирается ЛОКАЛЬНО и загружается на стенд по scp.
+# На стенде сборка не выполняется: 956 MiB RAM при запущенных backend/db/redis/celery
+# (vite build убивается OOM-killer'ом) и почти полный корневой раздел (9.8G).
+WEB_REMOTE_DIR = $(DEPLOY_REMOTE_DIR)/web
+WEB_UPLOAD_ARCHIVE = web/dist.tar.gz
 
 # Обёртка для dry-run: при DRY_RUN=1 команды только печатаются (без запуска shell)
 ifeq ($(DRY_RUN),1)
@@ -36,7 +41,7 @@ endif
         apk-debug apk-release apk-dev apk-test run-dev run-test \
         deploy build preflight \
         deploy-test test-logs test-restart test-rebuild test-upgrade-deps \
-        web-build web-deploy web-nginx \
+        web-deps web-build web-deploy web-nginx \
         clean clean-all init
 
 # ------------------------------
@@ -79,8 +84,9 @@ help:
 	@echo "  test-rebuild      - Rebuild backend image on test server"
 	@echo "  test-upgrade-deps - Upgrade bcrypt and passlib on test server"
 	@echo ""
+	@echo "  web-deps          - Install web dependencies (npm ci)"
 	@echo "  web-build         - Build web accounting UI locally (web/dist)"
-	@echo "  web-deploy        - Build web accounting UI on test server (npm ci + build)"
+	@echo "  web-deploy        - Build web locally and upload dist to test server (scp)"
 	@echo "  web-nginx         - Install nginx vhost for web UI on test server (port 80)"
 	@echo ""
 	@echo "  clean             - Clean Docker cache"
@@ -207,6 +213,7 @@ deploy:
 	@$(MAKE) DRY_RUN=$(DRY_RUN) preflight
 	@$(MAKE) DRY_RUN=$(DRY_RUN) build
 	@$(MAKE) DRY_RUN=$(DRY_RUN) test
+	@$(MAKE) DRY_RUN=$(DRY_RUN) web-deploy
 	@$(MAKE) DRY_RUN=$(DRY_RUN) deploy-test
 	@echo "=== Deploy pipeline finished ==="
 
@@ -239,20 +246,34 @@ test-rebuild:
 # ------------------------------
 # Статика раздаётся системным nginx стенда (vhost accounting-test, порт 80),
 # /api/ проксируется на delivery_backend (127.0.0.1:8001).
+# Сборка выполняется локально (vite build), на стенд загружается только готовый
+# web/dist (~1.8 MB) архивом через scp.
+# ВАЖНО: перед сборкой dev-сервер (npm run dev) нужно остановить — иначе npm ci
+# падает с EPERM на @esbuild/win32-x64/esbuild.exe.
+
+# Зависимости web (нужны при первом клоне или после изменения package.json)
+web-deps:
+	@echo "📦 Установка зависимостей web (npm ci)..."
+	cd web && npm ci --no-audit --no-fund
+	@echo "✅ Готово: web/node_modules"
 
 web-build:
 	@echo "🏗 Сборка web-бухгалтерии локально..."
-	cd web && npm ci --no-audit --no-fund && npm run build
+	cd web && npm run build
 	@echo "✅ Готово: web/dist"
 
 web-deploy:
-	@echo "🚀 Сборка web-бухгалтерии на тестовом сервере (195.19.20.178)..."
-	$(call RUN,$(SSH) "$(WEB_REMOTE_BUILD)")
-	@echo "✅ Статика собрана: /var/www/delivery-finance-platform/web/dist"
+	@echo "🚀 Сборка web локально и загрузка статики на тестовый сервер (195.19.20.178)..."
+	$(call RUN,cd web && npm run build)
+	$(call RUN,tar -czf $(WEB_UPLOAD_ARCHIVE) -C web dist)
+	$(call RUN,$(SCP) $(WEB_UPLOAD_ARCHIVE) $(TEST_HOST):/tmp/web-dist.tar.gz)
+	$(call RUN,$(SSH) "cd $(WEB_REMOTE_DIR) && rm -rf dist && tar --no-same-owner -xzf /tmp/web-dist.tar.gz && rm -f /tmp/web-dist.tar.gz && chmod -R u=rwX,go=rX dist && ls -la dist")
+	@echo "✅ Статика загружена: $(WEB_REMOTE_DIR)/dist"
 
 web-nginx:
 	@echo "⚙️ Установка nginx-vhost для web-бухгалтерии на тестовом сервере..."
-	$(call RUN,$(SSH) "cp $(DEPLOY_REMOTE_DIR)/infrastructure/nginx/accounting-test.conf /etc/nginx/sites-available/accounting-test && ln -sf ../sites-available/accounting-test /etc/nginx/sites-enabled/accounting-test && nginx -t && systemctl reload nginx")
+	$(call RUN,$(SCP) infrastructure/nginx/accounting-test.conf $(TEST_HOST):/etc/nginx/sites-available/accounting-test)
+	$(call RUN,$(SSH) "ln -sf ../sites-available/accounting-test /etc/nginx/sites-enabled/accounting-test && nginx -t && systemctl reload nginx")
 	@echo "✅ nginx перезагружен: http://195.19.20.178/"
 
 # ------------------------------

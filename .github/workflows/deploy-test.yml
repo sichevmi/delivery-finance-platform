@@ -12,6 +12,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Web-бухгалтерия: статика собирается на раннере (на стенде 956 MiB RAM,
+      # vite build там убивается OOM) и загружается готовым архивом.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Build web
+        run: |
+          cd web
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Pack web dist
+        run: tar -czf web-dist.tar.gz -C web dist
+
+      - name: Upload web dist
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.TEST_HOST }}
+          username: ${{ secrets.TEST_USER }}
+          key: ${{ secrets.TEST_SSH_KEY }}
+          source: "web-dist.tar.gz"
+          target: "/tmp"
+
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.0.0
         with:
@@ -21,10 +45,8 @@ jobs:
           script: |
             cd /var/www/delivery-finance-platform
             git pull origin develop
-            cd web
-            npm ci --no-audit --no-fund
-            npm run build
-            cd ../infrastructure
+            rm -rf web/dist && tar --no-same-owner -xzf /tmp/web-dist.tar.gz -C web && rm -f /tmp/web-dist.tar.gz && chmod -R u=rwX,go=rX web/dist
+            cd infrastructure
             docker-compose --env-file .env.test down
             docker-compose --env-file .env.test up -d
             sleep 5
