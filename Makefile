@@ -22,6 +22,9 @@ DEPLOY_TEST_REMOTE_CMD = cd $(DEPLOY_REMOTE_DIR) && git pull origin develop && c
 # (vite build убивается OOM-killer'ом) и почти полный корневой раздел (9.8G).
 WEB_REMOTE_DIR = $(DEPLOY_REMOTE_DIR)/web
 WEB_UPLOAD_ARCHIVE = web/dist.tar.gz
+# Команда распаковки статики на стенде вынесена в переменную: внутри
+# $(call RUN,...) запятая считается разделителем аргументов, а в chmod она есть.
+WEB_REMOTE_UNPACK = cd $(WEB_REMOTE_DIR) && rm -rf dist && tar --no-same-owner -m -xzf /tmp/web-dist.tar.gz && rm -f /tmp/web-dist.tar.gz && chmod -R u=rwX,go=rX dist && ls -la dist
 
 # Обёртка для dry-run: при DRY_RUN=1 команды только печатаются (без запуска shell)
 ifeq ($(DRY_RUN),1)
@@ -267,7 +270,7 @@ web-deploy:
 	$(call RUN,cd web && npm run build)
 	$(call RUN,tar -czf $(WEB_UPLOAD_ARCHIVE) -C web dist)
 	$(call RUN,$(SCP) $(WEB_UPLOAD_ARCHIVE) $(TEST_HOST):/tmp/web-dist.tar.gz)
-	$(call RUN,$(SSH) "cd $(WEB_REMOTE_DIR) && rm -rf dist && tar --no-same-owner -xzf /tmp/web-dist.tar.gz && rm -f /tmp/web-dist.tar.gz && chmod -R u=rwX,go=rX dist && ls -la dist")
+	$(call RUN,$(SSH) "$(WEB_REMOTE_UNPACK)")
 	@echo "✅ Статика загружена: $(WEB_REMOTE_DIR)/dist"
 
 web-nginx:
