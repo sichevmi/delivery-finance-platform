@@ -19,15 +19,29 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
   bool _isCustomCoefficient = false;
   final TextEditingController _customCoefficientController =
       TextEditingController();
-  final TextEditingController _commentController = TextEditingController();
 
-  final List<double> _coefficients = [1.0, 1.1, 1.2, 1.25, 1.5, 2.0, 2.5];
+  final List<double> _coefficients = [
+    1.0,
+    1.1,
+    1.15,
+    1.2,
+    1.25,
+    1.3,
+    1.4,
+    1.5,
+    2.0,
+  ];
 
   @override
   void dispose() {
     _customCoefficientController.dispose();
-    _commentController.dispose();
     super.dispose();
+  }
+
+  /// «1.0» → «1», «1.15» → «1.15» (без лишнего «.0»).
+  String _formatCoefficient(double coef) {
+    final text = coef.toString();
+    return text.endsWith('.0') ? text.substring(0, text.length - 2) : text;
   }
 
   @override
@@ -66,13 +80,18 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
+            GridView.count(
+              crossAxisCount: 3,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 1.6,
               children: _coefficients.map((coef) {
                 final isSelected =
                     !_isCustomCoefficient && _selectedCoefficient == coef;
                 return GestureDetector(
+                  key: ValueKey('coefficient_${_formatCoefficient(coef)}'),
                   onTap: () {
                     setState(() {
                       _selectedCoefficient = coef;
@@ -81,10 +100,7 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                     });
                   },
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
+                    alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: isSelected
                           ? const Color(0xFF6C63FF)
@@ -98,9 +114,9 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                       ),
                     ),
                     child: Text(
-                      coef.toString(),
+                      _formatCoefficient(coef),
                       style: TextStyle(
-                        fontSize: 16,
+                        fontSize: 20,
                         fontWeight:
                             isSelected ? FontWeight.bold : FontWeight.normal,
                         color:
@@ -145,6 +161,7 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
               Padding(
                 padding: const EdgeInsets.only(left: 40, top: 8),
                 child: TextField(
+                  key: const ValueKey('custom_coefficient_field'),
                   controller: _customCoefficientController,
                   keyboardType: TextInputType.numberWithOptions(decimal: true),
                   style: const TextStyle(color: Colors.white),
@@ -179,36 +196,6 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                   },
                 ),
               ),
-            const SizedBox(height: 24),
-            const Text(
-              'Комментарий',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _commentController,
-              style: const TextStyle(color: Colors.white),
-              maxLines: 3,
-              decoration: InputDecoration(
-                hintText: 'Введите комментарий к заказу...',
-                hintStyle: const TextStyle(color: Color(0xFF666666)),
-                filled: true,
-                fillColor: const Color(0xFF1E1E1E),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide:
-                      const BorderSide(color: Color(0xFF6C63FF), width: 2),
-                ),
-              ),
-            ),
             const SizedBox(height: 32),
             Row(
               children: [

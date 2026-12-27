@@ -1414,25 +1414,29 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               shopAddress: _state.shopAddress,
             ),
             const SizedBox(height: 10),
-            GpsControl(
-              useGps: _state.useGps,
-              distance: _state.distance,
-              gpsDistance: _state.gpsDistance,
-              isPaused: _state.isPaused,
-              useBypass: _state.useBypass && _state.currentSegment == 2,
-              paidDistanceInput: _state.paidDistanceInput,
-              showBypassTab: _state.currentSegment == 2,
-              onToggleGpsMode: _toggleGpsMode,
-              onManualDistanceChanged: (v) {
-                setState(() => _state = _state.copyWith(distance: v));
-                _scheduleDraftSave();
-              },
-              onTogglePause: _togglePause,
-              onToggleBypass:
-                  _state.currentSegment == 2 ? _toggleBypass : () {},
-              onPaidDistanceChanged: _updatePaidDistance,
-            ),
-            const SizedBox(height: 12),
+            // Виджет пробега нужен только на сегментах «в магазин» (0)
+            // и «путь до клиента» (2).
+            if (_state.currentSegment == 0 || _state.currentSegment == 2) ...[
+              GpsControl(
+                useGps: _state.useGps,
+                distance: _state.distance,
+                gpsDistance: _state.gpsDistance,
+                isPaused: _state.isPaused,
+                useBypass: _state.useBypass && _state.currentSegment == 2,
+                paidDistanceInput: _state.paidDistanceInput,
+                showBypassTab: _state.currentSegment == 2,
+                onToggleGpsMode: _toggleGpsMode,
+                onManualDistanceChanged: (v) {
+                  setState(() => _state = _state.copyWith(distance: v));
+                  _scheduleDraftSave();
+                },
+                onTogglePause: _togglePause,
+                onToggleBypass:
+                    _state.currentSegment == 2 ? _toggleBypass : () {},
+                onPaidDistanceChanged: _updatePaidDistance,
+              ),
+              const SizedBox(height: 12),
+            ],
             SegmentContent(
               currentSegment: _state.currentSegment,
               weight: _state.weight,
@@ -1443,7 +1447,6 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               manualShopAddress: _state.manualShopAddress,
               tip: _state.tip,
               shopAddressController: _shopAddressController,
-              onReturnToShop: () => _handleReturnToShop(),
               onWeightChanged: _updateWeight,
               onRetryGeocode: _retryGeocode,
               onManualShopAddressChanged: _onManualShopAddressChanged,
@@ -1456,6 +1459,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
               deliveryNumber: _state.deliveryNumber,
               isWeightValid: _state.isWeightValid,
               onMainAction: _handleMainAction,
+              onReturnToShop: () => _handleReturnToShop(),
             ),
           ],
         ),

@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/weight_input.dart';
-import 'package:delivery_app/features/delivery/ui/widgets/slide_to_confirm.dart';
 
 class SegmentContent extends StatelessWidget {
   final int currentSegment;
@@ -21,9 +20,6 @@ class SegmentContent extends StatelessWidget {
   final VoidCallback onManualShopAddressConfirm;
   final ValueChanged<double> onTipChanged;
 
-  // ===== ДОБАВЛЯЕМ КОЛБЭК ВОЗВРАТА =====
-  final VoidCallback? onReturnToShop;
-
   const SegmentContent({
     super.key,
     required this.currentSegment,
@@ -42,9 +38,6 @@ class SegmentContent extends StatelessWidget {
     required this.onManualShopAddressChanged,
     required this.onManualShopAddressConfirm,
     required this.onTipChanged,
-
-    // ===== ДОБАВЛЯЕМ КОЛБЭК ВОЗВРАТА =====
-    this.onReturnToShop,
   });
 
   @override
@@ -112,28 +105,9 @@ class SegmentContent extends StatelessWidget {
         return const SizedBox.shrink();
 
       case 3:
-        return Column(
-          children: [
-            _TipInput(
-              tip: tip,
-              onTipChanged: onTipChanged,
-            ),
-            // ===== КНОПКА ВОЗВРАТА (свайп для защиты от случайного нажатия) =====
-            if (onReturnToShop != null) ...[
-              const SizedBox(height: 12),
-              SlideToConfirm(
-                label: 'Возврат в магазин',
-                icon: Icons.assignment_return,
-                height: 48,
-                trackColor: const Color(0xFF2C2C2C),
-                accentColor: Colors.orange,
-                thumbColor: Colors.orange,
-                textColor: Colors.orange,
-                borderColor: Colors.orange,
-                onConfirmed: onReturnToShop!,
-              ),
-            ],
-          ],
+        return _TipInput(
+          tip: tip,
+          onTipChanged: onTipChanged,
         );
 
       default:

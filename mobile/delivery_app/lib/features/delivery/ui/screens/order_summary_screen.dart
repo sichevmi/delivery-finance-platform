@@ -8,6 +8,7 @@ import 'package:delivery_app/features/delivery/providers/daily_stats_provider.da
 import 'package:delivery_app/features/delivery/domain/trip_finance.dart';
 import 'package:delivery_app/features/delivery/models/delivery.dart';
 import 'package:delivery_app/features/delivery/models/pricing_config.dart';
+import 'package:delivery_app/features/delivery/ui/widgets/hold_to_confirm.dart';
 
 class OrderSummaryScreen extends ConsumerWidget {
   final String serviceName;
@@ -347,58 +348,38 @@ class OrderSummaryScreen extends ConsumerWidget {
                 ),
                 const SizedBox(height: 12),
 
-                // Кнопки
+                // Кнопки (подтверждение удержанием)
                 Row(
                   children: [
                     Expanded(
-                      child: OutlinedButton(
-                        onPressed: () {
+                      child: HoldToConfirm(
+                        label: 'Добавить ещё доставку',
+                        icon: Icons.add_circle_outline,
+                        textColor: const Color(0xFF6C63FF),
+                        borderColor: const Color(0xFF6C63FF),
+                        fontSize: 13,
+                        maxLines: 2,
+                        onConfirmed: () {
                           logMessage(
                               '🟢 Нажата кнопка "Добавить ещё доставку"');
                           Navigator.pop(context, true);
                         },
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF6C63FF),
-                          side: const BorderSide(color: Color(0xFF6C63FF)),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: const Text(
-                          'Добавить ещё доставку',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: ElevatedButton(
-                        onPressed: () {
+                      child: HoldToConfirm(
+                        label: 'Завершить заказ',
+                        icon: Icons.check_circle_outline,
+                        fontSize: 13,
+                        maxLines: 2,
+                        onConfirmed: () {
                           logMessage('🟢 Нажата кнопка "Завершить заказ"');
                           ref.invalidate(dailyStatsProvider);
                           logMessage('📊 Статистика обновлена',
                               category: 'STATS');
                           Navigator.pop(context, false);
                         },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF6C63FF),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        child: const Text(
-                          'Завершить заказ',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
                       ),
                     ),
                   ],

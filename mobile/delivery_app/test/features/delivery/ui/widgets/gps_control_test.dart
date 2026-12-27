@@ -71,7 +71,7 @@ void main() {
     expect(find.byKey(const ValueKey('mode_tab_normal')), findsOneWidget);
     expect(find.byKey(const ValueKey('mode_tab_bypass')), findsOneWidget);
     expect(find.byKey(const ValueKey('paid_distance')), findsNothing);
-    expect(find.text('Фактический пробег: 5.00 км'), findsOneWidget);
+    expect(find.text('5.00 км'), findsOneWidget);
   });
 
   testWidgets('вне сегмента «путь до клиента» табы объезда скрыты',
@@ -94,7 +94,7 @@ void main() {
 
     expect(find.byKey(const ValueKey('paid_distance')), findsOneWidget);
     // По умолчанию фактический пробег в объезде считается по GPS
-    expect(find.text('Фактический пробег: 5.00 км'), findsOneWidget);
+    expect(find.text('5.00 км'), findsOneWidget);
   });
 
   testWidgets(
@@ -187,7 +187,7 @@ void main() {
     final field =
         tester.widget<TextField>(find.byKey(const ValueKey('manual_distance')));
     expect(field.controller!.text, isEmpty);
-    expect(find.text('Введите фактический пробег, км'), findsOneWidget);
+    expect(find.text('Пробег, км'), findsOneWidget);
     expect(find.text('5.00'), findsNothing);
   });
 
@@ -205,7 +205,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('gps_mode_chip')));
     await tester.pump();
     expect(tester.state<_HarnessState>(find.byType(_Harness)).distance, 5.0);
-    expect(find.text('Фактический пробег: 5.00 км'), findsOneWidget);
+    expect(find.text('5.00 км'), findsOneWidget);
 
     // Снова вручную: поле пустое, введённое ранее «3» не возвращается.
     await tester.tap(find.byKey(const ValueKey('manual_mode_chip')));
@@ -218,5 +218,68 @@ void main() {
         tester.widget<TextField>(find.byKey(const ValueKey('manual_distance')));
     expect(field.controller!.text, isEmpty);
     expect(find.text('3'), findsNothing);
+  });
+
+  testWidgets('компактно: подписи «Режим пробега» нет, есть пауза и тултип',
+      (tester) async {
+    await tester.pumpWidget(const _Harness(showBypassTab: false));
+
+    expect(find.text('Режим пробега'), findsNothing);
+    expect(find.byKey(const ValueKey('pause_button')), findsOneWidget);
+    expect(find.byTooltip('Фактический пробег'), findsOneWidget);
+    expect(find.text('5.00 км'), findsOneWidget);
+  });
+
+  testWidgets('вне сегмента «путь до клиента» всё в одну строку',
+      (tester) async {
+    await tester.pumpWidget(const _Harness(showBypassTab: false));
+
+    final pause =
+        tester.getCenter(find.byKey(const ValueKey('pause_button'))).dy;
+    final chip =
+        tester.getCenter(find.byKey(const ValueKey('gps_mode_chip'))).dy;
+    final distance = tester.getCenter(find.text('5.00 км')).dy;
+
+    expect(pause, moreOrLessEquals(chip, epsilon: 1.0));
+    expect(distance, moreOrLessEquals(chip, epsilon: 1.0));
+  });
+
+  testWidgets('сегмент «путь до клиента»: табы выше строки с чипами и паузой',
+      (tester) async {
+    await tester.pumpWidget(const _Harness());
+
+    expect(find.byKey(const ValueKey('pause_button')), findsOneWidget);
+    expect(find.text('Режим пробега'), findsNothing);
+
+    final tabBottom =
+        tester.getBottomLeft(find.byKey(const ValueKey('mode_tab_normal'))).dy;
+    final chipTop =
+        tester.getTopLeft(find.byKey(const ValueKey('gps_mode_chip'))).dy;
+    expect(chipTop, greaterThan(tabBottom));
+  });
+
+  testWidgets('нажатие на паузу вызывает onTogglePause', (tester) async {
+    var paused = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: GpsControl(
+          useGps: true,
+          distance: 0,
+          gpsDistance: 0,
+          isPaused: false,
+          useBypass: false,
+          paidDistanceInput: 0,
+          onToggleGpsMode: () {},
+          onManualDistanceChanged: (_) {},
+          onTogglePause: () => paused++,
+          onToggleBypass: () {},
+          onPaidDistanceChanged: (_) {},
+        ),
+      ),
+    ));
+
+    await tester.tap(find.byKey(const ValueKey('pause_button')));
+    await tester.pump();
+    expect(paused, 1);
   });
 }

@@ -2,6 +2,7 @@ import 'package:delivery_app/features/delivery/models/delivery.dart';
 import 'package:delivery_app/features/delivery/models/pricing_config.dart';
 import 'package:delivery_app/features/delivery/providers/pricing_provider.dart';
 import 'package:delivery_app/features/delivery/ui/screens/order_summary_screen.dart';
+import 'package:delivery_app/features/delivery/ui/widgets/hold_to_confirm.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +34,70 @@ Widget _buildScreen(OrderSummaryScreen screen) {
       pricingProvider.overrideWithValue(_testPricing),
     ],
     child: MaterialApp(home: screen),
+  );
+}
+
+/// Удержание кнопки дольше 1.5 с — действие должно сработать.
+Future<void> _hold(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  final gesture = await tester.startGesture(tester.getCenter(finder));
+  await tester.pump(const Duration(milliseconds: 120));
+  await tester.pump(const Duration(milliseconds: 1700));
+  await gesture.up();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pumpAndSettle();
+}
+
+/// Короткое нажатие — действие не должно срабатывать.
+Future<void> _shortPress(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  final gesture = await tester.startGesture(tester.getCenter(finder));
+  await tester.pump(const Duration(milliseconds: 120));
+  await tester.pump(const Duration(milliseconds: 300));
+  await gesture.up();
+  await tester.pumpAndSettle();
+}
+
+/// Открывает экран итогов через push и возвращает контейнер с результатом pop.
+class _Host extends StatefulWidget {
+  final Widget screen;
+  final ValueChanged<bool?> onResult;
+
+  const _Host({required this.screen, required this.onResult});
+
+  @override
+  State<_Host> createState() => _HostState();
+}
+
+class _HostState extends State<_Host> {
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: ElevatedButton(
+          onPressed: () async {
+            final result = await Navigator.push<bool>(
+              context,
+              MaterialPageRoute(builder: (_) => widget.screen),
+            );
+            widget.onResult(result);
+          },
+          child: const Text('Открыть итоги'),
+        ),
+      ),
+    );
+  }
+}
+
+Widget _buildHost(OrderSummaryScreen screen, ValueChanged<bool?> onResult) {
+  return ProviderScope(
+    overrides: [
+      pricingProvider.overrideWithValue(_testPricing),
+    ],
+    child: MaterialApp(home: _Host(screen: screen, onResult: onResult)),
   );
 }
 
@@ -100,5 +165,75 @@ void main() {
     expect(find.text('275 руб.'), findsOneWidget);
     // Прибыль: 545 − 49 = 496
     expect(find.text('496 руб.'), findsOneWidget);
+  });
+
+  testWidgets('кнопки итогов — HoldToConfirm, удержание «Завершить заказ» → false',
+      (tester) async {
+    bool? result;
+    await tester.pumpWidget(
+      _buildHost(
+        OrderSummaryScreen(
+          serviceName: 'Яндекс Еда',
+          coefficient: 1.0,
+          deliveries: [_delivery()],
+          totalCost: 545.0,
+          totalTime: 300,
+          totalDistance: 7.0,
+          shopAddress: 'ул. Складская, 5',
+        ),
+        (value) => result = value,
+      ),
+    );
+
+    await tester.tap(find.text('Открыть итоги'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HoldToConfirm), findsNWidgets(2));
+    expect(find.byType(OutlinedButton), findsNothing);
+
+    final finishButton = find.ancestor(
+      of: find.text('Завершить заказ'),
+      matching: find.byType(HoldToConfirm),
+    );
+
+    // Короткое нажатие не закрывает экран.
+    await _shortPress(tester, finishButton);
+    expect(result, isNull);
+    expect(find.text('Завершить заказ'), findsOneWidget);
+
+    await _hold(tester, finishButton);
+    expect(result, isFalse);
+    expect(find.text('Открыть итоги'), findsOneWidget);
+  });
+
+  testWidgets('удержание «Добавить ещё доставку» закрывает экран с true',
+      (tester) async {
+    bool? result;
+    await tester.pumpWidget(
+      _buildHost(
+        OrderSummaryScreen(
+          serviceName: 'Яндекс Еда',
+          coefficient: 1.0,
+          deliveries: [_delivery()],
+          totalCost: 545.0,
+          totalTime: 300,
+          totalDistance: 7.0,
+          shopAddress: 'ул. Складская, 5',
+        ),
+        (value) => result = value,
+      ),
+    );
+
+    await tester.tap(find.text('Открыть итоги'));
+    await tester.pumpAndSettle();
+
+    final addButton = find.ancestor(
+      of: find.text('Добавить ещё доставку'),
+      matching: find.byType(HoldToConfirm),
+    );
+
+    await _hold(tester, addButton);
+    expect(result, isTrue);
+    expect(find.text('Открыть итоги'), findsOneWidget);
   });
 }

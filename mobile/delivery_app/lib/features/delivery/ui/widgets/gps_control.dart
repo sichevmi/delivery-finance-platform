@@ -97,7 +97,7 @@ class _GpsControlState extends State<GpsControl> {
     final bypassActive = showBypassTab && widget.useBypass;
 
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: const Color(0xFF1E1E1E),
         borderRadius: BorderRadius.circular(10),
@@ -106,10 +106,10 @@ class _GpsControlState extends State<GpsControl> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ===== Табы режима + пауза =====
-          Row(
-            children: [
-              if (showBypassTab) ...[
+          // ===== Табы режима + пауза (только на сегменте «путь до клиента») =====
+          if (showBypassTab) ...[
+            Row(
+              children: [
                 _tab(
                   key: const ValueKey('mode_tab_normal'),
                   label: 'Обычный',
@@ -119,7 +119,7 @@ class _GpsControlState extends State<GpsControl> {
                     if (widget.useBypass) widget.onToggleBypass();
                   },
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 _tab(
                   key: const ValueKey('mode_tab_bypass'),
                   label: 'Объезд',
@@ -130,25 +130,13 @@ class _GpsControlState extends State<GpsControl> {
                     if (!widget.useBypass) widget.onToggleBypass();
                   },
                 ),
-              ] else
-                const Text(
-                  'Режим пробега',
-                  style: TextStyle(fontSize: 13, color: Color(0xFF888888)),
-                ),
-              const Spacer(),
-              IconButton(
-                icon: Icon(
-                  widget.isPaused ? Icons.play_circle : Icons.pause_circle,
-                  color: widget.isPaused ? Colors.green : Colors.orange,
-                  size: 28,
-                ),
-                onPressed: widget.onTogglePause,
-                tooltip: widget.isPaused ? 'Возобновить' : 'Пауза',
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          // ===== Подрежим фактического пробега: GPS / Вручную =====
+                const Spacer(),
+                _pauseButton(),
+              ],
+            ),
+            const SizedBox(height: 6),
+          ],
+          // ===== Одна строка: GPS/Вручную + фактический пробег + пауза =====
           Row(
             children: [
               _chip(
@@ -160,7 +148,7 @@ class _GpsControlState extends State<GpsControl> {
                   if (!widget.useGps) widget.onToggleGpsMode();
                 },
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               _chip(
                 key: const ValueKey('manual_mode_chip'),
                 label: 'Вручную',
@@ -170,62 +158,15 @@ class _GpsControlState extends State<GpsControl> {
                   if (widget.useGps) widget.onToggleGpsMode();
                 },
               ),
+              const SizedBox(width: 8),
+              Expanded(child: _actualDistance()),
+              if (!showBypassTab) _pauseButton(),
             ],
           ),
-          const SizedBox(height: 12),
-
-          // ===== Фактический пробег =====
-          if (widget.useGps)
-            Row(
-              children: [
-                const Icon(Icons.route, size: 18, color: Color(0xFF6C63FF)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Фактический пробег: ${widget.gpsDistance.toStringAsFixed(2)} км',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      color: Colors.white,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            )
-          else
-            Row(
-              children: [
-                const Icon(Icons.edit, size: 18, color: Color(0xFF6C63FF)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: TextField(
-                    key: const ValueKey('manual_distance'),
-                    controller: _manualController,
-                    keyboardType:
-                        const TextInputType.numberWithOptions(decimal: true),
-                    inputFormatters: [
-                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-                    ],
-                    style: const TextStyle(color: Colors.white),
-                    decoration: const InputDecoration(
-                      hintText: 'Введите фактический пробег, км',
-                      hintStyle: TextStyle(color: Color(0xFF666666)),
-                      isDense: true,
-                    ),
-                    onChanged: (v) {
-                      final parsed = double.tryParse(v.replaceAll(',', '.'));
-                      widget.onManualDistanceChanged(parsed ?? 0.0);
-                    },
-                  ),
-                ),
-                const Text(' км',
-                    style: TextStyle(color: Color(0xFF888888), fontSize: 13)),
-              ],
-            ),
 
           // ===== Объезд: платный пробег по системе заказчика =====
           if (bypassActive) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
@@ -286,6 +227,76 @@ class _GpsControlState extends State<GpsControl> {
     );
   }
 
+  /// Фактический пробег: значение по GPS или компактное поле ручного ввода.
+  Widget _actualDistance() {
+    if (widget.useGps) {
+      return Tooltip(
+        message: 'Фактический пробег',
+        child: Row(
+          children: [
+            const Icon(Icons.route, size: 16, color: Color(0xFF6C63FF)),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                '${widget.gpsDistance.toStringAsFixed(2)} км',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return TextField(
+      key: const ValueKey('manual_distance'),
+      controller: _manualController,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: [
+        FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+      ],
+      style: const TextStyle(color: Colors.white, fontSize: 13),
+      decoration: const InputDecoration(
+        hintText: 'Пробег, км',
+        hintStyle: TextStyle(color: Color(0xFF666666), fontSize: 12),
+        isDense: true,
+        contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.all(Radius.circular(8)),
+          borderSide: BorderSide(color: Color(0xFF3C3C3C)),
+        ),
+      ),
+      onChanged: (v) {
+        final parsed = double.tryParse(v.replaceAll(',', '.'));
+        widget.onManualDistanceChanged(parsed ?? 0.0);
+      },
+    );
+  }
+
+  /// Компактная кнопка паузы/возобновления GPS.
+  Widget _pauseButton() {
+    return Tooltip(
+      message: widget.isPaused ? 'Возобновить' : 'Пауза',
+      child: InkWell(
+        key: const ValueKey('pause_button'),
+        onTap: widget.onTogglePause,
+        customBorder: const CircleBorder(),
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Icon(
+            widget.isPaused ? Icons.play_circle : Icons.pause_circle,
+            color: widget.isPaused ? Colors.green : Colors.orange,
+            size: 24,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _tab({
     Key? key,
     required String label,
@@ -298,7 +309,7 @@ class _GpsControlState extends State<GpsControl> {
       key: key,
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           color: selected ? color : const Color(0xFF2C2C2C),
           borderRadius: BorderRadius.circular(8),
@@ -310,13 +321,13 @@ class _GpsControlState extends State<GpsControl> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon,
-                size: 14,
+                size: 13,
                 color: selected ? Colors.white : const Color(0xFF888888)),
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                 color: selected ? Colors.white : const Color(0xFF888888),
               ),
@@ -339,7 +350,7 @@ class _GpsControlState extends State<GpsControl> {
       key: key,
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         decoration: BoxDecoration(
           color: selected ? color : const Color(0xFF2C2C2C),
           borderRadius: BorderRadius.circular(8),
@@ -351,13 +362,13 @@ class _GpsControlState extends State<GpsControl> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon,
-                size: 14,
+                size: 13,
                 color: selected ? Colors.white : const Color(0xFF888888)),
-            const SizedBox(width: 4),
+            const SizedBox(width: 3),
             Text(
               label,
               style: TextStyle(
-                fontSize: 12,
+                fontSize: 11,
                 fontWeight: selected ? FontWeight.bold : FontWeight.normal,
                 color: selected ? Colors.white : const Color(0xFF888888),
               ),
