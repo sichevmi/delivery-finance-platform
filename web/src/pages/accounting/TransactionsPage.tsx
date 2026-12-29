@@ -13,7 +13,12 @@ import type { FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import * as api from "../../api/accounting";
-import type { Category, Kind, Transaction, TransactionList } from "../../api/accounting";
+import type {
+  Category,
+  Transaction,
+  TransactionKind,
+  TransactionList,
+} from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
 import { Badge } from "@/components/ui/badge";
@@ -56,11 +61,18 @@ const ALL = "all";
 interface Filters {
   dateFrom: string;
   dateTo: string;
-  kind: Kind | typeof ALL;
+  kind: TransactionKind | typeof ALL;
   categoryId: string; // ALL | String(id)
   accountId: string; // ALL | String(id)
   q: string;
 }
+
+/** Операции сплита (покупка, платёж) правятся только через раздел «Сплит». */
+function isSplitLocked(transaction: Transaction): boolean {
+  return transaction.source === "split_purchase" || transaction.source === "split_payment";
+}
+
+const LOCKED_TITLE = "Операция создана сплитом — измените её на странице сплит-счёта";
 
 const EMPTY_FILTERS: Filters = {
   dateFrom: "",
@@ -144,9 +156,10 @@ export default function TransactionsPage() {
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
-  const [formKind, setFormKind] = useState<Kind>("expense");
+  const [formKind, setFormKind] = useState<TransactionKind>("expense");
   const [formCategoryId, setFormCategoryId] = useState("");
   const [formAccountId, setFormAccountId] = useState("");
+  const [formToAccountId, setFormToAccountId] = useState("");
   const [formAmount, setFormAmount] = useState("");
   const [formOccurredAt, setFormOccurredAt] = useState(() => nowLocalInput());
   const [formComment, setFormComment] = useState("");
@@ -186,8 +199,19 @@ export default function TransactionsPage() {
   const accountMap = useMemo(() => new Map(accounts.map((a) => [a.id, a])), [accounts]);
 
   const formCategories = useMemo(
-    () => categories.filter((c) => c.kind === formKind && !c.isArchived),
+    () =>
+      formKind === "transfer" ? [] : categories.filter((c) => c.kind === formKind && !c.isArchived),
     [categories, formKind],
+  );
+
+  // Переводы бывают только между обычными счетами (сплит — через платежи по сплиту)
+  const transferAccounts = useMemo(
+    () => accounts.filter((account) => account.type !== "split"),
+    [accounts],
+  );
+  const transferAccountIds = useMemo(
+    () => transferAccounts.map((account) => String(account.id)),
+    [transferAccounts],
   );
 
   // При смене типа операции выбираем первую подходящую категорию
@@ -200,6 +224,22 @@ export default function TransactionsPage() {
       formCategories.some((c) => String(c.id) === prev) ? prev : String(formCategories[0].id),
     );
   }, [formCategories]);
+
+  // Для перевода счета должны быть разными и не сплит-счетами
+  useEffect(() => {
+    if (formKind !== "transfer" || transferAccountIds.length === 0) return;
+    const from = transferAccountIds.includes(formAccountId)
+      ? formAccountId
+      : transferAccountIds[0];
+    const to =
+      transferAccountIds.includes(formToAccountId) && formToAccountId !== from
+        ? formToAccountId
+        : (transferAccountIds.find((id) => id !== from) ?? "");
+    if (from !== formAccountId) setFormAccountId(from);
+    if (to !== formToAccountId) setFormToAccountId(to);
+  }, [formKind, transferAccountIds, formAccountId, formToAccountId]);
+
+  const transferAccountsReady = transferAccountIds.length >= 2;
 
   const buildFilters = useCallback(
     (): api.TransactionFilters => ({
@@ -411,7 +451,7 @@ export default function TransactionsPage() {
               <Label className="text-xs font-normal text-muted-foreground">Тип</Label>
               <Select
                 value={filters.kind}
-                onValueChange={(value) => setFilter({ kind: value as Kind | typeof ALL })}
+                onValueChange={(value) => setFilter({ kind: value as TransactionKind | typeof ALL })}
               >
                 <SelectTrigger aria-label="Тип">
                   <SelectValue />
@@ -420,6 +460,7 @@ export default function TransactionsPage() {
                   <SelectItem value={ALL}>Все</SelectItem>
                   <SelectItem value="income">Доходы</SelectItem>
                   <SelectItem value="expense">Расходы</SelectItem>
+                  <SelectItem value="transfer">Переводы</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -528,6 +569,13 @@ export default function TransactionsPage() {
         </div>
       )}
 
+      {data && Number(data.sumTransfer) > 0 && (
+        <p className="m-0 text-sm text-muted-foreground">
+          Переводы между счетами за период: {formatMoney(data.sumTransfer)} ₽ — в доходы и расходы не
+          входят.
+        </p>
+      )}
+
       <Card>
         <CardContent className="p-0">
           {loading ? (
@@ -554,9 +602,18 @@ export default function TransactionsPage() {
                 </TableHeader>
                 <TableBody>
                   {data.items.map((transaction) => {
-                    const category = categoryMap.get(transaction.categoryId);
+                    const category =
+                      transaction.categoryId !== null
+                        ? categoryMap.get(transaction.categoryId)
+                        : undefined;
                     const account = accountMap.get(transaction.accountId);
+                    const isTransfer = transaction.kind === "transfer";
                     const isIncome = transaction.kind === "income";
+                    const locked = isSplitLocked(transaction);
+                    const transferTo =
+                      transaction.toAccountId !== null
+                        ? accountMap.get(transaction.toAccountId)
+                        : undefined;
                     return (
                       <TableRow
                         key={transaction.id}
@@ -565,14 +622,18 @@ export default function TransactionsPage() {
                         <TableCell className="whitespace-nowrap">
                           <div className="flex items-center gap-3">
                             <CategoryIcon
-                              icon={category?.icon}
+                              icon={isTransfer ? "arrow-left-right" : category?.icon}
                               color={category?.color}
                               kind={transaction.kind}
                               size="sm"
                             />
                             <div className="min-w-0">
                               <div className="flex items-center gap-1.5 font-medium">
-                                <span>{category?.name ?? `#${transaction.categoryId}`}</span>
+                                <span>
+                                  {isTransfer
+                                    ? "Перевод"
+                                    : (category?.name ?? `#${transaction.categoryId}`)}
+                                </span>
                                 {transaction.source === "interest" && (
                                   <Badge
                                     variant="secondary"
@@ -580,6 +641,14 @@ export default function TransactionsPage() {
                                     title="Начисление процентов по накопительному счёту"
                                   >
                                     %
+                                  </Badge>
+                                )}
+                                {locked && (
+                                  <Badge
+                                    variant="secondary"
+                                    title="Операция создана сплитом — правьте её на странице сплит-счёта"
+                                  >
+                                    Сплит
                                   </Badge>
                                 )}
                               </div>
@@ -592,7 +661,11 @@ export default function TransactionsPage() {
                           </div>
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {account?.name ?? `#${transaction.accountId}`}
+                          {isTransfer
+                            ? `${account?.name ?? `#${transaction.accountId}`} → ${
+                                transferTo?.name ?? `#${transaction.toAccountId}`
+                              }`
+                            : (account?.name ?? `#${transaction.accountId}`)}
                         </TableCell>
                         <TableCell className="whitespace-nowrap text-muted-foreground">
                           {formatOccurredAt(transaction.occurredAt)}
@@ -600,10 +673,14 @@ export default function TransactionsPage() {
                         <TableCell
                           className={cn(
                             "whitespace-nowrap text-right font-medium tabular-nums",
-                            isIncome ? "text-income" : "text-expense",
+                            isTransfer
+                              ? "text-muted-foreground"
+                              : isIncome
+                                ? "text-income"
+                                : "text-expense",
                           )}
                         >
-                          {isIncome ? "+" : "−"}
+                          {isTransfer ? "" : isIncome ? "+" : "−"}
                           {formatMoney(transaction.amount)} ₽
                         </TableCell>
                         <TableCell className="w-24 text-right">
@@ -613,8 +690,9 @@ export default function TransactionsPage() {
                               variant="ghost"
                               size="icon"
                               className="text-muted-foreground"
-                              title="Редактировать операцию"
+                              title={locked ? LOCKED_TITLE : "Редактировать операцию"}
                               aria-label="Редактировать операцию"
+                              disabled={locked}
                               onClick={() => openEdit(transaction)}
                             >
                               <Pencil />
@@ -624,9 +702,9 @@ export default function TransactionsPage() {
                               variant="ghost"
                               size="icon"
                               className="text-muted-foreground hover:text-destructive"
-                              title="Удалить операцию"
+                              title={locked ? LOCKED_TITLE : "Удалить операцию"}
                               aria-label="Удалить операцию"
-                              disabled={deletingId === transaction.id}
+                              disabled={locked || deletingId === transaction.id}
                               onClick={() => void handleDelete(transaction.id)}
                             >
                               <Trash2 />
@@ -666,13 +744,28 @@ export default function TransactionsPage() {
             <DialogDescription>Доход или расход по счёту и категории</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
-            <Tabs value={formKind} onValueChange={(value) => setFormKind(value as Kind)}>
-              <TabsList className="grid w-full grid-cols-2">
+            <Tabs
+              value={formKind}
+              onValueChange={(value) => setFormKind(value as TransactionKind)}
+            >
+              <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="expense">Расход</TabsTrigger>
                 <TabsTrigger value="income">Доход</TabsTrigger>
+                <TabsTrigger
+                  value="transfer"
+                  disabled={!transferAccountsReady}
+                  title={
+                    transferAccountsReady
+                      ? undefined
+                      : "Для перевода нужно минимум два счёта (сплит-счета не участвуют)"
+                  }
+                >
+                  Перевод
+                </TabsTrigger>
               </TabsList>
             </Tabs>
 
+            {formKind !== "transfer" && (
             <div className="space-y-1.5">
               <Label htmlFor="tx-category">Категория</Label>
               <Select
@@ -700,10 +793,13 @@ export default function TransactionsPage() {
                 </SelectContent>
               </Select>
             </div>
+            )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="tx-account">Счёт</Label>
+                <Label htmlFor="tx-account">
+                  {formKind === "transfer" ? "Счёт-источник" : "Счёт"}
+                </Label>
                 <Select
                   value={formAccountId}
                   onValueChange={setFormAccountId}
@@ -713,7 +809,7 @@ export default function TransactionsPage() {
                     <SelectValue placeholder="Нет счетов" />
                   </SelectTrigger>
                   <SelectContent>
-                    {accounts.map((account) => (
+                    {(formKind === "transfer" ? transferAccounts : accounts).map((account) => (
                       <SelectItem key={account.id} value={String(account.id)}>
                         {account.name}
                       </SelectItem>
@@ -735,6 +831,34 @@ export default function TransactionsPage() {
                 />
               </div>
             </div>
+
+            {formKind === "transfer" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="tx-to-account">Счёт-получатель</Label>
+                <Select
+                  value={formToAccountId}
+                  onValueChange={setFormToAccountId}
+                  disabled={transferAccounts.length < 2}
+                >
+                  <SelectTrigger id="tx-to-account">
+                    <SelectValue placeholder="Выберите счёт" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {transferAccounts
+                      .filter((account) => String(account.id) !== formAccountId)
+                      .map((account) => (
+                        <SelectItem key={account.id} value={String(account.id)}>
+                          {account.name}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Переводы между своими счетами: в доходы и расходы не попадают. Платежи
+                  по сплиту оформляются в блоке сплит-счёта.
+                </p>
+              </div>
+            )}
 
             <div className="space-y-1.5">
               <Label htmlFor="tx-occurred">Дата и время</Label>

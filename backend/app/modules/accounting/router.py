@@ -9,7 +9,7 @@ from datetime import date
 from typing import Optional
 
 from app.core.database import get_db
-from app.modules.accounting import schemas, services
+from app.modules.accounting import schemas, services, split
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.models import User
 from fastapi import APIRouter, Depends, Query
@@ -116,7 +116,7 @@ def delete_category(
 def get_transactions(
     dateFrom: Optional[date] = Query(default=None),
     dateTo: Optional[date] = Query(default=None),
-    kind: Optional[schemas.Kind] = Query(default=None),
+    kind: Optional[schemas.TransactionKind] = Query(default=None),
     categoryId: Optional[int] = Query(default=None),
     accountId: Optional[int] = Query(default=None),
     source: Optional[schemas.TransactionSource] = Query(default=None),
@@ -148,6 +148,15 @@ def create_transaction(
     current_user: User = Depends(get_current_user),
 ):
     return services.create_transaction(db, current_user.id, data)
+
+
+@router.post("/transfers", response_model=schemas.TransactionOut, status_code=201)
+def create_transfer(
+    data: schemas.TransferCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return services.create_transfer(db, current_user.id, data)
 
 
 @router.get("/transactions/{transaction_id}", response_model=schemas.TransactionOut)
@@ -224,3 +233,83 @@ def get_report_daily(
     current_user: User = Depends(get_current_user),
 ):
     return services.report_daily(db, current_user.id, kind=kind, date_from=dateFrom, date_to=dateTo)
+
+
+# ============================================================
+# СПЛИТ (кредитная карта с лимитом и графиком платежей)
+# ============================================================
+
+
+@router.post("/split/preview", response_model=schemas.SplitPreviewOut)
+def preview_split(
+    data: schemas.SplitPreviewIn,
+    current_user: User = Depends(get_current_user),
+):
+    """Предпросмотр графика платежей (чистая логика, без БД)."""
+    return split.preview_schedule(
+        amount=data.amount,
+        term_months=data.term_months,
+        frequency=data.frequency,
+        purchase_date=data.purchase_date,
+        first_payment_date=data.first_payment_date,
+    )
+
+
+@router.post("/split/purchases", response_model=schemas.SplitPurchaseOut, status_code=201)
+def create_split_purchase(
+    data: schemas.SplitPurchaseCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return split.create_purchase(db, current_user.id, data)
+
+
+@router.get("/split/purchases", response_model=list[schemas.SplitPurchaseOut])
+def get_split_purchases(
+    accountId: Optional[int] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return split.list_purchases(db, current_user.id, account_id=accountId, status=status)
+
+
+@router.delete("/split/purchases/{purchase_id}", status_code=204)
+def delete_split_purchase(
+    purchase_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    split.delete_purchase(db, current_user.id, purchase_id)
+
+
+@router.post("/split/purchases/{purchase_id}/prepay", response_model=schemas.SplitPayOut)
+def prepay_split_purchase(
+    purchase_id: int,
+    data: schemas.SplitPrepayIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Досрочное погашение покупки: ``recalc`` (пересчёт будущих) или ``credit_next``."""
+    return split.prepay_purchase(db, current_user.id, purchase_id, data)
+
+
+@router.post("/split/payments/pay", response_model=schemas.SplitPayOut)
+def pay_split_payments(
+    data: schemas.SplitPayIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Оплата строк графика (плановый платёж или оплата раньше даты)."""
+    return split.pay_payments(db, current_user.id, data)
+
+
+@router.get("/split/upcoming", response_model=schemas.SplitUpcomingOut)
+def get_split_upcoming(
+    accountId: Optional[int] = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """«Ближайшие платежи» — pending-платежи, агрегированные по дате."""
+    return split.upcoming(db, current_user.id, account_id=accountId, limit=limit)

@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   Pencil,
   Percent,
+  Split,
   Trash2,
   Wallet,
 } from "lucide-react";
@@ -31,6 +32,14 @@ import {
   interestValuesFromAccount,
 } from "../../components/InterestFields";
 import type { InterestFormValues } from "../../components/InterestFields";
+import { SplitAccountPanel } from "../../components/SplitAccountPanel";
+import {
+  EMPTY_SPLIT_VALUES,
+  SplitFields,
+  splitPayload,
+  splitValuesFromAccount,
+} from "../../components/SplitFields";
+import type { SplitFormValues } from "../../components/SplitFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -58,6 +67,13 @@ import { formatDayMonth, formatMoney } from "../../utils/format";
 import { ACCOUNT_TYPES, accountTypeMeta } from "./AccountsPage";
 
 const PAGE_SIZE = 50;
+
+/** Операции, созданные сплитом: правятся только на странице сплит-счёта. */
+const LOCKED_TITLE = "Операция создана сплитом — правьте её в блоке сплита";
+
+function isSplitLocked(transaction: Transaction): boolean {
+  return transaction.source === "split_purchase" || transaction.source === "split_payment";
+}
 
 /** «2026-12-25T14:30:00» → «25 декабря, 14:30». */
 function formatOccurredAt(iso: string): string {
@@ -127,6 +143,7 @@ export default function AccountDetailPage() {
   const [formInitial, setFormInitial] = useState("0");
   const [formArchived, setFormArchived] = useState(false);
   const [formInterest, setFormInterest] = useState<InterestFormValues>(EMPTY_INTEREST_VALUES);
+  const [formSplit, setFormSplit] = useState<SplitFormValues>(EMPTY_SPLIT_VALUES);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -219,6 +236,25 @@ export default function AccountDetailPage() {
     () => Array.from(categories.values()).filter((item) => !item.isArchived),
     [categories],
   );
+
+  // --- блок «Сплит» (только type="split") ---
+  const isSplit = account?.type === "split";
+  /** Счета-источники платежей: активные, не сплит, кроме самого счёта. */
+  const paymentCandidates = useMemo(
+    () =>
+      accounts.filter(
+        (item) => !item.isArchived && item.type !== "split" && item.id !== account?.id,
+      ),
+    [accounts, account],
+  );
+  const expenseCategories = useMemo(
+    () => categoryList.filter((item) => item.kind === "expense"),
+    [categoryList],
+  );
+  const accountMap = useMemo(
+    () => new Map(accounts.map((item) => [item.id, item])),
+    [accounts],
+  );
   /** Прогноз в день/месяц по ставке (ставка в % годовых). */
   const forecast = (rate: string | null) => {
     if (!rate || !account) return null;
@@ -233,6 +269,7 @@ export default function AccountDetailPage() {
     setFormInitial(account.initialBalance);
     setFormArchived(account.isArchived);
     setFormInterest(interestValuesFromAccount(account));
+    setFormSplit(splitValuesFromAccount(account));
     setFormError(null);
     setDialogOpen(true);
   };
@@ -251,6 +288,7 @@ export default function AccountDetailPage() {
         initialBalance: formInitial || "0",
         isArchived: formArchived,
         ...(formType === "savings" ? interestPayload(formInterest) : {}),
+        ...(formType === "split" ? splitPayload(formSplit) : {}),
       });
       toast.success("Счёт обновлён");
       setDialogOpen(false);
@@ -425,6 +463,41 @@ export default function AccountDetailPage() {
         </Card>
       ) : (
         <>
+          {isSplit && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Tile
+                label="Кредитный лимит"
+                value={formatMoney(account.creditLimit ?? "0")}
+                Icon={Split}
+              />
+              <Tile
+                label="Долг"
+                value={formatMoney(account.debt ?? "0")}
+                Icon={ArrowDownLeft}
+                tone={Number(account.debt ?? 0) > 0 ? "expense" : undefined}
+              />
+              <Tile
+                label="Доступно"
+                value={formatMoney(account.available ?? "0")}
+                Icon={Wallet}
+              />
+              <Tile
+                label={
+                  account.nearestPaymentDate
+                    ? `Ближайший платёж · ${formatDayMonth(account.nearestPaymentDate)}`
+                    : "Ближайший платёж"
+                }
+                value={
+                  account.nearestPaymentDate
+                    ? formatMoney(account.nearestPaymentAmount ?? "0")
+                    : "—"
+                }
+                Icon={ArrowUpRight}
+              />
+            </div>
+          )}
+
+          {!isSplit && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Tile
               label="Текущий баланс"
@@ -450,6 +523,16 @@ export default function AccountDetailPage() {
               tone="expense"
             />
           </div>
+          )}
+
+          {isSplit && (
+            <SplitAccountPanel
+              account={account}
+              sourceAccounts={paymentCandidates}
+              categories={expenseCategories}
+              onChanged={load}
+            />
+          )}
 
           {isSavings && (
             <Card>
@@ -611,15 +694,34 @@ export default function AccountDetailPage() {
                 <>
                   <div>
                     {data.items.map((transaction) => {
-                      const category = categories.get(transaction.categoryId);
+                      const category =
+                        transaction.categoryId !== null
+                          ? categories.get(transaction.categoryId)
+                          : undefined;
+                      const isTransfer = transaction.kind === "transfer";
                       const isIncome = transaction.kind === "income";
+                      const locked = isSplitLocked(transaction);
+                      // Перевод: списание с этого счёта → «в», иначе «из» счёта-источника.
+                      const transferOut = isTransfer && transaction.accountId === account.id;
+                      const otherAccount = isTransfer
+                        ? accountMap.get(
+                            (transferOut
+                              ? transaction.toAccountId
+                              : transaction.accountId) ?? -1,
+                          )
+                        : undefined;
+                      const editTitle = locked
+                        ? LOCKED_TITLE
+                        : isTransfer
+                          ? "Переводы редактируются в разделе «Операции»"
+                          : "Редактировать операцию";
                       return (
                         <div
                           key={transaction.id}
                           className="flex items-center gap-3 border-b px-4 py-3 last:border-b-0"
                         >
                           <CategoryIcon
-                            icon={category?.icon}
+                            icon={isTransfer ? "arrow-left-right" : category?.icon}
                             color={category?.color}
                             kind={transaction.kind}
                             size="sm"
@@ -627,7 +729,11 @@ export default function AccountDetailPage() {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-1.5 font-medium">
                               <span className="truncate">
-                                {category?.name ?? `Категория #${transaction.categoryId}`}
+                                {isTransfer
+                                  ? otherAccount
+                                    ? `Перевод ${transferOut ? "в" : "из"} «${otherAccount.name}»`
+                                    : "Перевод"
+                                  : (category?.name ?? `Категория #${transaction.categoryId}`)}
                               </span>
                               {transaction.source === "interest" && (
                                 <Badge
@@ -636,6 +742,14 @@ export default function AccountDetailPage() {
                                   title="Начисление процентов по накопительному счёту"
                                 >
                                   %
+                                </Badge>
+                              )}
+                              {locked && (
+                                <Badge
+                                  variant="secondary"
+                                  title="Операция создана сплитом — правьте её в блоке сплита"
+                                >
+                                  Сплит
                                 </Badge>
                               )}
                             </div>
@@ -647,10 +761,14 @@ export default function AccountDetailPage() {
                           <div
                             className={cn(
                               "shrink-0 font-semibold tabular-nums",
-                              isIncome ? "text-income" : "text-expense",
+                              isTransfer
+                                ? "text-muted-foreground"
+                                : isIncome
+                                  ? "text-income"
+                                  : "text-expense",
                             )}
                           >
-                            {isIncome ? "+" : "−"}
+                            {isTransfer ? "" : isIncome ? "+" : "−"}
                             {formatMoney(transaction.amount)} ₽
                           </div>
                           <Button
@@ -658,8 +776,9 @@ export default function AccountDetailPage() {
                             variant="ghost"
                             size="icon"
                             className="shrink-0 text-muted-foreground"
-                            title="Редактировать операцию"
+                            title={editTitle}
                             aria-label="Редактировать операцию"
+                            disabled={locked || isTransfer}
                             onClick={() => openTxEdit(transaction)}
                           >
                             <Pencil />
@@ -669,9 +788,9 @@ export default function AccountDetailPage() {
                             variant="ghost"
                             size="icon"
                             className="shrink-0 text-muted-foreground hover:text-destructive"
-                            title="Удалить операцию"
+                            title={locked ? LOCKED_TITLE : "Удалить операцию"}
                             aria-label="Удалить операцию"
-                            disabled={busyId === transaction.id}
+                            disabled={locked || busyId === transaction.id}
                             onClick={() => void handleDeleteTransaction(transaction.id)}
                           >
                             <Trash2 />
@@ -714,6 +833,7 @@ export default function AccountDetailPage() {
             <DialogDescription>
               Название, тип, начальный остаток и архив
               {formType === "savings" ? ", ставки и условие начисления процентов" : ""}
+              {formType === "split" ? ", кредитный лимит и счёт для платежей" : ""}
             </DialogDescription>
           </DialogHeader>
 
@@ -777,6 +897,15 @@ export default function AccountDetailPage() {
                 values={formInterest}
                 onChange={(patch) => setFormInterest((prev) => ({ ...prev, ...patch }))}
                 accounts={conditionCandidates}
+                idPrefix="acc-edit"
+              />
+            )}
+
+            {formType === "split" && (
+              <SplitFields
+                values={formSplit}
+                onChange={(patch) => setFormSplit((prev) => ({ ...prev, ...patch }))}
+                accounts={paymentCandidates}
                 idPrefix="acc-edit"
               />
             )}

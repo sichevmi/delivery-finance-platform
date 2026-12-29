@@ -1,4 +1,4 @@
-import { ArrowRight, Trash2, TrendingDown, TrendingUp, Wallet } from "lucide-react";
+import { ArrowRight, CalendarClock, Trash2, TrendingDown, TrendingUp, Wallet } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -19,10 +19,13 @@ import type {
   CategoryReport,
   DailyReport,
   ReportSummary,
+  SplitUpcoming,
+  Transaction,
   TransactionList,
 } from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -56,6 +59,22 @@ const PERIODS: { value: PeriodKey; label: string }[] = [
 
 const TOP_CATEGORIES_LIMIT = 5;
 const RECENT_LIMIT = 5;
+/** Сколько ближайших дат платежей по сплиту показываем на дашборде. */
+const UPCOMING_LIMIT = 6;
+
+/** Операции, созданные сплитом: удаляются только со страницы сплит-счёта. */
+function isSplitLocked(transaction: Transaction): boolean {
+  return transaction.source === "split_purchase" || transaction.source === "split_payment";
+}
+
+/** «1 платёж» / «3 платежа» / «5 платежей». */
+function paymentsWord(count: number): string {
+  const mod10 = count % 10;
+  const mod100 = count % 100;
+  if (mod10 === 1 && mod100 !== 11) return "платёж";
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "платежа";
+  return "платежей";
+}
 
 // Цвет графика расходов — hex-аналог токена --sh-expense (index.css):
 // в SVG-атрибутах fill var() поддерживается не всеми браузерами.
@@ -124,6 +143,7 @@ export default function DashboardPage() {
   const [byCategory, setByCategory] = useState<CategoryReport | null>(null);
   const [daily, setDaily] = useState<DailyReport | null>(null);
   const [recent, setRecent] = useState<TransactionList | null>(null);
+  const [upcoming, setUpcoming] = useState<SplitUpcoming | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -133,21 +153,30 @@ export default function DashboardPage() {
     setError(null);
     const { dateFrom, dateTo } = periodBounds(period);
     try {
-      const [accountsData, categoriesData, summaryData, byCategoryData, dailyData, recentData] =
-        await Promise.all([
-          api.getAccounts(),
-          api.getCategories(),
-          api.getReportSummary(dateFrom, dateTo),
-          api.getReportByCategory("expense", dateFrom, dateTo),
-          api.getReportDaily("expense", dateFrom, dateTo),
-          api.getTransactions({ limit: RECENT_LIMIT }),
-        ]);
+      const [
+        accountsData,
+        categoriesData,
+        summaryData,
+        byCategoryData,
+        dailyData,
+        recentData,
+        upcomingData,
+      ] = await Promise.all([
+        api.getAccounts(),
+        api.getCategories(),
+        api.getReportSummary(dateFrom, dateTo),
+        api.getReportByCategory("expense", dateFrom, dateTo),
+        api.getReportDaily("expense", dateFrom, dateTo),
+        api.getTransactions({ limit: RECENT_LIMIT }),
+        api.getSplitUpcoming(undefined, UPCOMING_LIMIT),
+      ]);
       setAccounts(accountsData);
       setCategories(categoriesData);
       setSummary(summaryData);
       setByCategory(byCategoryData);
       setDaily(dailyData);
       setRecent(recentData);
+      setUpcoming(upcomingData);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось загрузить дашборд");
     } finally {
@@ -396,6 +425,50 @@ export default function DashboardPage() {
           <Card>
             <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-4">
               <div className="space-y-1">
+                <CardTitle className="text-base">Ближайшие платежи</CardTitle>
+                <CardDescription>Сплит: сумма платежей по датам</CardDescription>
+              </div>
+              <span className="flex items-center gap-2 pt-0.5 text-sm font-medium tabular-nums">
+                <CalendarClock size={16} className="text-muted-foreground" aria-hidden="true" />
+                {formatMoney(upcoming?.total ?? "0")} ₽
+              </span>
+            </CardHeader>
+            <CardContent>
+              {!upcoming || upcoming.items.length === 0 ? (
+                <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+                  Запланированных платежей по сплиту нет.
+                </div>
+              ) : (
+                <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                  {upcoming.items.map((item) => (
+                    <div
+                      key={item.date}
+                      className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted/40"
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate">{formatDayMonth(item.date)}</span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {item.count} {paymentsWord(item.count)}
+                        </span>
+                        {item.isOverdue && (
+                          <Badge variant="destructive" className="text-xs">
+                            Просрочено
+                          </Badge>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-medium tabular-nums">
+                        {formatMoney(item.amount)} ₽
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-4">
+              <div className="space-y-1">
                 <CardTitle className="text-base">Последние операции</CardTitle>
                 <CardDescription>Последние {RECENT_LIMIT} записей по всем счетам</CardDescription>
               </div>
@@ -414,12 +487,26 @@ export default function DashboardPage() {
               ) : (
                 <div className="divide-y">
                   {recent.items.map((transaction) => {
-                    const category = categoryMap.get(transaction.categoryId);
+                    const category =
+                      transaction.categoryId !== null
+                        ? categoryMap.get(transaction.categoryId)
+                        : undefined;
                     const account = accountMap.get(transaction.accountId);
+                    const isTransfer = transaction.kind === "transfer";
                     const isIncome = transaction.kind === "income";
+                    const locked = isSplitLocked(transaction);
+                    const transferTo =
+                      transaction.toAccountId !== null
+                        ? accountMap.get(transaction.toAccountId)
+                        : undefined;
+                    const title = isTransfer
+                      ? `Перевод: ${account?.name ?? `#${transaction.accountId}`} → ${
+                          transferTo?.name ?? `#${transaction.toAccountId}`
+                        }`
+                      : (category?.name ?? `#${transaction.categoryId}`);
                     const meta = [
                       formatDayMonth(transaction.occurredAt),
-                      account?.name,
+                      isTransfer ? null : account?.name,
                       transaction.comment || null,
                     ]
                       .filter(Boolean)
@@ -430,24 +517,26 @@ export default function DashboardPage() {
                         className="flex items-center gap-3 py-3 first:pt-0 last:pb-0"
                       >
                         <CategoryIcon
-                          icon={category?.icon}
+                          icon={isTransfer ? "arrow-left-right" : category?.icon}
                           color={category?.color ?? undefined}
                           kind={transaction.kind}
                           size="md"
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate font-medium">
-                            {category?.name ?? `#${transaction.categoryId}`}
-                          </div>
+                          <div className="truncate font-medium">{title}</div>
                           <div className="truncate text-xs text-muted-foreground">{meta}</div>
                         </div>
                         <div
                           className={cn(
                             "shrink-0 font-medium tabular-nums",
-                            isIncome ? "text-income" : "text-expense",
+                            isTransfer
+                              ? "text-muted-foreground"
+                              : isIncome
+                                ? "text-income"
+                                : "text-expense",
                           )}
                         >
-                          {isIncome ? "+" : "−"}
+                          {isTransfer ? "" : isIncome ? "+" : "−"}
                           {formatMoney(transaction.amount)} ₽
                         </div>
                         <Button
@@ -455,9 +544,13 @@ export default function DashboardPage() {
                           variant="ghost"
                           size="icon"
                           className="shrink-0 text-muted-foreground hover:text-destructive"
-                          title="Удалить операцию"
+                          title={
+                            locked
+                              ? "Операция создана сплитом — удалите её на странице сплит-счёта"
+                              : "Удалить операцию"
+                          }
                           aria-label="Удалить операцию"
-                          disabled={deletingId === transaction.id}
+                          disabled={locked || deletingId === transaction.id}
                           onClick={() => void handleDelete(transaction.id)}
                         >
                           <Trash2 />

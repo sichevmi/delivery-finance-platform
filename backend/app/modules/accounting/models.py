@@ -60,6 +60,13 @@ class Account(Base):
     interest_payout = Column(String(20), nullable=False, default="daily")
     condition_type = Column(String(20), nullable=True)  # например, daily_spend
     condition_amount = Column(Numeric(12, 2), nullable=True)  # порог суммы расходов
+    # --- сплит (только type='split'): кредитный лимит и счёт-источник платежей ---
+    credit_limit = Column(Numeric(12, 2), nullable=True)
+    payment_account_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     is_archived = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -108,15 +115,99 @@ class Transaction(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    # для kind='transfer' — счёт-ИСТОЧНИК (списание), для income/expense — обычный счёт операции
     account_id = Column(Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id"), nullable=False)
+    # NULL только у kind='transfer' (перевод идёт без категории)
     category_id = Column(
-        Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_categories.id"), nullable=False
+        Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_categories.id"), nullable=True
     )
-    kind = Column(String(10), nullable=False)  # income | expense
+    # для kind='transfer' — счёт-ПОЛУЧАТЕЛЬ (зачисление), для income/expense — NULL
+    to_account_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # UUID бизнес-операции-перевода (одинаков у переводов одной операции)
+    transfer_group_id = Column(String(36), nullable=True)
+    kind = Column(String(10), nullable=False)  # income | expense | transfer
     amount = Column(Numeric(12, 2), nullable=False)
     occurred_at = Column(DateTime, nullable=False)
     comment = Column(String(500), nullable=True)
-    source = Column(String(20), nullable=False, default="manual")  # manual | interest | import
+    # manual | interest | import | split_purchase | split_payment
+    source = Column(String(20), nullable=False, default="manual")
     is_system = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SplitPurchase(Base):
+    """Покупка в «Сплит» (кредитная карта с лимитом и графиком платежей).
+
+    Покупка создаёт расходную операцию на сплит-счёте (``transaction_id``)
+    и график равных платежей в ``acc_split_payments``. Долг счёта —
+    сумма ``amount`` ещё не оплаченных платежей активных покупок.
+    """
+
+    __tablename__ = "acc_split_purchases"
+    __table_args__ = (
+        Index("ix_acc_split_purchases_user", "user_id"),
+        Index("ix_acc_split_purchases_account", "account_id"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    account_id = Column(Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id"), nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)
+    purchase_date = Column(Date, nullable=False)
+    term_months = Column(Integer, nullable=False)  # 2 | 4 | 6 | 12 | 24
+    frequency = Column(String(10), nullable=False)  # monthly | biweekly
+    first_payment_date = Column(Date, nullable=False)
+    payment_amount = Column(
+        Numeric(12, 2), nullable=False
+    )  # размер платежа (последний может отличаться)
+    status = Column(String(10), nullable=False, default="active")  # active | closed
+    transaction_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class SplitPayment(Base):
+    """Строка графика платежей по покупке в «Сплит».
+
+    В БД ``status`` только ``pending`` / ``paid``; «просрочен» вычисляется
+    на чтении (``pending`` и ``due_date < today``). ``transaction_id`` —
+    перевод, которым закрыта строка (для аудита).
+    """
+
+    __tablename__ = "acc_split_payments"
+    __table_args__ = (
+        Index("ix_acc_split_payments_purchase", "purchase_id"),
+        Index("ix_acc_split_payments_account_due", "account_id", "due_date"),
+        Index("ix_acc_split_payments_status_due", "status", "due_date"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    purchase_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_split_purchases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    account_id = Column(Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id"), nullable=False)
+    due_date = Column(Date, nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)
+    paid = Column(Boolean, nullable=False, default=False)
+    paid_date = Column(Date, nullable=True)
+    status = Column(String(10), nullable=False, default="pending")  # pending | paid
+    transaction_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

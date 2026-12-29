@@ -1,10 +1,20 @@
 import { apiFetch } from "./client";
 
-export type AccountType = "cash" | "card" | "savings";
+export type AccountType = "cash" | "card" | "savings" | "split";
+/** Вид категории/отчёта — только доход или расход. */
 export type Kind = "income" | "expense";
+/** Вид операции: у перевода нет категории, есть счёт-получатель. */
+export type TransactionKind = Kind | "transfer";
 export type ConditionType = "daily_spend";
 export type InterestPayout = "daily";
-export type TransactionSource = "manual" | "interest" | "import";
+export type TransactionSource =
+  | "manual"
+  | "interest"
+  | "import"
+  | "split_purchase"
+  | "split_payment";
+export type SplitFrequency = "monthly" | "biweekly";
+export type SplitStrategy = "recalc" | "credit_next";
 
 // Денежные поля приходят с backend как Decimal (в JSON — строка "123.45"),
 // поэтому в интерфейсах они типизированы как string и парсятся через Number().
@@ -30,6 +40,17 @@ export interface Account {
   conditionType: ConditionType | null;
   /** Порог суммы расходов за день для условной ставки. */
   conditionAmount: string | null;
+  /** Кредитный лимит (только для type="split"). */
+  creditLimit: string | null;
+  /** Счёт-источник платежей по умолчанию (только для type="split"). */
+  paymentAccountId: number | null;
+  /** Долг = сумма неоплаченных платежей активных покупок (только split). */
+  debt: string | null;
+  /** Доступно = creditLimit - debt (только split). */
+  available: string | null;
+  /** Ближайший платёж: дата (YYYY-MM-DD) и сумма pending-платежей на неё. */
+  nearestPaymentDate: string | null;
+  nearestPaymentAmount: string | null;
   isArchived: boolean;
   createdAt: string | null;
   updatedAt: string | null;
@@ -48,6 +69,8 @@ export interface AccountPayload {
   interestPayout?: InterestPayout;
   conditionType?: ConditionType | null;
   conditionAmount?: string | null;
+  creditLimit?: string | null;
+  paymentAccountId?: number | null;
   isArchived?: boolean;
 }
 
@@ -76,15 +99,20 @@ export interface CategoryPayload {
 
 export interface Transaction {
   id: number;
+  /** Для перевода — счёт-источник (списание). */
   accountId: number;
-  categoryId: number;
-  kind: Kind;
+  /** null у перевода: у перевода нет категории. */
+  categoryId: number | null;
+  /** Счёт-получатель перевода (зачисление); null для дохода/расхода. */
+  toAccountId: number | null;
+  transferGroupId: string | null;
+  kind: TransactionKind;
   amount: string;
   occurredAt: string;
   comment: string | null;
-  /** Источник операции: manual — вручную, interest — начисление процентов. */
+  /** Источник операции: manual — вручную, interest — проценты, split_* — сплит. */
   source: TransactionSource;
-  /** Пометка «%» (начисление процентов); редактирование/удаление не блокирует. */
+  /** Пометка «%» / «Сплит»; операции сплита нельзя править и удалять вручную. */
   isSystem: boolean;
   createdAt: string | null;
   updatedAt: string | null;
@@ -93,8 +121,17 @@ export interface Transaction {
 export interface TransactionPayload {
   accountId?: number;
   categoryId?: number;
+  toAccountId?: number;
   amount?: string;
   occurredAt?: string;
+  comment?: string | null;
+}
+
+export interface TransferPayload {
+  fromAccountId: number;
+  toAccountId: number;
+  amount: string;
+  occurredAt: string;
   comment?: string | null;
 }
 
@@ -105,12 +142,13 @@ export interface TransactionList {
   offset: number;
   sumIncome: string;
   sumExpense: string;
+  sumTransfer: string;
 }
 
 export interface TransactionFilters {
   dateFrom?: string;
   dateTo?: string;
-  kind?: Kind;
+  kind?: TransactionKind;
   categoryId?: number;
   accountId?: number;
   source?: TransactionSource;
@@ -161,6 +199,113 @@ export interface DailyReport {
   kind: Kind;
   total: string;
   items: DailyPoint[];
+}
+
+// ---------- Сплит (кредитная карта с лимитом) ----------
+
+export interface SplitPreviewInput {
+  amount: string;
+  termMonths: number;
+  frequency?: SplitFrequency;
+  purchaseDate?: string;
+  firstPaymentDate?: string | null;
+}
+
+export interface SplitScheduleItem {
+  dueDate: string;
+  amount: string;
+}
+
+export interface SplitPreview {
+  firstPaymentDate: string;
+  paymentsCount: number;
+  paymentAmount: string;
+  lastPaymentAmount: string;
+  total: string;
+  overpay: string;
+  schedule: SplitScheduleItem[];
+}
+
+export interface SplitPurchasePayload {
+  accountId: number;
+  categoryId: number;
+  amount: string;
+  purchaseDate: string;
+  termMonths: number;
+  frequency?: SplitFrequency;
+  firstPaymentDate?: string | null;
+  comment?: string | null;
+}
+
+/** Статус платежа: paid — оплачен, overdue — просрочен, pending — ждёт оплаты. */
+export type SplitPaymentStatus = "pending" | "paid" | "overdue";
+/** early — оплачен раньше даты графика, scheduled — в срок или с опозданием. */
+export type SplitPaidKind = "early" | "scheduled";
+
+export interface SplitPayment {
+  id: number;
+  purchaseId: number;
+  accountId: number;
+  dueDate: string;
+  amount: string;
+  paid: boolean;
+  paidDate: string | null;
+  status: SplitPaymentStatus;
+  paidKind: SplitPaidKind | null;
+  transactionId: number | null;
+}
+
+export interface SplitPurchase {
+  id: number;
+  accountId: number;
+  amount: string;
+  purchaseDate: string;
+  termMonths: number;
+  frequency: SplitFrequency;
+  firstPaymentDate: string;
+  paymentAmount: string;
+  status: "active" | "closed";
+  transactionId: number | null;
+  paidAmount: string;
+  remainingAmount: string;
+  paymentsPaid: number;
+  paymentsTotal: number;
+  /** Доля оплаченного, % (0..100). */
+  progress: number;
+  payments: SplitPayment[];
+}
+
+export interface SplitPayPayload {
+  paymentIds: number[];
+  fromAccountId?: number | null;
+  paidDate?: string | null;
+  comment?: string | null;
+}
+
+export interface SplitPrepayPayload {
+  amount: string;
+  strategy?: SplitStrategy;
+  fromAccountId?: number | null;
+  date?: string | null;
+  comment?: string | null;
+}
+
+export interface SplitPayResult {
+  transactionId: number | null;
+  amount: string;
+  purchase: SplitPurchase;
+}
+
+export interface SplitUpcomingItem {
+  date: string;
+  amount: string;
+  count: number;
+  isOverdue: boolean;
+}
+
+export interface SplitUpcoming {
+  items: SplitUpcomingItem[];
+  total: string;
 }
 
 function buildQuery(params: Record<string, string | number | boolean | undefined | null>): string {
@@ -252,6 +397,13 @@ export function deleteTransaction(id: number): Promise<void> {
   return apiFetch<void>(`/accounting/transactions/${id}`, { method: "DELETE" });
 }
 
+export function createTransfer(payload: TransferPayload): Promise<Transaction> {
+  return apiFetch<Transaction>("/accounting/transfers", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
 // ---------- Отчёты ----------
 
 export function getReportSummary(dateFrom?: string, dateTo?: string): Promise<ReportSummary> {
@@ -278,4 +430,49 @@ export function getReportDaily(
   dateTo?: string,
 ): Promise<DailyReport> {
   return apiFetch<DailyReport>(`/accounting/reports/daily${buildQuery({ kind, dateFrom, dateTo })}`);
+}
+
+// ---------- Сплит ----------
+
+export function previewSplit(payload: SplitPreviewInput): Promise<SplitPreview> {
+  return apiFetch<SplitPreview>("/accounting/split/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSplitPurchases(accountId?: number): Promise<SplitPurchase[]> {
+  return apiFetch<SplitPurchase[]>(`/accounting/split/purchases${buildQuery({ accountId })}`);
+}
+
+export function createSplitPurchase(payload: SplitPurchasePayload): Promise<SplitPurchase> {
+  return apiFetch<SplitPurchase>("/accounting/split/purchases", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteSplitPurchase(id: number): Promise<void> {
+  return apiFetch<void>(`/accounting/split/purchases/${id}`, { method: "DELETE" });
+}
+
+export function prepaySplitPurchase(
+  id: number,
+  payload: SplitPrepayPayload,
+): Promise<SplitPayResult> {
+  return apiFetch<SplitPayResult>(`/accounting/split/purchases/${id}/prepay`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function paySplitPayments(payload: SplitPayPayload): Promise<SplitPayResult> {
+  return apiFetch<SplitPayResult>("/accounting/split/payments/pay", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getSplitUpcoming(accountId?: number, limit = 10): Promise<SplitUpcoming> {
+  return apiFetch<SplitUpcoming>(`/accounting/split/upcoming${buildQuery({ accountId, limit })}`);
 }

@@ -1,5 +1,6 @@
 import {
   ArrowDownRight,
+  ArrowLeftRight,
   ArrowUpRight,
   BookOpen,
   Briefcase,
@@ -79,6 +80,7 @@ export const CATEGORY_ICONS: Record<string, LucideIcon> = {
   receipt: Receipt,
   package: Package,
   music: Music,
+  "arrow-left-right": ArrowLeftRight,
 };
 
 /** Все допустимые ключи иконок (для пикеров в формах категорий). */
@@ -100,10 +102,21 @@ export const CATEGORY_COLORS = [
   "#14b8a6",
 ];
 
+/** Вид строки операции для иконки: у перевода нет категории и нейтральный цвет. */
+export type IconKind = Kind | "transfer";
+
 /** Цвет по умолчанию по типу операции (когда у категории цвет не задан). */
-export const KIND_COLORS: Record<Kind, string> = {
+export const KIND_COLORS: Record<IconKind, string> = {
   income: "#22c55e",
   expense: "#ef4444",
+  transfer: "#64748b",
+};
+
+/** Иконка-заглушка по виду операции. */
+const FALLBACK_ICONS: Record<IconKind, LucideIcon> = {
+  income: ArrowUpRight,
+  expense: ArrowDownRight,
+  transfer: ArrowLeftRight,
 };
 
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
@@ -121,7 +134,7 @@ export interface CategoryIconProps {
   icon?: string | null;
   /** Hex-цвет категории. Если не задан/невалиден — цвет по типу операции. */
   color?: string | null;
-  kind?: Kind;
+  kind?: IconKind;
   size?: keyof typeof SIZES;
   className?: string;
 }
@@ -170,7 +183,7 @@ export function CategoryIcon({
   }
 
   // Ключа нет или он неизвестен — нейтральная стрелка по типу операции.
-  const Fallback = kind === "income" ? ArrowUpRight : ArrowDownRight;
+  const Fallback = FALLBACK_ICONS[kind];
   return (
     <span
       className={box}

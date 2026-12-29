@@ -75,7 +75,11 @@ def default_day(now: Optional[datetime] = None) -> date:
 
 
 def balance_at(db: Session, account: Account, moment: datetime) -> Decimal:
-    """Остаток на счёте на момент ``moment`` (initial + income - expense < moment)."""
+    """Остаток на счёте на момент ``moment``.
+
+    initial + income − expense + переводы: ``account_id`` (источник) → −,
+    ``to_account_id`` (получатель) → +.
+    """
     rows = (
         db.query(Transaction.kind, func.coalesce(func.sum(Transaction.amount), 0))
         .filter(
@@ -92,7 +96,19 @@ def balance_at(db: Session, account: Account, moment: datetime) -> Decimal:
         if kind == "income":
             balance += amount
         else:
+            # expense и transfer (account_id — счёт-источник перевода)
             balance -= amount
+    incoming = (
+        db.query(func.coalesce(func.sum(Transaction.amount), 0))
+        .filter(
+            Transaction.user_id == account.user_id,
+            Transaction.to_account_id == account.id,
+            Transaction.kind == "transfer",
+            Transaction.occurred_at < moment,
+        )
+        .scalar()
+    )
+    balance += _to_decimal(incoming)
     return balance
 
 

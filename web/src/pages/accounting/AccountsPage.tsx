@@ -5,6 +5,7 @@ import {
   Landmark,
   PiggyBank,
   Plus,
+  Split,
   Wallet,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -45,6 +46,13 @@ import {
   InterestFields,
 } from "../../components/InterestFields";
 import type { InterestFormValues } from "../../components/InterestFields";
+import {
+  EMPTY_SPLIT_VALUES,
+  splitPayload,
+  SplitFields,
+} from "../../components/SplitFields";
+import type { SplitFormValues } from "../../components/SplitFields";
+import { Progress } from "@/components/ui/progress";
 import { formatDayMonth, formatMoney } from "../../utils/format";
 
 export interface AccountTypeMeta {
@@ -57,6 +65,7 @@ export const ACCOUNT_TYPES: AccountTypeMeta[] = [
   { value: "cash", label: "Наличные", Icon: Banknote },
   { value: "card", label: "Карта", Icon: CreditCard },
   { value: "savings", label: "Накопительный счёт", Icon: PiggyBank },
+  { value: "split", label: "Сплит", Icon: Split },
 ];
 
 const TYPE_BY_VALUE: Record<string, AccountTypeMeta> = Object.fromEntries(
@@ -106,6 +115,53 @@ function SavingsRates({ account }: { account: Account }) {
   );
 }
 
+/** Сводка сплит-счёта: лимит / долг / доступно, прогресс использования, ближайший платёж. */
+function SplitSummary({ account }: { account: Account }) {
+  if (account.type !== "split") return null;
+  const limit = Number(account.creditLimit ?? 0);
+  const debt = Number(account.debt ?? 0);
+  const used = limit > 0 ? Math.min(100, Math.max(0, (debt / limit) * 100)) : 0;
+  const nearest = account.nearestPaymentDate;
+
+  return (
+    <div className="space-y-1.5 pt-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        <span>
+          Лимит{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.creditLimit ?? "0")} ₽
+          </span>
+        </span>
+        <span>
+          Долг{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.debt ?? "0")} ₽
+          </span>
+        </span>
+        <span>
+          Доступно{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.available ?? "0")} ₽
+          </span>
+        </span>
+      </div>
+      <Progress
+        value={used}
+        className="h-1.5"
+        indicatorClassName={used >= 90 ? "bg-destructive" : undefined}
+      />
+      {nearest && (
+        <div className="text-xs text-muted-foreground">
+          Ближайший платёж {formatDayMonth(nearest)} —{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.nearestPaymentAmount ?? "0")} ₽
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -119,6 +175,7 @@ export default function AccountsPage() {
   const [interestValues, setInterestValues] = useState<InterestFormValues>(
     EMPTY_INTEREST_VALUES,
   );
+  const [splitValues, setSplitValues] = useState<SplitFormValues>(EMPTY_SPLIT_VALUES);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -153,14 +210,25 @@ export default function AccountsPage() {
     setType("cash");
     setInitialBalance("0");
     setInterestValues(EMPTY_INTEREST_VALUES);
+    setSplitValues(EMPTY_SPLIT_VALUES);
     setFormError(null);
     setDialogOpen(true);
   };
+
+  /** Счета, которые можно выбрать счётом-источником платежей по сплиту. */
+  const paymentAccounts = useMemo(
+    () => activeAccounts.filter((account) => account.type !== "split"),
+    [activeAccounts],
+  );
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
+    if (type === "split" && !splitValues.creditLimit.trim()) {
+      setFormError("Для счёта «Сплит» укажите кредитный лимит");
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -169,6 +237,7 @@ export default function AccountsPage() {
         type,
         initialBalance: initialBalance || "0",
         ...(type === "savings" ? interestPayload(interestValues) : {}),
+        ...(type === "split" ? splitPayload(splitValues) : {}),
       });
       toast.success("Счёт добавлен");
       setDialogOpen(false);
@@ -186,7 +255,7 @@ export default function AccountsPage() {
         <div className="space-y-1">
           <h1 className="m-0 text-2xl font-semibold tracking-tight">Счета</h1>
           <p className="m-0 text-sm text-muted-foreground">
-            Наличные, карты и накопительные счета — баланс считается по операциям
+            Наличные, карты, накопительные счета и сплит — баланс считается по операциям
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -288,6 +357,7 @@ export default function AccountsPage() {
                   </div>
                   <div className="text-xs text-muted-foreground">{label}</div>
                   <SavingsRates account={account} />
+                  <SplitSummary account={account} />
                 </div>
                 <div
                   className={cn(
@@ -318,7 +388,7 @@ export default function AccountsPage() {
         <DialogContent
           className={cn(
             "max-h-[90vh] overflow-y-auto",
-            type === "savings" ? "sm:max-w-2xl" : "sm:max-w-md",
+            type === "savings" || type === "split" ? "sm:max-w-2xl" : "sm:max-w-md",
           )}
         >
           <DialogHeader>
@@ -380,6 +450,17 @@ export default function AccountsPage() {
                   setInterestValues((prev) => ({ ...prev, ...patch }))
                 }
                 accounts={activeAccounts}
+                idPrefix="acc-new"
+              />
+            )}
+
+            {type === "split" && (
+              <SplitFields
+                values={splitValues}
+                onChange={(patch) =>
+                  setSplitValues((prev) => ({ ...prev, ...patch }))
+                }
+                accounts={paymentAccounts}
                 idPrefix="acc-new"
               />
             )}

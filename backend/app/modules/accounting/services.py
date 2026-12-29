@@ -8,11 +8,18 @@ import logging
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
+from uuid import uuid4
 
 from app.modules.accounting import schemas
-from app.modules.accounting.models import Account, Category, Transaction
+from app.modules.accounting.models import (
+    Account,
+    Category,
+    SplitPayment,
+    SplitPurchase,
+    Transaction,
+)
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -184,8 +191,22 @@ def _get_account_or_404(db: Session, user_id: int, account_id: int) -> Account:
     return account
 
 
+def _has_split_purchases(db: Session, user_id: int, account_id: int) -> bool:
+    """Есть ли по счёту покупки в сплит (активные или закрытые)."""
+    return (
+        db.query(SplitPurchase.id)
+        .filter(SplitPurchase.user_id == user_id, SplitPurchase.account_id == account_id)
+        .first()
+        is not None
+    )
+
+
 def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
-    """Текущие балансы всех счетов пользователя: initial + income - expense."""
+    """Текущие балансы всех счетов пользователя.
+
+    ``income`` → +, ``expense`` → −, ``transfer``: ``account_id`` (источник) → −,
+    ``to_account_id`` (получатель) → +.
+    """
     rows = (
         db.query(
             Transaction.account_id,
@@ -202,11 +223,76 @@ def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
         if kind == "income":
             deltas[account_id] = deltas.get(account_id, ZERO) + amount
         else:
+            # expense и transfer (для перевода account_id — счёт-источник)
             deltas[account_id] = deltas.get(account_id, ZERO) - amount
+
+    # Зачисления по переводам: to_account_id → +
+    incoming = (
+        db.query(
+            Transaction.to_account_id,
+            func.coalesce(func.sum(Transaction.amount), 0),
+        )
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.kind == "transfer",
+            Transaction.to_account_id.isnot(None),
+        )
+        .group_by(Transaction.to_account_id)
+        .all()
+    )
+    for account_id, total in incoming:
+        deltas[account_id] = deltas.get(account_id, ZERO) + _to_decimal(total)
     return deltas
 
 
-def _account_out(account: Account, balance: Decimal) -> schemas.AccountOut:
+def _split_accounts_stats(db: Session, user_id: int) -> dict[int, dict]:
+    """Долг и ближайший платёж по сплит-счетам пользователя.
+
+    ``debt`` — сумма ``amount`` ещё не оплаченных (``status='pending'``) платежей
+    активных покупок; ``nearest_*`` — ближайшая дата платежа и сумма всех
+    pending-платежей на эту дату (агрегат по дате).
+    """
+    rows = (
+        db.query(
+            SplitPayment.account_id,
+            SplitPayment.due_date,
+            func.coalesce(func.sum(SplitPayment.amount), 0),
+        )
+        .join(SplitPurchase, SplitPayment.purchase_id == SplitPurchase.id)
+        .filter(
+            SplitPurchase.user_id == user_id,
+            SplitPurchase.status == "active",
+            SplitPayment.status == "pending",
+        )
+        .group_by(SplitPayment.account_id, SplitPayment.due_date)
+        .order_by(SplitPayment.account_id.asc(), SplitPayment.due_date.asc())
+        .all()
+    )
+    stats: dict[int, dict] = {}
+    for account_id, due_date, total in rows:
+        amount = _quantize(_to_decimal(total))
+        item = stats.setdefault(
+            account_id, {"debt": ZERO, "nearest_date": None, "nearest_amount": None}
+        )
+        item["debt"] = item["debt"] + amount
+        if item["nearest_date"] is None:
+            item["nearest_date"] = due_date
+            item["nearest_amount"] = amount
+    return stats
+
+
+def _account_out(
+    account: Account, balance: Decimal, split_stats: Optional[dict] = None
+) -> schemas.AccountOut:
+    is_split = account.type == "split"
+    credit_limit = _to_decimal_opt(account.credit_limit)
+    debt = available = nearest_date = nearest_amount = None
+    if is_split:
+        stats = split_stats or {}
+        debt = _quantize(_to_decimal(stats.get("debt", ZERO)))
+        available = _quantize(credit_limit - debt) if credit_limit is not None else None
+        nearest_date = stats.get("nearest_date")
+        nearest_amount = stats.get("nearest_amount")
     return schemas.AccountOut(
         id=account.id,
         name=account.name,
@@ -222,6 +308,12 @@ def _account_out(account: Account, balance: Decimal) -> schemas.AccountOut:
         interest_payout=account.interest_payout or "daily",
         condition_type=account.condition_type,
         condition_amount=_to_decimal_opt(account.condition_amount),
+        credit_limit=credit_limit,
+        payment_account_id=account.payment_account_id,
+        debt=debt,
+        available=available,
+        nearest_payment_date=nearest_date,
+        nearest_payment_amount=nearest_amount,
         is_archived=account.is_archived,
         created_at=account.created_at,
         updated_at=account.updated_at,
@@ -249,6 +341,35 @@ def _validate_condition_account(
         raise HTTPException(status_code=400, detail="Счёт-условие в архиве — выберите другой счёт")
 
 
+def _validate_payment_account(
+    db: Session, user_id: int, payment_account_id: Optional[int], self_id: Optional[int] = None
+) -> None:
+    """Проверяет счёт-источник платежей по сплиту.
+
+    Требования: существует у пользователя, не в архиве, не сплит-счёт
+    и не сам сплит-счёт.
+    """
+    if payment_account_id is None:
+        return
+    if self_id is not None and payment_account_id == self_id:
+        raise HTTPException(
+            status_code=400, detail="Счёт для платежей не может совпадать с самим сплит-счётом"
+        )
+    account = (
+        db.query(Account)
+        .filter(Account.id == payment_account_id, Account.user_id == user_id)
+        .first()
+    )
+    if account is None:
+        raise HTTPException(status_code=404, detail="Счёт для платежей не найден")
+    if account.is_archived:
+        raise HTTPException(
+            status_code=400, detail="Счёт для платежей в архиве — выберите другой счёт"
+        )
+    if account.type == "split":
+        raise HTTPException(status_code=400, detail="Счёт для платежей не может быть сплит-счётом")
+
+
 def list_accounts(
     db: Session, user_id: int, include_archived: bool = False
 ) -> list[schemas.AccountOut]:
@@ -257,15 +378,25 @@ def list_accounts(
         query = query.filter(Account.is_archived.is_(False))
     accounts = query.order_by(Account.id.asc()).all()
     deltas = _account_balances(db, user_id)
+    split_stats = _split_accounts_stats(db, user_id)
     result = []
     for a in accounts:
         balance = _to_decimal(a.initial_balance) + deltas.get(a.id, ZERO)
-        result.append(_account_out(a, balance))
+        result.append(_account_out(a, balance, split_stats.get(a.id)))
     return result
 
 
 def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> schemas.AccountOut:
     _validate_condition_account(db, user_id, data.condition_account_id)
+    if data.type == "split":
+        if data.credit_limit is None:
+            raise HTTPException(status_code=400, detail="Для счёта «Сплит» укажите кредитный лимит")
+        _validate_payment_account(db, user_id, data.payment_account_id)
+    elif data.credit_limit is not None or data.payment_account_id is not None:
+        raise HTTPException(
+            status_code=400,
+            detail="Кредитный лимит и счёт для платежей доступны только для счёта «Сплит»",
+        )
     account = Account(
         user_id=user_id,
         name=data.name,
@@ -280,6 +411,8 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
         interest_payout=data.interest_payout,
         condition_type=data.condition_type,
         condition_amount=_to_decimal_opt(data.condition_amount),
+        credit_limit=_to_decimal_opt(data.credit_limit) if data.type == "split" else None,
+        payment_account_id=data.payment_account_id if data.type == "split" else None,
     )
     db.add(account)
     db.commit()
@@ -318,6 +451,34 @@ def update_account(
     if "is_archived" in payload and payload["is_archived"] is not None:
         account.is_archived = payload["is_archived"]
 
+    # --- сплит: лимит и счёт для платежей ---
+    new_type = payload.get("type") or account.type
+    credit_limit = payload["credit_limit"] if "credit_limit" in payload else account.credit_limit
+    payment_account_id = (
+        payload["payment_account_id"]
+        if "payment_account_id" in payload
+        else account.payment_account_id
+    )
+    if new_type == "split":
+        if credit_limit is None:
+            raise HTTPException(status_code=400, detail="Для счёта «Сплит» укажите кредитный лимит")
+        _validate_payment_account(db, user_id, payment_account_id, self_id=account.id)
+        account.credit_limit = _to_decimal(credit_limit)
+        account.payment_account_id = payment_account_id
+    else:
+        if account.type == "split" and credit_limit is not None:
+            raise HTTPException(
+                status_code=400,
+                detail="Кредитный лимит доступен только для счёта «Сплит»",
+            )
+        if account.type == "split" and _has_split_purchases(db, user_id, account.id):
+            raise HTTPException(
+                status_code=400,
+                detail="По сплит-счёту есть покупки — сначала закройте их, затем меняйте тип",
+            )
+        account.credit_limit = None
+        account.payment_account_id = None
+
     if "condition_account_id" in payload:
         _validate_condition_account(
             db, user_id, payload["condition_account_id"], self_id=account.id
@@ -336,14 +497,17 @@ def update_account(
 
     deltas = _account_balances(db, user_id)
     balance = _to_decimal(account.initial_balance) + deltas.get(account.id, ZERO)
-    return _account_out(account, balance)
+    return _account_out(account, balance, _split_accounts_stats(db, user_id).get(account.id))
 
 
 def delete_account(db: Session, user_id: int, account_id: int) -> None:
     account = _get_account_or_404(db, user_id, account_id)
     has_transactions = (
         db.query(Transaction.id)
-        .filter(Transaction.user_id == user_id, Transaction.account_id == account_id)
+        .filter(
+            Transaction.user_id == user_id,
+            or_(Transaction.account_id == account_id, Transaction.to_account_id == account_id),
+        )
         .first()
         is not None
     )
@@ -352,11 +516,19 @@ def delete_account(db: Session, user_id: int, account_id: int) -> None:
             status_code=400,
             detail="Нельзя удалить счёт с операциями — перенесите операции или архивируйте счёт",
         )
+    if _has_split_purchases(db, user_id, account_id):
+        raise HTTPException(
+            status_code=400, detail="Нельзя удалить сплит-счёт с покупками — закройте их"
+        )
     # Страховка для диалектов без FK ON DELETE SET NULL (SQLite в тестах):
     # снимаем ссылки «счёт-условие» у накопительных счетов пользователя.
     db.query(Account).filter(
         Account.user_id == user_id, Account.condition_account_id == account_id
     ).update({Account.condition_account_id: None}, synchronize_session=False)
+    # ...и ссылки «счёт для платежей по сплиту».
+    db.query(Account).filter(
+        Account.user_id == user_id, Account.payment_account_id == account_id
+    ).update({Account.payment_account_id: None}, synchronize_session=False)
     db.delete(account)
     db.commit()
 
@@ -506,10 +678,51 @@ def _validate_transaction_refs(
     account = _get_account_or_404(db, user_id, account_id)
     if account.is_archived:
         raise HTTPException(status_code=400, detail="Счёт в архиве — выберите другой счёт")
+    if account.type == "split":
+        raise HTTPException(
+            status_code=400,
+            detail="Операции по сплит-счёту создаются только через покупки в сплит",
+        )
     category = _get_category_or_404(db, user_id, category_id)
     if category.is_archived:
         raise HTTPException(status_code=400, detail="Категория в архиве — выберите другую")
     return account, category
+
+
+# Операции, созданные сплитом: правятся/удаляются только через раздел «Сплит».
+SPLIT_LOCKED_SOURCES = ("split_purchase", "split_payment")
+
+
+def _ensure_not_split_locked(transaction: Transaction) -> None:
+    if transaction.source in SPLIT_LOCKED_SOURCES:
+        raise HTTPException(
+            status_code=400,
+            detail="Операция создана сплитом — измените её через платежи по сплиту",
+        )
+
+
+def _validate_transfer_refs(
+    db: Session, user_id: int, from_account_id: int, to_account_id: int
+) -> tuple[Account, Account]:
+    """Проверяет счета перевода: разные, существуют, не в архиве, не сплит."""
+    if from_account_id == to_account_id:
+        raise HTTPException(
+            status_code=400, detail="Счёт-источник и счёт-получатель должны различаться"
+        )
+    from_account = _get_account_or_404(db, user_id, from_account_id)
+    to_account = _get_account_or_404(db, user_id, to_account_id)
+    if from_account.is_archived:
+        raise HTTPException(status_code=400, detail="Счёт-источник в архиве — выберите другой счёт")
+    if to_account.is_archived:
+        raise HTTPException(
+            status_code=400, detail="Счёт-получатель в архиве — выберите другой счёт"
+        )
+    if "split" in (from_account.type, to_account.type):
+        raise HTTPException(
+            status_code=400,
+            detail="Платежи по сплиту оформляются через раздел «Сплит», а не переводом",
+        )
+    return from_account, to_account
 
 
 def _transactions_filters(
@@ -533,7 +746,10 @@ def _transactions_filters(
     if category_id is not None:
         conditions.append(Transaction.category_id == category_id)
     if account_id is not None:
-        conditions.append(Transaction.account_id == account_id)
+        # Для перевода счёт может быть как источником (account_id), так и получателем
+        conditions.append(
+            or_(Transaction.account_id == account_id, Transaction.to_account_id == account_id)
+        )
     if source is not None:
         conditions.append(Transaction.source == source)
     if q:
@@ -569,11 +785,14 @@ def list_transactions(
     )
     sum_income = ZERO
     sum_expense = ZERO
+    sum_transfer = ZERO
     for k, total_amount in sums:
         if k == "income":
             sum_income = _quantize(_to_decimal(total_amount))
-        else:
+        elif k == "expense":
             sum_expense = _quantize(_to_decimal(total_amount))
+        else:
+            sum_transfer = _quantize(_to_decimal(total_amount))
 
     transactions = (
         db.query(Transaction)
@@ -591,6 +810,7 @@ def list_transactions(
         offset=offset,
         sum_income=sum_income,
         sum_expense=sum_expense,
+        sum_transfer=sum_transfer,
     )
 
 
@@ -615,6 +835,32 @@ def create_transaction(
     return schemas.TransactionOut.model_validate(transaction)
 
 
+def create_transfer(
+    db: Session, user_id: int, data: schemas.TransferCreate
+) -> schemas.TransactionOut:
+    """Перевод между счетами: одна строка ``kind='transfer'``."""
+    from_account, to_account = _validate_transfer_refs(
+        db, user_id, data.from_account_id, data.to_account_id
+    )
+    transaction = Transaction(
+        user_id=user_id,
+        account_id=from_account.id,
+        to_account_id=to_account.id,
+        category_id=None,
+        kind="transfer",
+        amount=_to_decimal(data.amount),
+        occurred_at=_normalize_dt(data.occurred_at),
+        comment=data.comment,
+        source="manual",
+        is_system=False,
+        transfer_group_id=str(uuid4()),
+    )
+    db.add(transaction)
+    db.commit()
+    db.refresh(transaction)
+    return schemas.TransactionOut.model_validate(transaction)
+
+
 def get_transaction(db: Session, user_id: int, transaction_id: int) -> schemas.TransactionOut:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
     return schemas.TransactionOut.model_validate(transaction)
@@ -624,7 +870,32 @@ def update_transaction(
     db: Session, user_id: int, transaction_id: int, data: schemas.TransactionUpdate
 ) -> schemas.TransactionOut:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
+    _ensure_not_split_locked(transaction)
     payload = data.model_dump(exclude_unset=True)
+
+    if transaction.kind == "transfer":
+        if payload.get("category_id") is not None:
+            raise HTTPException(status_code=400, detail="У перевода не может быть категории")
+        from_id = payload.get("account_id") or transaction.account_id
+        to_id = payload.get("to_account_id") or transaction.to_account_id
+        if payload.get("account_id") is not None or payload.get("to_account_id") is not None:
+            _validate_transfer_refs(db, user_id, from_id, to_id)
+            transaction.account_id = from_id
+            transaction.to_account_id = to_id
+        if payload.get("amount") is not None:
+            transaction.amount = _to_decimal(payload["amount"])
+        if payload.get("occurred_at") is not None:
+            transaction.occurred_at = _normalize_dt(payload["occurred_at"])
+        if "comment" in payload:
+            transaction.comment = payload["comment"]
+        db.commit()
+        db.refresh(transaction)
+        return schemas.TransactionOut.model_validate(transaction)
+
+    if payload.get("to_account_id") is not None:
+        raise HTTPException(
+            status_code=400, detail="Счёт-получатель указывается только для перевода"
+        )
 
     account_id = payload.get("account_id") or transaction.account_id
     category_id = payload.get("category_id") or transaction.category_id
@@ -651,6 +922,7 @@ def update_transaction(
 
 def delete_transaction(db: Session, user_id: int, transaction_id: int) -> None:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
+    _ensure_not_split_locked(transaction)
     db.delete(transaction)
     db.commit()
 
@@ -664,6 +936,8 @@ def report_summary(
     db: Session, user_id: int, date_from: Optional[date] = None, date_to: Optional[date] = None
 ) -> schemas.ReportSummaryOut:
     conditions = _transactions_filters(user_id, date_from, date_to)
+    # Переводы не являются доходом или расходом — в сводку не попадают
+    conditions.append(Transaction.kind != "transfer")
     rows = (
         db.query(
             Transaction.kind,
@@ -706,7 +980,7 @@ def report_by_category(
             func.coalesce(func.sum(Transaction.amount), 0),
         )
         .join(Category, Transaction.category_id == Category.id)
-        .filter(*conditions)
+        .filter(*conditions, Transaction.kind != "transfer")
         .group_by(Transaction.category_id, Category.name)
         .all()
     )
@@ -739,6 +1013,7 @@ def report_monthly(db: Session, user_id: int, year: int) -> schemas.MonthlyRepor
             Transaction.user_id == user_id,
             Transaction.occurred_at >= start,
             Transaction.occurred_at < end,
+            Transaction.kind != "transfer",
         )
         .all()
     )
@@ -781,7 +1056,7 @@ def report_daily(
 
     rows = (
         db.query(day, func.coalesce(func.sum(Transaction.amount), 0))
-        .filter(*conditions)
+        .filter(*conditions, Transaction.kind != "transfer")
         .group_by(day)
         .order_by(day.asc())
         .all()
