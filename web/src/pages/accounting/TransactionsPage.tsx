@@ -21,6 +21,7 @@ import type {
 } from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
+import { LockedActionButton } from "../../components/LockedActionButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -72,7 +73,11 @@ function isSplitLocked(transaction: Transaction): boolean {
   return transaction.source === "split_purchase" || transaction.source === "split_payment";
 }
 
-const LOCKED_TITLE = "Операция создана сплитом — измените её на странице сплит-счёта";
+/** Причины блокировки сплит-операций — показываем в тосте по клику на иконку. */
+const SPLIT_EDIT_LOCKED =
+  "Операция связана со сплитом — правка изменит график платежей. Меняйте её в разделе «Покупки в сплит» на странице сплит-счёта (досрочное погашение / удаление покупки).";
+const SPLIT_DELETE_LOCKED =
+  "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит» на странице сплит-счёта.";
 
 const EMPTY_FILTERS: Filters = {
   dateFrom: "",
@@ -685,30 +690,29 @@ export default function TransactionsPage() {
                         </TableCell>
                         <TableCell className="w-24 text-right">
                           <div className="flex items-center justify-end gap-1">
-                            <Button
-                              type="button"
+                            <LockedActionButton
                               variant="ghost"
                               size="icon"
                               className="text-muted-foreground"
-                              title={locked ? LOCKED_TITLE : "Редактировать операцию"}
+                              lockedHint={locked ? SPLIT_EDIT_LOCKED : null}
+                              actionTitle="Редактировать операцию"
                               aria-label="Редактировать операцию"
-                              disabled={locked}
-                              onClick={() => openEdit(transaction)}
+                              onAction={() => openEdit(transaction)}
                             >
                               <Pencil />
-                            </Button>
-                            <Button
-                              type="button"
+                            </LockedActionButton>
+                            <LockedActionButton
                               variant="ghost"
                               size="icon"
                               className="text-muted-foreground hover:text-destructive"
-                              title={locked ? LOCKED_TITLE : "Удалить операцию"}
+                              lockedHint={locked ? SPLIT_DELETE_LOCKED : null}
+                              actionTitle="Удалить операцию"
                               aria-label="Удалить операцию"
-                              disabled={locked || deletingId === transaction.id}
-                              onClick={() => void handleDelete(transaction.id)}
+                              disabled={deletingId === transaction.id}
+                              onAction={() => void handleDelete(transaction.id)}
                             >
                               <Trash2 />
-                            </Button>
+                            </LockedActionButton>
                           </div>
                         </TableCell>
                       </TableRow>

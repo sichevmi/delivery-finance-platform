@@ -25,6 +25,7 @@ import type {
 } from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
+import { LockedActionButton } from "../../components/LockedActionButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -66,6 +67,9 @@ const UPCOMING_LIMIT = 6;
 function isSplitLocked(transaction: Transaction): boolean {
   return transaction.source === "split_purchase" || transaction.source === "split_payment";
 }
+
+const SPLIT_DELETE_LOCKED =
+  "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит» на странице сплит-счёта.";
 
 /** «1 платёж» / «3 платежа» / «5 платежей». */
 function paymentsWord(count: number): string {
@@ -539,22 +543,18 @@ export default function DashboardPage() {
                           {isTransfer ? "" : isIncome ? "+" : "−"}
                           {formatMoney(transaction.amount)} ₽
                         </div>
-                        <Button
-                          type="button"
+                        <LockedActionButton
                           variant="ghost"
                           size="icon"
                           className="shrink-0 text-muted-foreground hover:text-destructive"
-                          title={
-                            locked
-                              ? "Операция создана сплитом — удалите её на странице сплит-счёта"
-                              : "Удалить операцию"
-                          }
+                          lockedHint={locked ? SPLIT_DELETE_LOCKED : null}
+                          actionTitle="Удалить операцию"
                           aria-label="Удалить операцию"
-                          disabled={locked || deletingId === transaction.id}
-                          onClick={() => void handleDelete(transaction.id)}
+                          disabled={deletingId === transaction.id}
+                          onAction={() => void handleDelete(transaction.id)}
                         >
                           <Trash2 />
-                        </Button>
+                        </LockedActionButton>
                       </div>
                     );
                   })}

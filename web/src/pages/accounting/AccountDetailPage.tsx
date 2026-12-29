@@ -32,6 +32,7 @@ import {
   interestValuesFromAccount,
 } from "../../components/InterestFields";
 import type { InterestFormValues } from "../../components/InterestFields";
+import { LockedActionButton } from "../../components/LockedActionButton";
 import { SplitAccountPanel } from "../../components/SplitAccountPanel";
 import {
   EMPTY_SPLIT_VALUES,
@@ -68,8 +69,14 @@ import { ACCOUNT_TYPES, accountTypeMeta } from "./AccountsPage";
 
 const PAGE_SIZE = 50;
 
-/** Операции, созданные сплитом: правятся только на странице сплит-счёта. */
-const LOCKED_TITLE = "Операция создана сплитом — правьте её в блоке сплита";
+/** Операции сплита правятся и удаляются только через блок сплита — объясняем это в тосте. */
+const SPLIT_EDIT_LOCKED =
+  "Операция связана со сплитом — правка изменит график платежей. Меняйте её в разделе «Покупки в сплит» (досрочное погашение / удаление покупки).";
+const SPLIT_DELETE_LOCKED =
+  "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит».";
+
+/** Перевод нельзя править со страницы счёта. */
+const TRANSFER_EDIT_LOCKED = "Переводы редактируются в разделе «Операции»";
 
 function isSplitLocked(transaction: Transaction): boolean {
   return transaction.source === "split_purchase" || transaction.source === "split_payment";
@@ -710,11 +717,11 @@ export default function AccountDetailPage() {
                               : transaction.accountId) ?? -1,
                           )
                         : undefined;
-                      const editTitle = locked
-                        ? LOCKED_TITLE
+                      const editLockedHint = locked
+                        ? SPLIT_EDIT_LOCKED
                         : isTransfer
-                          ? "Переводы редактируются в разделе «Операции»"
-                          : "Редактировать операцию";
+                          ? TRANSFER_EDIT_LOCKED
+                          : null;
                       return (
                         <div
                           key={transaction.id}
@@ -771,30 +778,29 @@ export default function AccountDetailPage() {
                             {isTransfer ? "" : isIncome ? "+" : "−"}
                             {formatMoney(transaction.amount)} ₽
                           </div>
-                          <Button
-                            type="button"
+                          <LockedActionButton
                             variant="ghost"
                             size="icon"
                             className="shrink-0 text-muted-foreground"
-                            title={editTitle}
+                            lockedHint={editLockedHint}
+                            actionTitle="Редактировать операцию"
                             aria-label="Редактировать операцию"
-                            disabled={locked || isTransfer}
-                            onClick={() => openTxEdit(transaction)}
+                            onAction={() => openTxEdit(transaction)}
                           >
                             <Pencil />
-                          </Button>
-                          <Button
-                            type="button"
+                          </LockedActionButton>
+                          <LockedActionButton
                             variant="ghost"
                             size="icon"
                             className="shrink-0 text-muted-foreground hover:text-destructive"
-                            title={locked ? LOCKED_TITLE : "Удалить операцию"}
+                            lockedHint={locked ? SPLIT_DELETE_LOCKED : null}
+                            actionTitle="Удалить операцию"
                             aria-label="Удалить операцию"
-                            disabled={locked || busyId === transaction.id}
-                            onClick={() => void handleDeleteTransaction(transaction.id)}
+                            disabled={busyId === transaction.id}
+                            onAction={() => void handleDeleteTransaction(transaction.id)}
                           >
                             <Trash2 />
-                          </Button>
+                          </LockedActionButton>
                         </div>
                       );
                     })}
