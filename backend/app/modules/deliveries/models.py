@@ -147,3 +147,17 @@ class X5Settings(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MagnitSettings(Base):
+    __tablename__ = "magnit_settings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    pickup_price = Column(Float, default=250.0)
+    delivery_price = Column(Float, default=150.0)
+    per_km_price = Column(Float, default=25.0)
+    per_kg_price = Column(Float, default=10.0)
+    version = Column(Integer, default=1)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

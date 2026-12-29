@@ -246,7 +246,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
         break;
       case _DraftDialogAction.delete:
         try {
-          await OrderDraftService().clear();
+          // Удаляем только этот черновик: остальные активные заказы
+          // (мульти-черновики) не должны пропадать.
+          await OrderDraftService().clearById(draft.draftId);
           logMessage('🗑️ [HOME] Черновик заказа удалён', category: 'ORDER');
         } catch (e) {
           logMessage('⚠️ [HOME] Ошибка удаления черновика: $e',

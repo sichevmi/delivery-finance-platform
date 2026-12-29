@@ -2,12 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:delivery_app/logger.dart';
 import 'package:delivery_app/features/delivery/providers/tab_provider.dart';
-import 'package:delivery_app/features/delivery/providers/pricing_provider.dart';
+import 'package:delivery_app/features/delivery/providers/service_tariff_provider.dart';
 import 'package:delivery_app/features/delivery/providers/settings_provider.dart';
 import 'package:delivery_app/features/delivery/providers/daily_stats_provider.dart';
 import 'package:delivery_app/features/delivery/domain/trip_finance.dart';
 import 'package:delivery_app/features/delivery/models/delivery.dart';
-import 'package:delivery_app/features/delivery/models/pricing_config.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/hold_to_confirm.dart';
 
 class OrderSummaryScreen extends ConsumerWidget {
@@ -49,7 +48,7 @@ class OrderSummaryScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pricing = ref.watch(pricingProvider);
+    final tariff = ref.watch(serviceTariffProvider(serviceName));
     final settings = ref.watch(settingsProvider);
 
     final firstDelivery = deliveries.isNotEmpty ? deliveries.first : null;
@@ -59,8 +58,8 @@ class OrderSummaryScreen extends ConsumerWidget {
     final shopWeight = firstDelivery?.weight ?? 0.0;
     final shopCost = TripFinance.shopIncome(
       weight: shopWeight,
-      receivingFee: pricing.receivingFee,
-      pricePerKg: pricing.pricePerKg,
+      receivingFee: tariff.receivingFee,
+      pricePerKg: tariff.pricePerKg,
       coefficient: coefficient,
     );
 
@@ -247,8 +246,8 @@ class OrderSummaryScreen extends ConsumerWidget {
                     );
                     final deliveryCost = TripFinance.deliveryIncome(
                       paidKm: paidKm,
-                      deliveryFee: pricing.deliveryFee,
-                      pricePerKm: pricing.pricePerKm,
+                      deliveryFee: tariff.deliveryFee,
+                      pricePerKm: tariff.pricePerKm,
                       coefficient: coefficient,
                     );
                     return Padding(

@@ -5,6 +5,7 @@ import 'package:delivery_app/features/delivery/models/order.dart';
 import 'package:delivery_app/features/delivery/models/settings.dart';
 import 'package:delivery_app/features/delivery/models/pricing.dart';
 import 'package:delivery_app/features/delivery/models/x5_settings.dart';
+import 'package:delivery_app/features/delivery/models/magnit_settings.dart';
 
 // ===== КЭШ В ПАМЯТИ =====
 class AppCache {
@@ -18,6 +19,7 @@ class AppCache {
   Settings settings = Settings.defaults();
   PricingConfig pricing = PricingConfig.defaults();
   X5Settings x5Settings = X5Settings.defaults();
+  MagnitSettings magnitSettings = MagnitSettings.defaults();
 
   void clear() {
     activeShift = null;
@@ -54,6 +56,9 @@ class AppCache {
     }
     if (data['x5Settings'] != null) {
       x5Settings = X5Settings.fromJson(data['x5Settings']);
+    }
+    if (data['magnitSettings'] != null) {
+      magnitSettings = MagnitSettings.fromJson(data['magnitSettings']);
     }
   }
 }

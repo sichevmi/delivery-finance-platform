@@ -67,27 +67,33 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
         ],
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
               'Коэффициент нагрузки',
               style: TextStyle(
-                fontSize: 16,
+                fontSize: 15,
                 fontWeight: FontWeight.w600,
                 color: Colors.white,
               ),
             ),
-            const SizedBox(height: 12),
-            GridView.count(
-              crossAxisCount: 3,
+            const SizedBox(height: 8),
+            GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 1.6,
-              children: _coefficients.map((coef) {
+              // Фиксированная высота плитки (mainAxisExtent) — на планшете 10"
+              // (1024×600) кнопка «В магазин» должна влезать без прокрутки.
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 3,
+                mainAxisSpacing: 8,
+                crossAxisSpacing: 8,
+                mainAxisExtent: 52,
+              ),
+              itemCount: _coefficients.length,
+              itemBuilder: (context, index) {
+                final coef = _coefficients[index];
                 final isSelected =
                     !_isCustomCoefficient && _selectedCoefficient == coef;
                 return GestureDetector(
@@ -116,7 +122,7 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                     child: Text(
                       _formatCoefficient(coef),
                       style: TextStyle(
-                        fontSize: 20,
+                        fontSize: 18,
                         fontWeight:
                             isSelected ? FontWeight.bold : FontWeight.normal,
                         color:
@@ -125,9 +131,9 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                     ),
                   ),
                 );
-              }).toList(),
+              },
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Checkbox(
@@ -196,7 +202,7 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                   },
                 ),
               ),
-            const SizedBox(height: 32),
+            const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
@@ -205,7 +211,7 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF6C63FF),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),
@@ -226,7 +232,7 @@ class _OrderCreationScreenState extends State<OrderCreationScreen> {
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.red,
                       side: const BorderSide(color: Colors.red),
-                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                       ),

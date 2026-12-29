@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 from app.core.database import get_db
 from app.modules.deliveries.models import (
     Delivery,
+    MagnitSettings,
     Order,
     Pricing,
     Settings,
@@ -425,6 +426,12 @@ async def get_directories(db: Session = Depends(get_db), current_user=Depends(ge
         x5_settings = (
             db.query(X5Settings).filter(X5Settings.is_active).order_by(X5Settings.id.desc()).first()
         )
+        magnit_settings = (
+            db.query(MagnitSettings)
+            .filter(MagnitSettings.is_active)
+            .order_by(MagnitSettings.id.desc())
+            .first()
+        )
 
         return {
             "status": "success",
@@ -476,6 +483,23 @@ async def get_directories(db: Session = Depends(get_db), current_user=Depends(ge
                     ),
                 }
                 if x5_settings
+                else None
+            ),
+            "magnitSettings": (
+                {
+                    "id": magnit_settings.id if magnit_settings else None,
+                    "pickupPrice": magnit_settings.pickup_price if magnit_settings else 250.0,
+                    "deliveryPrice": magnit_settings.delivery_price if magnit_settings else 150.0,
+                    "perKmPrice": magnit_settings.per_km_price if magnit_settings else 25.0,
+                    "perKgPrice": magnit_settings.per_kg_price if magnit_settings else 10.0,
+                    "version": magnit_settings.version if magnit_settings else 1,
+                    "updatedAt": (
+                        magnit_settings.updated_at.isoformat()
+                        if magnit_settings and magnit_settings.updated_at
+                        else None
+                    ),
+                }
+                if magnit_settings
                 else None
             ),
         }
@@ -1361,4 +1385,59 @@ async def update_x5_settings(
             }
     except Exception as e:
         logger.error(f"❌ Ошибка обновления X5 настроек: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/directories/magnit")
+async def update_magnit_settings(
+    data: Dict[str, Any], db: Session = Depends(get_db), current_user=Depends(get_current_user)
+):
+    """Обновление настроек магазина «Магнит»"""
+    try:
+        now = datetime.now(timezone.utc)
+        existing = (
+            db.query(MagnitSettings)
+            .filter(MagnitSettings.is_active)
+            .order_by(MagnitSettings.id.desc())
+            .first()
+        )
+
+        if existing:
+            existing.pickup_price = data.get("pickupPrice", 250.0)
+            existing.delivery_price = data.get("deliveryPrice", 150.0)
+            existing.per_km_price = data.get("perKmPrice", 25.0)
+            existing.per_kg_price = data.get("perKgPrice", 10.0)
+            existing.version = existing.version + 1
+            existing.updated_at = now
+            db.commit()
+            db.refresh(existing)
+            settings = existing
+        else:
+            settings = MagnitSettings(
+                pickup_price=data.get("pickupPrice", 250.0),
+                delivery_price=data.get("deliveryPrice", 150.0),
+                per_km_price=data.get("perKmPrice", 25.0),
+                per_kg_price=data.get("perKgPrice", 10.0),
+                version=1,
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(settings)
+            db.commit()
+            db.refresh(settings)
+
+        return {
+            "status": "success",
+            "magnitSettings": {
+                "id": settings.id,
+                "pickupPrice": settings.pickup_price,
+                "deliveryPrice": settings.delivery_price,
+                "perKmPrice": settings.per_km_price,
+                "perKgPrice": settings.per_kg_price,
+                "version": settings.version,
+            },
+        }
+    except Exception as e:
+        logger.error(f"❌ Ошибка обновления настроек Магнита: {e}")
         raise HTTPException(status_code=500, detail=str(e))

@@ -12,7 +12,12 @@ import 'package:delivery_app/features/delivery/models/order.dart';
 /// приложения. Содержит всё состояние экрана маршрута, необходимое для
 /// продолжения заказа с того же места.
 class OrderDraft {
+  /// Устаревший ключ (один черновик на устройство) — читается только для
+  /// миграции в [storageKeyV2].
   static const String storageKey = 'order_draft_v1';
+
+  /// Мульти-черновики: JSON-объект `{draftId: draftJson}`.
+  static const String storageKeyV2 = 'order_drafts_v2';
 
   final String draftId;
   final int? shiftId;
@@ -42,6 +47,13 @@ class OrderDraft {
   final int totalPauseDurationSeconds;
   final List<Delivery> completedDeliveries;
 
+  /// Заказ поставлен на паузу (пользователь ушёл с экрана/нажал ⏸).
+  /// При «Продолжить» сегмент/пробег восстанавливаются с места паузы.
+  final bool isPaused;
+
+  /// Момент постановки на паузу (для учёта времени паузы).
+  final DateTime? pauseStartTime;
+
   const OrderDraft({
     required this.draftId,
     this.shiftId,
@@ -70,6 +82,8 @@ class OrderDraft {
     this.segmentStartTime,
     this.totalPauseDurationSeconds = 0,
     this.completedDeliveries = const [],
+    this.isPaused = false,
+    this.pauseStartTime,
   });
 
   /// Генерирует UUID v4-подобную строку (8-4-4-4-12) без внешнего пакета.
@@ -108,7 +122,7 @@ class OrderDraft {
       coefficient: order.coefficient,
       orderStartAt: order.startAt ?? DateTime.now(),
       savedAt: DateTime.now(),
-      currentSegment: completed.isEmpty ? 0 : 2,
+      currentSegment: _inferSegment(order),
       deliveryNumber: nextDeliveryNumber,
       distanceToShop: 0.0,
       distanceToClient: 0.0,
@@ -117,6 +131,25 @@ class OrderDraft {
       shopAddressForOrder: order.shopAddress,
       completedDeliveries: completed,
     );
+  }
+
+  /// Сегмент маршрута для заказа без локального черновика.
+  ///
+  /// Есть завершённые доставки → «К клиенту» (2). Иначе смотрим текущую
+  /// доставку с сервера: введён вес → 2, пройден путь до магазина → 1,
+  /// иначе «В магазин» (0).
+  static int _inferSegment(Order order) {
+    final hasCompleted = order.deliveries.any((d) => d.status == 'completed');
+    if (hasCompleted) return 2;
+    final current = order.deliveries
+        .where((d) => d.status != 'cancelled')
+        .toList()
+      ..sort((a, b) => a.number.compareTo(b.number));
+    if (current.isEmpty) return 0;
+    final last = current.last;
+    if (last.weight > 0) return 2;
+    if (last.distanceToShop > 0) return 1;
+    return 0;
   }
 
   factory OrderDraft.fromJson(Map<String, dynamic> json) {
@@ -152,6 +185,8 @@ class OrderDraft {
           .whereType<Map>()
           .map((d) => Delivery.fromJson(Map<String, dynamic>.from(d)))
           .toList(),
+      isPaused: _toBool(json['isPaused'], false),
+      pauseStartTime: _parseDate(json['pauseStartTime']),
     );
   }
 
@@ -186,6 +221,9 @@ class OrderDraft {
           segmentStartTime != null ? _formatDate(segmentStartTime!) : null,
       'totalPauseDurationSeconds': totalPauseDurationSeconds,
       'completedDeliveries': completedDeliveries.map(_deliveryToJson).toList(),
+      'isPaused': isPaused,
+      'pauseStartTime':
+          pauseStartTime != null ? _formatDate(pauseStartTime!) : null,
     };
   }
 
@@ -332,32 +370,114 @@ class OrderDraftService {
   Future<SharedPreferences> get _prefs async =>
       await SharedPreferences.getInstance();
 
+  /// Сохранить (upsert) черновик по [OrderDraft.draftId].
+  ///
+  /// Черновиков может быть несколько (заказ на паузе + новый заказ),
+  /// поэтому хранилище — JSON-объект `{draftId: draftJson}`.
   Future<void> save(OrderDraft draft) async {
     final prefs = await _prefs;
-    await prefs.setString(OrderDraft.storageKey, jsonEncode(draft.toJson()));
+    final map = await _readAll(prefs);
+    map[draft.draftId] = draft.toJson();
+    await _writeAll(prefs, map);
   }
 
-  Future<OrderDraft?> load() async {
+  /// Черновик конкретного заказа (по `clientUuid`/`draftId`).
+  Future<OrderDraft?> loadById(String draftId) async {
+    if (draftId.isEmpty) return null;
     final prefs = await _prefs;
-    final raw = prefs.getString(OrderDraft.storageKey);
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) {
-        await prefs.remove(OrderDraft.storageKey);
-        return null;
-      }
-      return OrderDraft.fromJson(Map<String, dynamic>.from(decoded));
-    } catch (_) {
-      // Битый JSON — удаляем ключ, чтобы черновик не «залипал».
-      await prefs.remove(OrderDraft.storageKey);
-      return null;
-    }
+    final map = await _readAll(prefs);
+    final raw = map[draftId];
+    if (raw == null) return null;
+    return OrderDraft.fromJson(raw);
   }
 
+  /// Самый свежий черновик (совместимость с прежним API).
+  Future<OrderDraft?> load() async {
+    final drafts = await loadAll();
+    if (drafts.isEmpty) return null;
+    return drafts.first;
+  }
+
+  /// Все черновики, свежие — первыми.
+  Future<List<OrderDraft>> loadAll() async {
+    final prefs = await _prefs;
+    final map = await _readAll(prefs);
+    final drafts = map.values.map(OrderDraft.fromJson).toList()
+      ..sort((a, b) => b.savedAt.compareTo(a.savedAt));
+    return drafts;
+  }
+
+  /// Удалить только один черновик (не трогая остальные заказы).
+  Future<void> clearById(String draftId) async {
+    if (draftId.isEmpty) return;
+    final prefs = await _prefs;
+    final map = await _readAll(prefs);
+    if (map.remove(draftId) == null) return;
+    await _writeAll(prefs, map);
+  }
+
+  /// Удалить все черновики.
   Future<void> clear() async {
     final prefs = await _prefs;
     await prefs.remove(OrderDraft.storageKey);
+    await prefs.remove(OrderDraft.storageKeyV2);
+  }
+
+  /// Чтение карты черновиков + однократная миграция старого одиночного
+  /// черновика (`order_draft_v1`) в мульти-формат.
+  Future<Map<String, Map<String, dynamic>>> _readAll(
+    SharedPreferences prefs,
+  ) async {
+    final map = <String, Map<String, dynamic>>{};
+
+    final raw = prefs.getString(OrderDraft.storageKeyV2);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((key, value) {
+            if (value is Map) {
+              map[key.toString()] = Map<String, dynamic>.from(value);
+            }
+          });
+        } else {
+          await prefs.remove(OrderDraft.storageKeyV2);
+        }
+      } catch (_) {
+        // Битый JSON — удаляем ключ, чтобы черновики не «залипали».
+        await prefs.remove(OrderDraft.storageKeyV2);
+      }
+    }
+
+    final legacy = prefs.getString(OrderDraft.storageKey);
+    if (legacy != null && legacy.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(legacy);
+        if (decoded is Map) {
+          final draft = OrderDraft.fromJson(Map<String, dynamic>.from(decoded));
+          if (draft.draftId.isNotEmpty && !map.containsKey(draft.draftId)) {
+            map[draft.draftId] = draft.toJson();
+          }
+        }
+      } catch (_) {
+        // Битый legacy-черновик просто отбрасываем.
+      }
+      await prefs.remove(OrderDraft.storageKey);
+      await _writeAll(prefs, map);
+    }
+
+    return map;
+  }
+
+  Future<void> _writeAll(
+    SharedPreferences prefs,
+    Map<String, Map<String, dynamic>> map,
+  ) async {
+    if (map.isEmpty) {
+      await prefs.remove(OrderDraft.storageKeyV2);
+      return;
+    }
+    await prefs.setString(OrderDraft.storageKeyV2, jsonEncode(map));
   }
 }
 

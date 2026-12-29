@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:delivery_app/logger.dart';
 import 'package:delivery_app/features/delivery/ui/tabs/directories/expenses_directory.dart';
 import 'package:delivery_app/features/delivery/ui/tabs/directories/x5_directory.dart';
+import 'package:delivery_app/features/delivery/ui/tabs/directories/magnit_directory.dart';
 import 'package:delivery_app/features/delivery/ui/tabs/directories/other_directory.dart';
 
 class DirectoriesTab extends StatefulWidget {
@@ -15,10 +16,11 @@ class _DirectoriesTabState extends State<DirectoriesTab> {
   int _selectedIndex = 0;
   bool _isLoading = true;
 
-  final List<String> _tabs = ['Расходы', 'X5', 'Иное'];
+  final List<String> _tabs = ['Расходы', 'X5', 'Магнит', 'Иное'];
   final List<Widget> _pages = const [
     ExpensesDirectory(),
     X5Directory(),
+    MagnitDirectory(),
     OtherDirectory(),
   ];
 

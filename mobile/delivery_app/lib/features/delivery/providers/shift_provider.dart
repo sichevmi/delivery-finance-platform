@@ -4,6 +4,7 @@ import 'package:delivery_app/logger.dart';
 import 'package:delivery_app/core/services/api_client.dart';
 import 'package:delivery_app/core/services/api_service.dart';
 import 'package:delivery_app/features/delivery/providers/gps_provider.dart';
+import 'package:delivery_app/features/delivery/providers/order_activity_provider.dart';
 import 'package:delivery_app/features/delivery/domain/shift_totals.dart';
 import 'package:delivery_app/features/delivery/providers/settings_provider.dart';
 import 'package:delivery_app/features/delivery/services/gps_service.dart';
@@ -799,10 +800,10 @@ class ShiftNotifier extends StateNotifier<ShiftState> {
   }
 
   void addIdleDistance(double distance) {
-    if (!state.isActive ||
-        state.isPaused ||
-        state.isCompleted ||
-        state.isOnOrder) return;
+    if (!state.isActive || state.isPaused || state.isCompleted) return;
+    // Холостой не считается, только если есть заказ, который «едет»
+    // (не на паузе). Когда все активные заказы на паузе — считаем холостой.
+    if (hasDrivingOrderFrom(_ref.read(orderActivityProvider))) return;
     if (distance <= 0) return;
 
     logMessage('🔄 [SHIFT] Добавление холостого пробега: $distance км',

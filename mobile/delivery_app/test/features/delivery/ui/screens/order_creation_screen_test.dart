@@ -102,4 +102,49 @@ void main() {
         find.byKey(const ValueKey('custom_coefficient_field')), findsOneWidget);
     expect(find.text('Введите коэффициент (например, 1.3)'), findsOneWidget);
   });
+
+  testWidgets('плитки компактные: высота плитки 52', (tester) async {
+    await tester.pumpWidget(_wrap());
+
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    final delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(delegate.mainAxisExtent, 52.0);
+    expect(delegate.crossAxisCount, 3);
+
+    final rect =
+        tester.getRect(find.byKey(const ValueKey('coefficient_1')));
+    expect(rect.height, 52.0);
+  });
+
+  testWidgets('кнопка «В магазин» влезает на 1024×600 (планшет 10")',
+      (tester) async {
+    tester.view.physicalSize = const Size(1024, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(_wrap());
+    await tester.pump();
+
+    final button = tester.getRect(find.text('В магазин'));
+    expect(button.bottom, lessThanOrEqualTo(600.0));
+    expect(button.top, greaterThanOrEqualTo(0.0));
+
+    final cancel = tester.getRect(find.text('Отменить заказ'));
+    expect(cancel.bottom, lessThanOrEqualTo(600.0));
+  });
+
+  testWidgets('кнопка «В магазин» влезает на 800×480', (tester) async {
+    tester.view.physicalSize = const Size(800, 480);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(_wrap());
+    await tester.pump();
+
+    final button = tester.getRect(find.text('В магазин'));
+    expect(button.bottom, lessThanOrEqualTo(480.0));
+  });
 }

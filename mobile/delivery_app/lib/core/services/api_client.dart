@@ -383,6 +383,19 @@ class ApiClient {
       rethrow;
     }
   }
+
+  Future<Map<String, dynamic>> updateMagnitSettings(
+      Map<String, dynamic> magnitSettings) async {
+    try {
+      final response =
+          await _dio.post('/directories/magnit', data: magnitSettings);
+      return response.data;
+    } catch (e) {
+      logMessage('⚠️ Ошибка updateMagnitSettings: $e',
+          category: 'API', level: LogLevel.error);
+      rethrow;
+    }
+  }
 }
 
 // ===== ИНТЕРСЕПТОРЫ =====

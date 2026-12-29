@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:delivery_app/features/delivery/providers/pricing_provider.dart';
+import 'package:delivery_app/features/delivery/providers/service_tariff_provider.dart';
 
 class OrderCard extends ConsumerWidget {
   final String serviceName;
@@ -24,17 +24,17 @@ class OrderCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final pricing = ref.watch(pricingProvider);
+    final tariff = ref.watch(serviceTariffProvider(serviceName));
     final deliveryLabel =
         deliveryNumber > 1 ? 'Доставка #$deliveryNumber' : 'Заказ';
 
     double cost = 0;
     if (currentSegment >= 2 && weight != null) {
       cost =
-          (pricing.receivingFee + (weight! * pricing.pricePerKg)) * coefficient;
+          (tariff.receivingFee + (weight! * tariff.pricePerKg)) * coefficient;
       if (currentSegment == 3) {
-        cost += (pricing.deliveryFee + (distance * pricing.pricePerKm)) *
-            coefficient;
+        cost +=
+            (tariff.deliveryFee + (distance * tariff.pricePerKm)) * coefficient;
       }
     }
 

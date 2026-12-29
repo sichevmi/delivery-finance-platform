@@ -20,6 +20,13 @@ X5_PAYLOAD = {
     "perKgPrice": 12.0,
 }
 
+MAGNIT_PAYLOAD = {
+    "pickupPrice": 270.0,
+    "deliveryPrice": 170.0,
+    "perKmPrice": 35.0,
+    "perKgPrice": 14.0,
+}
+
 
 def test_get_directories_empty(client, auth_headers):
     """Пока справочников нет — возвращаются null-объекты и status=success."""
@@ -31,6 +38,7 @@ def test_get_directories_empty(client, auth_headers):
         "settings": None,
         "pricing": None,
         "x5Settings": None,
+        "magnitSettings": None,
     }
 
 
@@ -156,11 +164,60 @@ def test_update_x5_defaults_when_empty_payload(client, auth_headers):
     assert x5["perKgPrice"] == 10.0
 
 
+def test_update_magnit_creates_then_increments_version(client, auth_headers):
+    response = client.post("/api/v1/directories/magnit", json=MAGNIT_PAYLOAD, headers=auth_headers)
+    assert response.status_code == 200
+    magnit = response.json()["magnitSettings"]
+    assert magnit["pickupPrice"] == 270.0
+    assert magnit["deliveryPrice"] == 170.0
+    assert magnit["perKmPrice"] == 35.0
+    assert magnit["perKgPrice"] == 14.0
+    assert magnit["version"] == 1
+    magnit_id = magnit["id"]
+
+    updated_payload = dict(MAGNIT_PAYLOAD, pickupPrice=290.0)
+    response = client.post("/api/v1/directories/magnit", json=updated_payload, headers=auth_headers)
+    assert response.status_code == 200
+    magnit = response.json()["magnitSettings"]
+    assert magnit["id"] == magnit_id
+    assert magnit["pickupPrice"] == 290.0
+    assert magnit["version"] == 2
+
+    response = client.get("/api/v1/directories", headers=auth_headers)
+    data = response.json()
+    assert data["magnitSettings"]["pickupPrice"] == 290.0
+    assert data["magnitSettings"]["version"] == 2
+    # X5 при этом остаётся нетронутым
+    assert data["x5Settings"] is None
+
+
+def test_update_magnit_defaults_when_empty_payload(client, auth_headers):
+    response = client.post("/api/v1/directories/magnit", json={}, headers=auth_headers)
+    assert response.status_code == 200
+    magnit = response.json()["magnitSettings"]
+    assert magnit["pickupPrice"] == 250.0
+    assert magnit["deliveryPrice"] == 150.0
+    assert magnit["perKmPrice"] == 25.0
+    assert magnit["perKgPrice"] == 10.0
+    assert magnit["version"] == 1
+
+
+def test_magnit_and_x5_settings_are_independent(client, auth_headers):
+    """Справочники X5 и Магнит не перезаписывают друг друга."""
+    client.post("/api/v1/directories/x5", json=X5_PAYLOAD, headers=auth_headers)
+    client.post("/api/v1/directories/magnit", json=MAGNIT_PAYLOAD, headers=auth_headers)
+
+    data = client.get("/api/v1/directories", headers=auth_headers).json()
+    assert data["x5Settings"]["pickupPrice"] == 260.0
+    assert data["magnitSettings"]["pickupPrice"] == 270.0
+
+
 def test_directories_update_requires_auth(client):
     for path in (
         "/api/v1/directories/settings",
         "/api/v1/directories/pricing",
         "/api/v1/directories/x5",
+        "/api/v1/directories/magnit",
     ):
         response = client.post(path, json={})
         assert response.status_code in (401, 403), path

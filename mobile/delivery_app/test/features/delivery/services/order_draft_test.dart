@@ -408,6 +408,208 @@ void main() {
     });
   });
 
+  group('OrderDraft: пауза', () {
+    test('isPaused/pauseStartTime переживают round-trip', () {
+      final pausedAt = DateTime(2026, 1, 10, 9, 40);
+      final draft = OrderDraft(
+        draftId: '11111111-2222-4333-8444-555555555555',
+        shiftId: 42,
+        serviceName: 'Магнит',
+        coefficient: 1.0,
+        orderStartAt: DateTime(2026, 1, 10, 9, 0),
+        savedAt: pausedAt,
+        currentSegment: 2,
+        gpsDistance: 4.4,
+        distance: 4.4,
+        isPaused: true,
+        pauseStartTime: pausedAt,
+      );
+
+      final restored = OrderDraft.fromJson(
+        Map<String, dynamic>.from(jsonDecode(jsonEncode(draft.toJson())) as Map),
+      );
+
+      expect(restored.isPaused, isTrue);
+      expect(
+        restored.pauseStartTime!.isAtSameMomentAs(pausedAt),
+        isTrue,
+      );
+      // Пауза сохраняет сегмент и пробег — «Продолжить» вернёт на сегмент 2.
+      expect(restored.currentSegment, 2);
+      expect(restored.gpsDistance, 4.4);
+    });
+
+    test('по умолчанию заказ не на паузе', () {
+      final draft = OrderDraft.fromJson(
+        Map<String, dynamic>.from(
+          jsonDecode(jsonEncode(_sampleDraft().toJson())) as Map,
+        ),
+      );
+
+      expect(draft.isPaused, isFalse);
+      expect(draft.pauseStartTime, isNull);
+    });
+  });
+
+  group('OrderDraft.fromServerOrder: эвристика сегмента', () {
+    Order orderWith(List<Delivery> deliveries) => Order(
+          id: 1,
+          clientUuid: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+          serviceName: 'Магнит',
+          status: 'in_progress',
+          startAt: DateTime(2026, 1, 10, 9, 0),
+          deliveries: deliveries,
+        );
+
+    test('вес введён -> сегмент «К клиенту» (2)', () {
+      final draft = OrderDraft.fromServerOrder(
+        orderWith([
+          Delivery(
+            id: 1,
+            number: 1,
+            weight: 2.5,
+            distanceToShop: 3.0,
+            distanceToClient: 5.0,
+          ),
+        ]),
+      );
+
+      expect(draft.currentSegment, 2);
+    });
+
+    test('путь до магазина пройден -> сегмент 1', () {
+      final draft = OrderDraft.fromServerOrder(
+        orderWith([
+          Delivery(
+            id: 1,
+            number: 1,
+            weight: 0.0,
+            distanceToShop: 3.0,
+            distanceToClient: 0.0,
+          ),
+        ]),
+      );
+
+      expect(draft.currentSegment, 1);
+    });
+
+    test('ничего не пройдено -> сегмент 0', () {
+      final draft = OrderDraft.fromServerOrder(
+        orderWith([
+          Delivery(
+            id: 1,
+            number: 1,
+            weight: 0.0,
+            distanceToShop: 0.0,
+            distanceToClient: 0.0,
+          ),
+        ]),
+      );
+
+      expect(draft.currentSegment, 0);
+    });
+  });
+
+  group('OrderDraftService: мульти-черновики', () {
+    OrderDraft draftWith(String id, {DateTime? savedAt, bool isPaused = false}) {
+      return OrderDraft(
+        draftId: id,
+        shiftId: 42,
+        serviceName: 'Магнит',
+        coefficient: 1.0,
+        orderStartAt: DateTime(2026, 1, 10, 9, 0),
+        savedAt: savedAt ?? DateTime(2026, 1, 10, 9, 30),
+        currentSegment: 2,
+        gpsDistance: 4.4,
+        distance: 4.4,
+        isPaused: isPaused,
+      );
+    }
+
+    test('второй заказ не затирает первый (loadById)', () async {
+      final service = OrderDraftService();
+      await service.save(draftWith('draft-1', isPaused: true));
+      await service.save(draftWith('draft-2'));
+
+      final first = await service.loadById('draft-1');
+      final second = await service.loadById('draft-2');
+
+      expect(first, isNotNull);
+      expect(first!.draftId, 'draft-1');
+      // Первый заказ сохранил паузу и сегмент — вернёмся на сегмент 2.
+      expect(first.isPaused, isTrue);
+      expect(first.currentSegment, 2);
+      expect(first.gpsDistance, 4.4);
+
+      expect(second, isNotNull);
+      expect(second!.draftId, 'draft-2');
+      expect(await service.loadAll(), hasLength(2));
+    });
+
+    test('повторный save обновляет тот же черновик (upsert)', () async {
+      final service = OrderDraftService();
+      await service.save(draftWith('draft-1'));
+      await service.save(draftWith('draft-1', isPaused: true));
+
+      final all = await service.loadAll();
+
+      expect(all, hasLength(1));
+      expect(all.first.isPaused, isTrue);
+    });
+
+    test('load() возвращает самый свежий черновик', () async {
+      final service = OrderDraftService();
+      await service.save(
+        draftWith('draft-1', savedAt: DateTime(2026, 1, 10, 9, 30)),
+      );
+      await service.save(
+        draftWith('draft-2', savedAt: DateTime(2026, 1, 10, 9, 45)),
+      );
+
+      final latest = await service.load();
+
+      expect(latest!.draftId, 'draft-2');
+    });
+
+    test('clearById удаляет только свой заказ', () async {
+      final service = OrderDraftService();
+      await service.save(draftWith('draft-1'));
+      await service.save(draftWith('draft-2'));
+
+      await service.clearById('draft-1');
+
+      expect(await service.loadById('draft-1'), isNull);
+      expect(await service.loadById('draft-2'), isNotNull);
+      expect(await service.loadAll(), hasLength(1));
+    });
+
+    test('clearById неизвестного id ничего не ломает', () async {
+      final service = OrderDraftService();
+      await service.save(draftWith('draft-1'));
+
+      await service.clearById('unknown');
+
+      expect(await service.loadAll(), hasLength(1));
+    });
+
+    test('миграция order_draft_v1 -> order_drafts_v2', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final legacy = draftWith('legacy-1', isPaused: true);
+      await prefs.setString(OrderDraft.storageKey, jsonEncode(legacy.toJson()));
+
+      final service = OrderDraftService();
+      final loaded = await service.loadById('legacy-1');
+
+      expect(loaded, isNotNull);
+      expect(loaded!.draftId, 'legacy-1');
+      expect(loaded.isPaused, isTrue);
+      expect(loaded.currentSegment, 2);
+      // Старый ключ удаляется, данные переезжают в v2.
+      expect(prefs.getString(OrderDraft.storageKey), isNull);
+      expect(prefs.getString(OrderDraft.storageKeyV2), isNotNull);
+    });
+  });
+
   group('evaluateOrderDraft', () {
     final now = DateTime(2026, 1, 10, 12, 0);
 

@@ -99,14 +99,16 @@ class _OrdersTabState extends ConsumerState<OrdersTab> {
   }
 
   /// «Продолжить» серверный заказ: локальный черновик того же clientUuid
-  /// или черновик, восстановленный из серверного заказа.
+  /// (мульти-черновики: у каждого заказа свой слот) или черновик,
+  /// восстановленный из серверного заказа.
   Future<void> _resumeOrder(Order order) async {
     final draftService = ref.read(orderDraftServiceProvider);
-    final localDraft = await draftService.load();
+    final clientUuid = order.clientUuid;
+    final OrderDraft? localDraft = clientUuid != null && clientUuid.isNotEmpty
+        ? await draftService.loadById(clientUuid)
+        : await draftService.load();
     final OrderDraft draft;
-    if (localDraft != null &&
-        order.clientUuid != null &&
-        localDraft.draftId == order.clientUuid) {
+    if (localDraft != null) {
       draft = localDraft;
     } else {
       draft = OrderDraft.fromServerOrder(order);
@@ -252,11 +254,11 @@ class _OrdersTabState extends ConsumerState<OrdersTab> {
                 ),
                 _buildServiceButton(
                   context: context,
-                  icon: Icons.more_horiz,
-                  label: 'Другое',
-                  color: Colors.grey.shade600,
-                  gradient: const LinearGradient(
-                    colors: [Colors.grey, Colors.blueGrey],
+                  icon: Icons.local_grocery_store,
+                  label: 'Магнит',
+                  color: Colors.red.shade700,
+                  gradient: LinearGradient(
+                    colors: [Colors.red.shade700, Colors.orange.shade800],
                   ),
                 ),
               ],

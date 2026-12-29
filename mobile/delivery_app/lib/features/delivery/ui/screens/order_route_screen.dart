@@ -12,14 +12,16 @@ import 'package:delivery_app/features/delivery/ui/widgets/gps_control.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/segment_content.dart';
 import 'package:delivery_app/features/delivery/ui/widgets/action_buttons.dart';
 import 'order_summary_screen.dart';
-import 'package:delivery_app/features/delivery/providers/pricing_provider.dart';
+import 'package:delivery_app/features/delivery/providers/service_tariff_provider.dart';
 import 'package:delivery_app/features/delivery/providers/settings_provider.dart';
 import 'package:delivery_app/features/delivery/providers/shift_provider.dart';
 import 'package:delivery_app/features/delivery/providers/daily_stats_provider.dart';
 import 'package:delivery_app/features/delivery/providers/gps_provider.dart';
+import 'package:delivery_app/features/delivery/providers/order_activity_provider.dart';
+import 'package:delivery_app/features/delivery/providers/tab_provider.dart';
 import 'package:delivery_app/features/delivery/services/gps_service.dart';
 import 'package:delivery_app/features/delivery/services/order_draft_service.dart';
-import 'package:delivery_app/features/delivery/models/pricing_config.dart';
+import 'package:delivery_app/features/delivery/domain/service_tariff.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
@@ -212,12 +214,20 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   String _draftId = '';
   bool _isDraftEnabled = true;
 
+  /// Последний известный id смены. Нужен для сохранения черновика в `dispose`,
+  /// где `ref` уже недоступен.
+  int? _lastShiftId;
+
+  /// Реестр активных заказов для расчёта холостого пробега.
+  late final OrderActivityNotifier _orderActivity;
+
   @override
   void initState() {
     super.initState();
     logMessage('🟢 OrderRouteScreen.initState()');
 
     _gpsService = ref.read(gpsServiceProvider);
+    _orderActivity = ref.read(orderActivityProvider.notifier);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.initialDraft != null) {
@@ -228,6 +238,9 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       ref.read(shiftProvider.notifier).startOrder();
 
       _gpsSubscription = _gpsService.distanceStream.listen((distance) {
+        // Пауза заказа: пробег заморожен и не должен попадать в заказ.
+        // (Этот же километраж в это время считается холостым.)
+        if (_state.isPaused) return;
         if (mounted) {
           final absoluteDistance = _state.gpsDistanceBase + distance;
           setState(() {
@@ -246,11 +259,59 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   @override
   void dispose() {
+    // Уход с экрана без завершения/отмены заказа → авто-пауза: заказ не
+    // «висит» активным и не блокирует холостой пробег, а при «Продолжить»
+    // откроется на том же сегменте с тем же пробегом.
+    _pauseOnExit(useSetState: false);
     _draftTimer?.cancel();
     _draftDebounce?.cancel();
     _gpsSubscription?.cancel();
     _shopAddressController.dispose();
     super.dispose();
+  }
+
+  /// Авто-пауза при уходе с экрана заказа.
+  ///
+  /// Сохраняет в черновик сегмент, пробег и состояние (`isPaused = true`),
+  /// помечает заказ как `paused` в реестре активности (чтобы поехавший
+  /// километраж считался холостым) и на сервере.
+  /// [useSetState] = false используется из `dispose`, где `setState` запрещён.
+  void _pauseOnExit({bool useSetState = true}) {
+    if (!_isDraftEnabled || _state.isPaused) return;
+    void applyPause() {
+      _state = _state.copyWith(
+        isPaused: true,
+        pauseStartTime: DateTime.now(),
+        // Замораживаем пробег: накопленное уходит в базу.
+        gpsDistanceBase: _state.gpsDistance,
+        distance: _state.useGps ? _state.gpsDistance : _state.distance,
+      );
+    }
+
+    if (useSetState && mounted) {
+      setState(applyPause);
+    } else {
+      applyPause();
+    }
+
+    _orderActivity.setPaused(_draftId, true);
+    _draftTimer?.cancel();
+    _draftTimer = null;
+    _draftDebounce?.cancel();
+    _draftDebounce = null;
+    _draftService.save(_buildDraft());
+    _syncOrderToServer(status: 'paused', includeDeliveries: true);
+  }
+
+  /// «Назад» с экрана заказа: авто-пауза и возврат в раздел «Заказы»
+  /// (а не на экран выбора коэффициентов).
+  Future<void> _goBackToOrders() async {
+    _pauseOnExit();
+    _gpsSubscription?.cancel();
+    _gpsSubscription = null;
+    if (!mounted) return;
+    ref.read(selectedTabProvider.notifier).state = kOrdersTabIndex;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   // ===== СОХРАНЕНИЕ / ВОССТАНОВЛЕНИЕ ЧЕРНОВИКА =====
@@ -279,12 +340,11 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     );
   }
 
-  void _saveDraftNow() {
-    if (!_isDraftEnabled || !mounted) return;
-    final shiftId = ref.read(shiftProvider).shiftId;
-    final draft = OrderDraft(
+  /// Слепок текущего состояния экрана в черновик заказа.
+  OrderDraft _buildDraft({int? shiftId}) {
+    return OrderDraft(
       draftId: _draftId,
-      shiftId: shiftId,
+      shiftId: shiftId ?? _lastShiftId,
       serviceName: widget.serviceName,
       coefficient: _state.coefficient,
       orderStartAt: _state.orderStartAt ?? DateTime.now(),
@@ -309,9 +369,16 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       deliveryStartAt: _state.deliveryStartAt,
       segmentStartTime: _state.segmentStartTime,
       totalPauseDurationSeconds: _state.totalPauseDuration.inSeconds,
+      isPaused: _state.isPaused,
+      pauseStartTime: _state.pauseStartTime,
       completedDeliveries: _state.completedDeliveries,
     );
-    _draftService.save(draft);
+  }
+
+  void _saveDraftNow() {
+    if (!_isDraftEnabled || !mounted) return;
+    _lastShiftId = ref.read(shiftProvider).shiftId;
+    _draftService.save(_buildDraft(shiftId: _lastShiftId));
   }
 
   void _disableDraftSaving() {
@@ -324,7 +391,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   Future<void> _clearDraftAndDisable() async {
     _disableDraftSaving();
-    await _draftService.clear();
+    await _draftService.clearById(_draftId);
+    _orderActivity.unregister(_draftId);
   }
 
   // ===== СИНХРОНИЗАЦИЯ ЗАКАЗА С СЕРВЕРОМ (upsert по clientUuid = draftId) =====
@@ -405,6 +473,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
   void _initOrderRoute() {
     logMessage('🟢 OrderRouteScreen._initOrderRoute()');
     _draftId = OrderDraft.generateDraftId();
+    _orderActivity.register(_draftId);
     setState(() {
       _state = _OrderRouteState(
         coefficient: widget.coefficient,
@@ -428,9 +497,19 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
 
   void _restoreFromDraft(OrderDraft draft) {
     logMessage('🟢 OrderRouteScreen._restoreFromDraft() '
-        'segment=${draft.currentSegment}');
+        'segment=${draft.currentSegment} isPaused=${draft.isPaused}');
     _draftId =
         draft.draftId.isEmpty ? OrderDraft.generateDraftId() : draft.draftId;
+    // «Продолжить» сразу снимает паузу: пользователь открыл заказ, чтобы
+    // ехать дальше, поэтому заказ снова «едет» (холостой не считается).
+    _orderActivity.setPaused(_draftId, false);
+    // Время паузы, начавшейся перед уходом с экрана, добавляем к накопленному.
+    final now = DateTime.now();
+    final pauseStart = draft.pauseStartTime;
+    final pauseDuration = draft.totalPauseDurationSeconds +
+        (draft.isPaused && pauseStart != null
+            ? now.difference(pauseStart).inSeconds
+            : 0);
     setState(() {
       _state = _OrderRouteState(
         coefficient: widget.coefficient,
@@ -447,13 +526,12 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
         paidDistanceInput: draft.paidDistanceInput,
         paidDistanceNoBypass: draft.paidDistanceNoBypass,
         isPaused: false,
+        pauseStartTime: null,
         completedDeliveries: draft.completedDeliveries,
         distanceToShop: draft.distanceToShop,
         distanceToClient: draft.distanceToClient,
-        segmentStartTime: DateTime.now(),
-        totalPauseDuration: Duration(
-          seconds: draft.totalPauseDurationSeconds,
-        ),
+        segmentStartTime: draft.segmentStartTime ?? now,
+        totalPauseDuration: Duration(seconds: pauseDuration),
         shopAddressForOrder: draft.shopAddressForOrder,
         isShopAddressManual: draft.isShopAddressManual,
         manualShopAddress: draft.manualShopAddress,
@@ -466,6 +544,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     // Новый отсчёт GPS без скачка: gpsDistanceBase уже содержит накопленное,
     // resetDistance() обнуляет внутренний счётчик GpsService и эмитит 0.0.
     _gpsService.resetDistance();
+    // Заказ открыт «Продолжить» → пауза снята, сразу сохраняем черновик.
+    _saveDraftNow();
     // Подстраховка: если заказ ещё не создан на сервере — создаём с тем же id.
     _syncOrderToServer(status: 'in_progress', includeDeliveries: true);
   }
@@ -644,6 +724,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
           isPaused: false,
         );
       });
+      _gpsService.resetDistance();
+      _orderActivity.setPaused(_draftId, false);
     }
     setState(() {
       _state = _state.copyWith(segmentEndTime: end);
@@ -828,16 +910,31 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
             isPaused: false,
           );
         });
+      } else {
+        setState(() {
+          _state = _state.copyWith(isPaused: false);
+        });
       }
+      // Продолжаем с того же пробега: база уже содержит накопленное,
+      // внутренний счётчик GpsService начинаем с нуля.
+      _gpsService.resetDistance();
+      _orderActivity.setPaused(_draftId, false);
     } else {
+      // Замораживаем пробег: всё, что накапало до паузы, уходит в базу,
+      // а новые дельты от GpsService игнорируются (см. слушателя выше).
       setState(() {
         _state = _state.copyWith(
           pauseStartTime: DateTime.now(),
           isPaused: true,
+          gpsDistanceBase: _state.gpsDistance,
+          distance: _state.useGps ? _state.gpsDistance : _state.distance,
         );
       });
+      _gpsService.resetDistance();
+      _orderActivity.setPaused(_draftId, true);
     }
-    _scheduleDraftSave();
+    // Пауза должна попасть в черновик сразу, не дожидаясь debounce.
+    _saveDraftNow();
     _syncOrderToServer(
       status: _state.isPaused ? 'paused' : 'in_progress',
       includeDeliveries: true,
@@ -1206,7 +1303,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     if (_isProcessing) return;
     _isProcessing = true;
 
-    final pricing = ref.read(pricingProvider);
+    final tariff = ref.read(serviceTariffProvider(widget.serviceName));
     final settings = ref.read(settingsProvider);
 
     final end = DateTime.now();
@@ -1216,7 +1313,7 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     // Платный пробег до клиентов (км по системе заказчика) — база для дохода
     final paidClientDistance = _calculatePaidClientDistance();
     // Доход считается по платному пробегу
-    final totalCost = _calculateTotalCost(pricing);
+    final totalCost = _calculateTotalCost(tariff);
 
     // Расходы считаются по фактическому пробегу
     final totalExpenses = TripFinance.distanceExpenses(
@@ -1320,13 +1417,13 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
     );
   }
 
-  double _calculateTotalCost(PricingConfig pricing) {
+  double _calculateTotalCost(ServiceTariff tariff) {
     if (_state.completedDeliveries.isEmpty) return 0.0;
     final first = _state.completedDeliveries.first;
     double total = TripFinance.shopIncome(
       weight: first.weight,
-      receivingFee: pricing.receivingFee,
-      pricePerKg: pricing.pricePerKg,
+      receivingFee: tariff.receivingFee,
+      pricePerKg: tariff.pricePerKg,
       coefficient: _state.coefficient,
     );
     for (final d in _state.completedDeliveries) {
@@ -1336,8 +1433,8 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       );
       total += TripFinance.deliveryIncome(
         paidKm: paid,
-        deliveryFee: pricing.deliveryFee,
-        pricePerKm: pricing.pricePerKm,
+        deliveryFee: tariff.deliveryFee,
+        pricePerKm: tariff.pricePerKm,
         coefficient: _state.coefficient,
       );
     }
@@ -1362,8 +1459,38 @@ class _OrderRouteScreenState extends ConsumerState<OrderRouteScreen> {
       });
     }
 
+    return PopScope(
+      // Системная кнопка «назад»/жест не должна возвращать на экран выбора
+      // коэффициентов: активный заказ уходит на авто-паузу и открывается
+      // раздел «Заказы».
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleBackNavigation();
+      },
+      child: _buildScreen(context),
+    );
+  }
+
+  /// «Назад» (кнопка в AppBar или системный жест):
+  /// - заказ завершён/отменён → обычный возврат;
+  /// - заказ активен → авто-пауза и переход в раздел «Заказы».
+  void _handleBackNavigation() {
+    if (!_isDraftEnabled) {
+      Navigator.of(context).pop();
+      return;
+    }
+    _goBackToOrders();
+  }
+
+  Widget _buildScreen(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: 'В заказы',
+          onPressed: _handleBackNavigation,
+        ),
         title: Row(
           children: [
             Text(widget.serviceName),
