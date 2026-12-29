@@ -27,12 +27,17 @@ ZERO = Decimal("0.00")
 
 
 class Account(Base):
-    """Счёт (кошелёк): наличные (cash), карта (card), накопительный счёт (savings).
+    """Счёт (кошелёк): наличные (cash), карта (card), накопительный счёт (savings),
+    «Сплит» (split) и «Кредитная карта» (credit_card).
 
     Для ``savings`` хранятся параметры ежедневного начисления процентов:
     базовая ставка, промо-ставка со сроком действия, условная ставка
     (применяется, если по ``condition_account_id`` был расход за день),
     а также тип/сумма условия. Ставки — в процентах годовых.
+
+    Для ``credit_card`` хранятся условия льготного периода: день выписки
+    (``statement_day``, фикс 8), день платежа (``payment_day``, фикс 1),
+    длина грейса в днях и лимит переводов за расчётный месяц.
     """
 
     __tablename__ = "acc_accounts"
@@ -67,6 +72,11 @@ class Account(Base):
         ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # --- кредитная карта (только type='credit_card'): льготный период и лимит переводов ---
+    statement_day = Column(Integer, nullable=True)  # день выписки (фикс 8)
+    payment_day = Column(Integer, nullable=True)  # день платежа (фикс 1)
+    grace_period_days = Column(Integer, nullable=True)  # длина грейса, дней (по умолчанию 55)
+    transfer_limit = Column(Numeric(12, 2), nullable=True)  # лимит переводов за расчётный месяц
     is_archived = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

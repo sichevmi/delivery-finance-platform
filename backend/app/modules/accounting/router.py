@@ -313,3 +313,19 @@ def get_split_upcoming(
 ):
     """«Ближайшие платежи» — pending-платежи, агрегированные по дате."""
     return split.upcoming(db, current_user.id, account_id=accountId, limit=limit)
+
+
+# ============================================================
+# КРЕДИТНАЯ КАРТА (грейс, выписка 8-е, платёж 1-е, лимит переводов)
+# ============================================================
+
+
+@router.get("/credit-card/{account_id}", response_model=schemas.CreditCardDetailOut)
+def get_credit_card_detail(
+    account_id: int,
+    today: Optional[date] = Query(default=None, description="Дата расчёта (YYYY-MM-DD)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Детали кредитной карты: расчётный месяц (8–7), выписки, траты, платежи."""
+    return services.get_credit_card_detail(db, current_user.id, account_id, today=today)

@@ -11,7 +11,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-AccountType = Literal["cash", "card", "savings", "split"]
+AccountType = Literal["cash", "card", "savings", "split", "credit_card"]
 Kind = Literal["income", "expense"]
 # Вид операции: у перевода нет категории, есть счёт-получатель.
 TransactionKind = Literal["income", "expense", "transfer"]
@@ -55,6 +55,11 @@ class AccountCreate(AccountingBase):
     # --- сплит (type='split') ---
     credit_limit: Optional[Decimal] = Field(default=None, gt=0)
     payment_account_id: Optional[int] = None
+    # --- кредитная карта (type='credit_card') ---
+    statement_day: Optional[int] = None  # день выписки (фикс 8, иное — 400)
+    payment_day: Optional[int] = None  # день платежа (фикс 1, иное — 400)
+    grace_period_days: Optional[int] = Field(default=None, gt=0, le=120)
+    transfer_limit: Optional[Decimal] = Field(default=None, ge=0)
 
     @field_validator("currency")
     @classmethod
@@ -80,6 +85,11 @@ class AccountUpdate(AccountingBase):
     # --- сплит: явный null в PATCH очищает значение ---
     credit_limit: Optional[Decimal] = Field(default=None, gt=0)
     payment_account_id: Optional[int] = None
+    # --- кредитная карта: явный null в PATCH очищает transfer_limit ---
+    statement_day: Optional[int] = None
+    payment_day: Optional[int] = None
+    grace_period_days: Optional[int] = Field(default=None, gt=0, le=120)
+    transfer_limit: Optional[Decimal] = Field(default=None, ge=0)
 
     @field_validator("currency")
     @classmethod
@@ -109,6 +119,18 @@ class AccountOut(AccountingBase):
     available: Optional[Decimal] = None  # credit_limit - debt
     nearest_payment_date: Optional[date] = None
     nearest_payment_amount: Optional[Decimal] = None
+    # --- кредитная карта (type='credit_card'): условия льготного периода ---
+    statement_day: Optional[int] = None  # день выписки (8)
+    payment_day: Optional[int] = None  # день платежа (1)
+    grace_period_days: Optional[int] = None  # длина грейса, дней
+    transfer_limit: Optional[Decimal] = None  # лимит переводов за расчётный месяц (8–7)
+    # --- кредитная карта: вычисляемые поля (только для type='credit_card') ---
+    statement_date: Optional[date] = None  # последняя выписка (8-е)
+    grace_days_left: Optional[int] = None  # дней до ближайшей даты платежа
+    grace_burned: Optional[bool] = None  # грейс сгорел: долг выписки не погашен к 1-му
+    transfer_limit_spent: Optional[Decimal] = None  # переводов за расчётный месяц (8–7)
+    transfer_limit_remaining: Optional[Decimal] = None  # осталось (>= 0)
+    transfer_limit_progress: Optional[float] = None  # потрачено / лимит * 100
     is_archived: bool
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
@@ -365,3 +387,52 @@ class SplitUpcomingItem(AccountingBase):
 class SplitUpcomingOut(AccountingBase):
     items: list[SplitUpcomingItem] = Field(default_factory=list)
     total: Decimal = Field(default=Decimal("0.00"))
+
+
+# ============================================================
+# КРЕДИТНАЯ КАРТА (льготный период, выписка 8-е, платёж 1-е)
+# ============================================================
+
+
+class CreditCardChargeOut(AccountingBase):
+    """Трата по кредитной карте (покупка или перевод С карты) и её грейс."""
+
+    id: int
+    kind: str  # expense — покупка, transfer — перевод С карты
+    amount: Decimal
+    occurred_at: datetime
+    comment: Optional[str] = None
+    category_id: Optional[int] = None
+    category_name: Optional[str] = None
+    to_account_id: Optional[int] = None  # для перевода С карты
+    to_account_name: Optional[str] = None
+    statement_date: date  # выписка (8-е), в которую попадёт трата
+    payment_due_date: date  # дата платежа (1-е) — конец грейса
+    grace_days: int  # дней грейса от даты траты до даты платежа
+    status: str  # paid | pending | burned — статус выписки траты
+    in_current_period: bool = False  # попадает в текущий расчётный месяц (8–7)
+
+
+class CreditCardStatementOut(AccountingBase):
+    """Выписка (8-е): начислено, погашено, остаток и статус грейса."""
+
+    statement_date: date
+    payment_due_date: date
+    charged: Decimal  # сумма трат выписки
+    repaid: Decimal  # погашено (FIFO)
+    repaid_on_time: Decimal  # погашено не позже даты платежа
+    outstanding: Decimal  # остаток долга выписки
+    status: str  # paid | pending | burned
+
+
+class CreditCardDetailOut(AccountingBase):
+    """Детали кредитной карты: расчётный месяц, выписки, траты, платежи."""
+
+    account: AccountOut
+    period_start: date  # начало текущего расчётного месяца (8-е)
+    period_end: date  # конец текущего расчётного месяца (7-е)
+    next_statement_date: date  # ближайшая выписка (8-е)
+    statements: list[CreditCardStatementOut] = Field(default_factory=list)
+    charges: list[CreditCardChargeOut] = Field(default_factory=list)
+    upcoming_payments: list[CreditCardStatementOut] = Field(default_factory=list)
+    operations: list[TransactionOut] = Field(default_factory=list)

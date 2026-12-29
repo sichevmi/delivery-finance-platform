@@ -10,6 +10,7 @@ from decimal import Decimal
 from typing import Optional
 from uuid import uuid4
 
+from app.modules.accounting import credit_card as cc
 from app.modules.accounting import schemas
 from app.modules.accounting.models import (
     Account,
@@ -281,18 +282,159 @@ def _split_accounts_stats(db: Session, user_id: int) -> dict[int, dict]:
     return stats
 
 
+def _today() -> date:
+    """Текущая дата (naive UTC — как и все таймстампы проекта)."""
+    return datetime.utcnow().date()
+
+
+def _credit_card_entries(db: Session, user_id: int, card_ids: list[int]) -> dict[int, dict]:
+    """Движения по кредитным картам из операций.
+
+    * ``charges`` — траты под грейс: ``expense`` по карте и переводы С карты
+      (``kind='transfer'``, ``account_id`` = карта);
+    * ``repayments`` — погашения: переводы НА карту (``to_account_id`` = карта)
+      и ``income`` по карте;
+    * ``transfers`` — только переводы С карты (для лимита переводов);
+    * ``operations`` — все операции по карте (для блока «Операции» в деталях).
+    """
+    entries: dict[int, dict] = {
+        card_id: {"charges": [], "repayments": [], "transfers": [], "operations": []}
+        for card_id in card_ids
+    }
+    if not card_ids:
+        return entries
+
+    transactions = (
+        db.query(Transaction)
+        .filter(
+            Transaction.user_id == user_id,
+            or_(
+                Transaction.account_id.in_(card_ids),
+                Transaction.to_account_id.in_(card_ids),
+            ),
+        )
+        .order_by(Transaction.occurred_at.desc(), Transaction.id.desc())
+        .all()
+    )
+    category_names = dict(db.query(Category.id, Category.name).filter(Category.user_id == user_id))
+    account_names = dict(db.query(Account.id, Account.name).filter(Account.user_id == user_id))
+
+    for tx in transactions:
+        amount = _quantize(_to_decimal(tx.amount))
+        occurred_on = tx.occurred_at.date()
+        entry = cc.CreditEntry(occurred_on=occurred_on, amount=amount)
+        source = entries.get(tx.account_id)
+        target = entries.get(tx.to_account_id) if tx.to_account_id is not None else None
+
+        if tx.kind == "income":
+            if source is not None:
+                source["repayments"].append(entry)
+        elif tx.kind == "expense":
+            if source is not None:
+                source["charges"].append(
+                    {
+                        "id": tx.id,
+                        "kind": tx.kind,
+                        "amount": amount,
+                        "occurred_at": tx.occurred_at,
+                        "comment": tx.comment,
+                        "category_id": tx.category_id,
+                        "category_name": category_names.get(tx.category_id),
+                        "to_account_id": None,
+                        "to_account_name": None,
+                    }
+                )
+        elif tx.kind == "transfer":
+            if source is not None:
+                source["charges"].append(
+                    {
+                        "id": tx.id,
+                        "kind": tx.kind,
+                        "amount": amount,
+                        "occurred_at": tx.occurred_at,
+                        "comment": tx.comment,
+                        "category_id": None,
+                        "category_name": None,
+                        "to_account_id": tx.to_account_id,
+                        "to_account_name": account_names.get(tx.to_account_id),
+                    }
+                )
+                source["transfers"].append(entry)
+            if target is not None:
+                target["repayments"].append(entry)
+
+        for card_id in (tx.account_id, tx.to_account_id):
+            if card_id in entries:
+                entries[card_id]["operations"].append(tx)
+    return entries
+
+
+def _credit_card_stats(db: Session, user_id: int, today: Optional[date] = None) -> dict[int, dict]:
+    """Агрегаты по кредитным картам: сводка (долг/выписки/грейс) и лимит переводов."""
+    day = today or _today()
+    cards = (
+        db.query(Account)
+        .filter(Account.user_id == user_id, Account.type == "credit_card")
+        .order_by(Account.id.asc())
+        .all()
+    )
+    if not cards:
+        return {}
+    entries = _credit_card_entries(db, user_id, [card.id for card in cards])
+    stats: dict[int, dict] = {}
+    for card in cards:
+        item = entries[card.id]
+        charges = [
+            cc.CreditEntry(occurred_on=charge["occurred_at"].date(), amount=charge["amount"])
+            for charge in item["charges"]
+        ]
+        snapshot = cc.credit_snapshot(charges, item["repayments"], day)
+        spent, remaining, progress = cc.transfer_limit_state(
+            item["transfers"], _to_decimal_opt(card.transfer_limit), day
+        )
+        stats[card.id] = {
+            "snapshot": snapshot,
+            "statement_date": cc.last_statement_date(day),
+            "spent": spent,
+            "remaining": remaining,
+            "progress": progress,
+            "entries": item,
+        }
+    return stats
+
+
 def _account_out(
-    account: Account, balance: Decimal, split_stats: Optional[dict] = None
+    account: Account,
+    balance: Decimal,
+    split_stats: Optional[dict] = None,
+    credit_stats: Optional[dict] = None,
 ) -> schemas.AccountOut:
     is_split = account.type == "split"
+    is_credit = account.type == "credit_card"
     credit_limit = _to_decimal_opt(account.credit_limit)
     debt = available = nearest_date = nearest_amount = None
+    statement_date = grace_days_left = grace_burned = None
+    transfer_spent = transfer_remaining = transfer_progress = None
     if is_split:
         stats = split_stats or {}
         debt = _quantize(_to_decimal(stats.get("debt", ZERO)))
         available = _quantize(credit_limit - debt) if credit_limit is not None else None
         nearest_date = stats.get("nearest_date")
         nearest_amount = stats.get("nearest_amount")
+    elif is_credit:
+        stats = credit_stats or {}
+        snapshot = stats.get("snapshot")
+        if snapshot is not None:
+            debt = snapshot.debt
+            available = cc.credit_available(credit_limit, debt)
+            nearest_date = snapshot.next_payment_due_date
+            nearest_amount = snapshot.next_payment_amount
+            grace_days_left = snapshot.grace_days_left
+            grace_burned = snapshot.grace_burned
+        statement_date = stats.get("statement_date")
+        transfer_spent = stats.get("spent", ZERO)
+        transfer_remaining = stats.get("remaining")
+        transfer_progress = stats.get("progress")
     return schemas.AccountOut(
         id=account.id,
         name=account.name,
@@ -314,6 +456,16 @@ def _account_out(
         available=available,
         nearest_payment_date=nearest_date,
         nearest_payment_amount=nearest_amount,
+        statement_day=account.statement_day,
+        payment_day=account.payment_day,
+        grace_period_days=account.grace_period_days,
+        transfer_limit=_to_decimal_opt(account.transfer_limit),
+        statement_date=statement_date,
+        grace_days_left=grace_days_left,
+        grace_burned=grace_burned,
+        transfer_limit_spent=transfer_spent,
+        transfer_limit_remaining=transfer_remaining,
+        transfer_limit_progress=transfer_progress,
         is_archived=account.is_archived,
         created_at=account.created_at,
         updated_at=account.updated_at,
@@ -344,16 +496,16 @@ def _validate_condition_account(
 def _validate_payment_account(
     db: Session, user_id: int, payment_account_id: Optional[int], self_id: Optional[int] = None
 ) -> None:
-    """Проверяет счёт-источник платежей по сплиту.
+    """Проверяет счёт-источник платежей (сплит/кредитная карта).
 
-    Требования: существует у пользователя, не в архиве, не сплит-счёт
-    и не сам сплит-счёт.
+    Требования: существует у пользователя, не в архиве, не сплит-счёт,
+    не кредитная карта и не сам счёт.
     """
     if payment_account_id is None:
         return
     if self_id is not None and payment_account_id == self_id:
         raise HTTPException(
-            status_code=400, detail="Счёт для платежей не может совпадать с самим сплит-счётом"
+            status_code=400, detail="Счёт для платежей не может совпадать с самим счётом"
         )
     account = (
         db.query(Account)
@@ -368,6 +520,39 @@ def _validate_payment_account(
         )
     if account.type == "split":
         raise HTTPException(status_code=400, detail="Счёт для платежей не может быть сплит-счётом")
+    if account.type == "credit_card":
+        raise HTTPException(
+            status_code=400, detail="Счёт для платежей не может быть кредитной картой"
+        )
+
+
+# Поля условий кредитной карты: доступны только для type='credit_card'.
+_CREDIT_CARD_TERM_FIELDS = (
+    "statement_day",
+    "payment_day",
+    "grace_period_days",
+    "transfer_limit",
+)
+
+
+def _validate_credit_card_terms(statement_day: Optional[int], payment_day: Optional[int]) -> None:
+    """Дата выписки и дата платежа по кредитной карте фиксированы: 8-е и 1-е число."""
+    if statement_day is not None and statement_day != cc.STATEMENT_DAY:
+        raise HTTPException(
+            status_code=400, detail="Дата выписки по кредитной карте фиксирована — 8-е число"
+        )
+    if payment_day is not None and payment_day != cc.PAYMENT_DAY:
+        raise HTTPException(
+            status_code=400, detail="Дата платежа по кредитной карте фиксирована — 1-е число"
+        )
+
+
+def _reset_credit_card_terms(account: Account) -> None:
+    """Сбрасывает условия кредитной карты при смене типа счёта."""
+    account.statement_day = None
+    account.payment_day = None
+    account.grace_period_days = None
+    account.transfer_limit = None
 
 
 def list_accounts(
@@ -379,24 +564,41 @@ def list_accounts(
     accounts = query.order_by(Account.id.asc()).all()
     deltas = _account_balances(db, user_id)
     split_stats = _split_accounts_stats(db, user_id)
+    credit_stats = _credit_card_stats(db, user_id)
     result = []
     for a in accounts:
         balance = _to_decimal(a.initial_balance) + deltas.get(a.id, ZERO)
-        result.append(_account_out(a, balance, split_stats.get(a.id)))
+        result.append(_account_out(a, balance, split_stats.get(a.id), credit_stats.get(a.id)))
     return result
 
 
 def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> schemas.AccountOut:
     _validate_condition_account(db, user_id, data.condition_account_id)
+    has_credit_terms = any(getattr(data, field) is not None for field in _CREDIT_CARD_TERM_FIELDS)
     if data.type == "split":
         if data.credit_limit is None:
             raise HTTPException(status_code=400, detail="Для счёта «Сплит» укажите кредитный лимит")
+        if has_credit_terms:
+            raise HTTPException(
+                status_code=400,
+                detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
+            )
         _validate_payment_account(db, user_id, data.payment_account_id)
-    elif data.credit_limit is not None or data.payment_account_id is not None:
+    elif data.type == "credit_card":
+        if data.credit_limit is None:
+            raise HTTPException(
+                status_code=400, detail="Для кредитной карты укажите кредитный лимит"
+            )
+        _validate_credit_card_terms(data.statement_day, data.payment_day)
+        _validate_payment_account(db, user_id, data.payment_account_id)
+    elif data.credit_limit is not None or data.payment_account_id is not None or has_credit_terms:
         raise HTTPException(
             status_code=400,
-            detail="Кредитный лимит и счёт для платежей доступны только для счёта «Сплит»",
+            detail="Кредитный лимит, счёт для платежей и условия кредитной карты доступны "
+            "только для счетов «Сплит» и «Кредитная карта»",
         )
+    is_split = data.type == "split"
+    is_credit = data.type == "credit_card"
     account = Account(
         user_id=user_id,
         name=data.name,
@@ -411,13 +613,24 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
         interest_payout=data.interest_payout,
         condition_type=data.condition_type,
         condition_amount=_to_decimal_opt(data.condition_amount),
-        credit_limit=_to_decimal_opt(data.credit_limit) if data.type == "split" else None,
-        payment_account_id=data.payment_account_id if data.type == "split" else None,
+        credit_limit=_to_decimal_opt(data.credit_limit) if is_split or is_credit else None,
+        payment_account_id=(data.payment_account_id if is_split or is_credit else None),
+        statement_day=cc.STATEMENT_DAY if is_credit else None,
+        payment_day=cc.PAYMENT_DAY if is_credit else None,
+        grace_period_days=(
+            (data.grace_period_days or cc.DEFAULT_GRACE_DAYS) if is_credit else None
+        ),
+        transfer_limit=_to_decimal_opt(data.transfer_limit) if is_credit else None,
     )
     db.add(account)
     db.commit()
     db.refresh(account)
-    return _account_out(account, _to_decimal(account.initial_balance))
+    credit_stats = _credit_card_stats(db, user_id).get(account.id)
+    return _account_out(
+        account,
+        _to_decimal(account.initial_balance),
+        credit_stats=credit_stats,
+    )
 
 
 # Nullable-поля процентов: явный null в PATCH очищает значение.
@@ -451,7 +664,7 @@ def update_account(
     if "is_archived" in payload and payload["is_archived"] is not None:
         account.is_archived = payload["is_archived"]
 
-    # --- сплит: лимит и счёт для платежей ---
+    # --- сплит / кредитная карта: лимит, счёт для платежей, условия грейса ---
     new_type = payload.get("type") or account.type
     credit_limit = payload["credit_limit"] if "credit_limit" in payload else account.credit_limit
     payment_account_id = (
@@ -459,25 +672,54 @@ def update_account(
         if "payment_account_id" in payload
         else account.payment_account_id
     )
+    has_credit_terms = any(payload.get(field) is not None for field in _CREDIT_CARD_TERM_FIELDS)
     if new_type == "split":
         if credit_limit is None:
             raise HTTPException(status_code=400, detail="Для счёта «Сплит» укажите кредитный лимит")
+        if has_credit_terms:
+            raise HTTPException(
+                status_code=400,
+                detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
+            )
         _validate_payment_account(db, user_id, payment_account_id, self_id=account.id)
         account.credit_limit = _to_decimal(credit_limit)
         account.payment_account_id = payment_account_id
+        _reset_credit_card_terms(account)
+    elif new_type == "credit_card":
+        if credit_limit is None:
+            raise HTTPException(
+                status_code=400, detail="Для кредитной карты укажите кредитный лимит"
+            )
+        _validate_credit_card_terms(payload.get("statement_day"), payload.get("payment_day"))
+        _validate_payment_account(db, user_id, payment_account_id, self_id=account.id)
+        account.credit_limit = _to_decimal(credit_limit)
+        account.payment_account_id = payment_account_id
+        account.statement_day = cc.STATEMENT_DAY
+        account.payment_day = cc.PAYMENT_DAY
+        account.grace_period_days = (
+            payload.get("grace_period_days") or account.grace_period_days or cc.DEFAULT_GRACE_DAYS
+        )
+        if "transfer_limit" in payload:
+            account.transfer_limit = _to_decimal_opt(payload["transfer_limit"])
     else:
-        if account.type == "split" and credit_limit is not None:
+        if account.type in ("split", "credit_card") and credit_limit is not None:
             raise HTTPException(
                 status_code=400,
-                detail="Кредитный лимит доступен только для счёта «Сплит»",
+                detail="Кредитный лимит доступен только для счетов «Сплит» и «Кредитная карта»",
             )
         if account.type == "split" and _has_split_purchases(db, user_id, account.id):
             raise HTTPException(
                 status_code=400,
                 detail="По сплит-счёту есть покупки — сначала закройте их, затем меняйте тип",
             )
+        if has_credit_terms:
+            raise HTTPException(
+                status_code=400,
+                detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
+            )
         account.credit_limit = None
         account.payment_account_id = None
+        _reset_credit_card_terms(account)
 
     if "condition_account_id" in payload:
         _validate_condition_account(
@@ -497,7 +739,12 @@ def update_account(
 
     deltas = _account_balances(db, user_id)
     balance = _to_decimal(account.initial_balance) + deltas.get(account.id, ZERO)
-    return _account_out(account, balance, _split_accounts_stats(db, user_id).get(account.id))
+    return _account_out(
+        account,
+        balance,
+        _split_accounts_stats(db, user_id).get(account.id),
+        _credit_card_stats(db, user_id).get(account.id),
+    )
 
 
 def delete_account(db: Session, user_id: int, account_id: int) -> None:
@@ -531,6 +778,87 @@ def delete_account(db: Session, user_id: int, account_id: int) -> None:
     ).update({Account.payment_account_id: None}, synchronize_session=False)
     db.delete(account)
     db.commit()
+
+    db.delete(account)
+    db.commit()
+
+
+def _credit_card_statement_out(info: cc.StatementInfo) -> schemas.CreditCardStatementOut:
+    """Выписка кредитной карты → схема ответа."""
+    return schemas.CreditCardStatementOut(
+        statement_date=info.statement_date,
+        payment_due_date=info.payment_due_date,
+        charged=info.charged,
+        repaid=info.repaid,
+        repaid_on_time=info.repaid_on_time,
+        outstanding=info.outstanding,
+        status=info.status,
+    )
+
+
+def get_credit_card_detail(
+    db: Session, user_id: int, account_id: int, today: Optional[date] = None
+) -> schemas.CreditCardDetailOut:
+    """Детали кредитной карты: расчётный месяц, выписки, траты с грейсом, платежи.
+
+    Дата расчёта фиксируется аргументом ``today`` (для тестов), по умолчанию —
+    текущая дата (naive UTC).
+    """
+    day = today or _today()
+    account = _get_account_or_404(db, user_id, account_id)
+    if account.type != "credit_card":
+        raise HTTPException(status_code=400, detail="Счёт не является кредитной картой")
+
+    stats = _credit_card_stats(db, user_id, day).get(account.id, {})
+    snapshot = stats.get("snapshot") or cc.credit_snapshot([], [], day)
+    entries = stats.get("entries") or {
+        "charges": [],
+        "repayments": [],
+        "transfers": [],
+        "operations": [],
+    }
+    status_by_statement = {item.statement_date: item.status for item in snapshot.statements}
+
+    period_start, period_end = cc.period_bounds(day)
+    charges: list[schemas.CreditCardChargeOut] = []
+    for charge in entries["charges"]:
+        occurred_on = charge["occurred_at"].date()
+        statement_date = cc.statement_for_operation(occurred_on)
+        charges.append(
+            schemas.CreditCardChargeOut(
+                id=charge["id"],
+                kind=charge["kind"],
+                amount=charge["amount"],
+                occurred_at=charge["occurred_at"],
+                comment=charge["comment"],
+                category_id=charge["category_id"],
+                category_name=charge["category_name"],
+                to_account_id=charge["to_account_id"],
+                to_account_name=charge["to_account_name"],
+                statement_date=statement_date,
+                payment_due_date=cc.payment_due_date(statement_date),
+                grace_days=cc.grace_days(occurred_on),
+                status=status_by_statement.get(statement_date, cc.PENDING),
+                in_current_period=period_start <= occurred_on <= period_end,
+            )
+        )
+
+    deltas = _account_balances(db, user_id)
+    balance = _to_decimal(account.initial_balance) + deltas.get(account.id, ZERO)
+    return schemas.CreditCardDetailOut(
+        account=_account_out(account, balance, credit_stats=stats or None),
+        period_start=period_start,
+        period_end=period_end,
+        next_statement_date=cc.next_statement_date(day),
+        statements=[_credit_card_statement_out(item) for item in snapshot.statements],
+        charges=charges,
+        upcoming_payments=[
+            _credit_card_statement_out(item)
+            for item in snapshot.statements
+            if item.outstanding > ZERO and item.payment_due_date >= day
+        ],
+        operations=[schemas.TransactionOut.model_validate(tx) for tx in entries["operations"]],
+    )
 
 
 # ============================================================
