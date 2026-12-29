@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 
-export type AccountType = "cash" | "card" | "savings" | "split";
+export type AccountType = "cash" | "card" | "savings" | "split" | "credit_card";
 /** Вид категории/отчёта — только доход или расход. */
 export type Kind = "income" | "expense";
 /** Вид операции: у перевода нет категории, есть счёт-получатель. */
@@ -44,13 +44,35 @@ export interface Account {
   creditLimit: string | null;
   /** Счёт-источник платежей по умолчанию (только для type="split"). */
   paymentAccountId: number | null;
-  /** Долг = сумма неоплаченных платежей активных покупок (только split). */
+  /** Долг = сумма неоплаченных платежей активных покупок (split) или трат (credit_card). */
   debt: string | null;
-  /** Доступно = creditLimit - debt (только split). */
+  /** Доступно = creditLimit - debt (split, credit_card). */
   available: string | null;
   /** Ближайший платёж: дата (YYYY-MM-DD) и сумма pending-платежей на неё. */
   nearestPaymentDate: string | null;
   nearestPaymentAmount: string | null;
+  // --- кредитная карта (условия льготного периода) ---
+  /** День выписки (8) — только type="credit_card". */
+  statementDay: number | null;
+  /** День платежа (1) — только type="credit_card". */
+  paymentDay: number | null;
+  /** Длина грейса, дней (55). */
+  gracePeriodDays: number | null;
+  /** Лимит переводов за расчётный месяц (8–7). */
+  transferLimit: string | null;
+  // --- кредитная карта (вычисляемые поля) ---
+  /** Последняя выписка (8-е, YYYY-MM-DD). */
+  statementDate: string | null;
+  /** Дней до ближайшей даты платежа (1-е). */
+  graceDaysLeft: number | null;
+  /** Грейс сгорел: долг выписки не погашен к дате платежа. */
+  graceBurned: boolean | null;
+  /** Переводов С карты за расчётный месяц (8–7). */
+  transferLimitSpent: string | null;
+  /** Осталось от лимита переводов (>= 0). */
+  transferLimitRemaining: string | null;
+  /** Потрачено / лимит * 100. */
+  transferLimitProgress: number | null;
   isArchived: boolean;
   createdAt: string | null;
   updatedAt: string | null;
@@ -71,6 +93,11 @@ export interface AccountPayload {
   conditionAmount?: string | null;
   creditLimit?: string | null;
   paymentAccountId?: number | null;
+  /** Условия кредитной карты (только type="credit_card"): выписка 8-е, платёж 1-е. */
+  statementDay?: number | null;
+  paymentDay?: number | null;
+  gracePeriodDays?: number | null;
+  transferLimit?: string | null;
   isArchived?: boolean;
 }
 
@@ -475,4 +502,62 @@ export function paySplitPayments(payload: SplitPayPayload): Promise<SplitPayResu
 
 export function getSplitUpcoming(accountId?: number, limit = 10): Promise<SplitUpcoming> {
   return apiFetch<SplitUpcoming>(`/accounting/split/upcoming${buildQuery({ accountId, limit })}`);
+}
+
+// ---------- Кредитная карта (грейс, выписка 8-е, платёж 1-е) ----------
+
+/** Статус выписки/траты: paid — погашена, pending — ждёт платежа, burned — грейс сгорел. */
+export type CreditCardStatus = "paid" | "pending" | "burned";
+
+export interface CreditCardCharge {
+  id: number;
+  /** expense — покупка, transfer — перевод С карты. */
+  kind: "expense" | "transfer";
+  amount: string;
+  occurredAt: string;
+  comment: string | null;
+  categoryId: number | null;
+  categoryName: string | null;
+  /** Счёт-получатель перевода С карты. */
+  toAccountId: number | null;
+  toAccountName: string | null;
+  /** Выписка (8-е), в которую попадает трата. */
+  statementDate: string;
+  /** Дата платежа (1-е) — конец грейса. */
+  paymentDueDate: string;
+  /** Дней грейса от даты траты до даты платежа. */
+  graceDays: number;
+  status: CreditCardStatus;
+  /** Попадает в текущий расчётный месяц (8–7). */
+  inCurrentPeriod: boolean;
+}
+
+export interface CreditCardStatement {
+  statementDate: string;
+  paymentDueDate: string;
+  charged: string;
+  repaid: string;
+  repaidOnTime: string;
+  outstanding: string;
+  status: CreditCardStatus;
+}
+
+export interface CreditCardDetail {
+  account: Account;
+  /** Начало текущего расчётного месяца (8-е). */
+  periodStart: string;
+  /** Конец текущего расчётного месяца (7-е). */
+  periodEnd: string;
+  /** Ближайшая выписка (8-е). */
+  nextStatementDate: string;
+  statements: CreditCardStatement[];
+  charges: CreditCardCharge[];
+  upcomingPayments: CreditCardStatement[];
+  operations: Transaction[];
+}
+
+export function getCreditCardDetail(accountId: number, today?: string): Promise<CreditCardDetail> {
+  return apiFetch<CreditCardDetail>(
+    `/accounting/credit-card/${accountId}${buildQuery({ today })}`,
+  );
 }

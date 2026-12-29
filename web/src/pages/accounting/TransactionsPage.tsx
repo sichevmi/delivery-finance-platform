@@ -246,6 +246,10 @@ export default function TransactionsPage() {
 
   const transferAccountsReady = transferAccountIds.length >= 2;
 
+  // Счета, выбранные в форме перевода: нужны для подсказок про льготный период карты
+  const formFromAccount = accountMap.get(Number(formAccountId));
+  const formToAccount = accountMap.get(Number(formToAccountId));
+
   const buildFilters = useCallback(
     (): api.TransactionFilters => ({
       dateFrom: filters.dateFrom || undefined,
@@ -861,6 +865,34 @@ export default function TransactionsPage() {
                   Переводы между своими счетами: в доходы и расходы не попадают. Платежи
                   по сплиту оформляются в блоке сплит-счёта.
                 </p>
+                {(formFromAccount?.type === "credit_card" ||
+                  formToAccount?.type === "credit_card") && (
+                  <div className="space-y-1 rounded-lg border bg-muted/30 p-3 text-xs text-muted-foreground">
+                    {formFromAccount?.type === "credit_card" && (
+                      <p className="m-0">
+                        Перевод с кредитной карты «{formFromAccount.name}» — трата в льготный
+                        период: долг растёт, сумма входит в лимит переводов за расчётный месяц
+                        (8–7).
+                        {formFromAccount.transferLimit !== null && (
+                          <>
+                            {" "}
+                            Осталось{" "}
+                            <span className="font-medium tabular-nums text-foreground">
+                              {formatMoney(formFromAccount.transferLimitRemaining ?? "0")} ₽
+                            </span>{" "}
+                            из {formatMoney(formFromAccount.transferLimit)} ₽.
+                          </>
+                        )}
+                      </p>
+                    )}
+                    {formToAccount?.type === "credit_card" && (
+                      <p className="m-0">
+                        Перевод на кредитную карту «{formToAccount.name}» — погашение долга:
+                        долг уменьшается, доступный лимит растёт.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

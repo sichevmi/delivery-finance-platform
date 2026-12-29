@@ -52,6 +52,12 @@ import {
   SplitFields,
 } from "../../components/SplitFields";
 import type { SplitFormValues } from "../../components/SplitFields";
+import {
+  CreditCardFields,
+  EMPTY_CREDIT_CARD_VALUES,
+  creditCardPayload,
+} from "../../components/CreditCardFields";
+import type { CreditCardFormValues } from "../../components/CreditCardFields";
 import { Progress } from "@/components/ui/progress";
 import { formatDayMonth, formatMoney } from "../../utils/format";
 
@@ -66,6 +72,7 @@ export const ACCOUNT_TYPES: AccountTypeMeta[] = [
   { value: "card", label: "Карта", Icon: CreditCard },
   { value: "savings", label: "Накопительный счёт", Icon: PiggyBank },
   { value: "split", label: "Сплит", Icon: Split },
+  { value: "credit_card", label: "Кредитная карта", Icon: CreditCard },
 ];
 
 const TYPE_BY_VALUE: Record<string, AccountTypeMeta> = Object.fromEntries(
@@ -162,6 +169,94 @@ function SplitSummary({ account }: { account: Account }) {
   );
 }
 
+/**
+ * Сводка кредитной карты: лимит / долг / доступно, выписка 8-е и платёж 1-е,
+ * грейс и лимит переводов за расчётный месяц (8–7).
+ */
+function CreditCardSummary({ account }: { account: Account }) {
+  if (account.type !== "credit_card") return null;
+  const limit = Number(account.creditLimit ?? 0);
+  const debt = Number(account.debt ?? 0);
+  const used = limit > 0 ? Math.min(100, Math.max(0, (debt / limit) * 100)) : 0;
+  const transferProgress =
+    account.transferLimitProgress === null
+      ? null
+      : Math.min(100, Math.max(0, account.transferLimitProgress));
+
+  return (
+    <div className="space-y-1.5 pt-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        <span>
+          Лимит{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.creditLimit ?? "0")} ₽
+          </span>
+        </span>
+        <span>
+          Долг{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.debt ?? "0")} ₽
+          </span>
+        </span>
+        <span>
+          Доступно{" "}
+          <span
+            className={cn(
+              "font-medium tabular-nums",
+              Number(account.available ?? 0) < 0 ? "text-expense" : "text-foreground",
+            )}
+          >
+            {formatMoney(account.available ?? "0")} ₽
+          </span>
+        </span>
+      </div>
+      <Progress
+        value={used}
+        className="h-1.5"
+        indicatorClassName={used >= 90 ? "bg-destructive" : undefined}
+      />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        <span>Выписка 8-е</span>
+        <span>Платёж 1-е</span>
+        {account.graceDaysLeft !== null && (
+          <span>
+            Грейс:{" "}
+            <span className="font-medium tabular-nums text-foreground">
+              {account.graceDaysLeft} дн.
+            </span>
+          </span>
+        )}
+        {account.graceBurned && (
+          <Badge variant="secondary" className="bg-destructive/10 text-destructive">
+            Грейс сгорел
+          </Badge>
+        )}
+      </div>
+      {account.transferLimit !== null && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+            <span>Переводы за расчётный месяц</span>
+            <span>
+              Осталось{" "}
+              <span className="font-medium tabular-nums text-foreground">
+                {formatMoney(account.transferLimitRemaining ?? "0")} ₽
+              </span>{" "}
+              из {formatMoney(account.transferLimit ?? "0")} ₽
+            </span>
+          </div>
+          <Progress
+            value={transferProgress ?? 0}
+            className="h-1.5"
+            indicatorClassName={
+              (transferProgress ?? 0) >= 100 ? "bg-destructive" : undefined
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -176,6 +271,9 @@ export default function AccountsPage() {
     EMPTY_INTEREST_VALUES,
   );
   const [splitValues, setSplitValues] = useState<SplitFormValues>(EMPTY_SPLIT_VALUES);
+  const [creditCardValues, setCreditCardValues] = useState<CreditCardFormValues>(
+    EMPTY_CREDIT_CARD_VALUES,
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -211,6 +309,7 @@ export default function AccountsPage() {
     setInitialBalance("0");
     setInterestValues(EMPTY_INTEREST_VALUES);
     setSplitValues(EMPTY_SPLIT_VALUES);
+    setCreditCardValues(EMPTY_CREDIT_CARD_VALUES);
     setFormError(null);
     setDialogOpen(true);
   };
@@ -218,6 +317,15 @@ export default function AccountsPage() {
   /** Счета, которые можно выбрать счётом-источником платежей по сплиту. */
   const paymentAccounts = useMemo(
     () => activeAccounts.filter((account) => account.type !== "split"),
+    [activeAccounts],
+  );
+
+  /** Счета, которые можно выбрать счётом-источником погашений по кредитной карте. */
+  const creditCardPaymentAccounts = useMemo(
+    () =>
+      activeAccounts.filter(
+        (account) => account.type !== "split" && account.type !== "credit_card",
+      ),
     [activeAccounts],
   );
 
@@ -229,6 +337,10 @@ export default function AccountsPage() {
       setFormError("Для счёта «Сплит» укажите кредитный лимит");
       return;
     }
+    if (type === "credit_card" && !creditCardValues.creditLimit.trim()) {
+      setFormError("Для счёта «Кредитная карта» укажите кредитный лимит");
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -238,6 +350,7 @@ export default function AccountsPage() {
         initialBalance: initialBalance || "0",
         ...(type === "savings" ? interestPayload(interestValues) : {}),
         ...(type === "split" ? splitPayload(splitValues) : {}),
+        ...(type === "credit_card" ? creditCardPayload(creditCardValues) : {}),
       });
       toast.success("Счёт добавлен");
       setDialogOpen(false);
@@ -255,7 +368,8 @@ export default function AccountsPage() {
         <div className="space-y-1">
           <h1 className="m-0 text-2xl font-semibold tracking-tight">Счета</h1>
           <p className="m-0 text-sm text-muted-foreground">
-            Наличные, карты, накопительные счета и сплит — баланс считается по операциям
+            Наличные, карты, накопительные счета, сплит и кредитные карты — баланс считается по
+            операциям
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -358,6 +472,7 @@ export default function AccountsPage() {
                   <div className="text-xs text-muted-foreground">{label}</div>
                   <SavingsRates account={account} />
                   <SplitSummary account={account} />
+                  <CreditCardSummary account={account} />
                 </div>
                 <div
                   className={cn(
@@ -388,7 +503,9 @@ export default function AccountsPage() {
         <DialogContent
           className={cn(
             "max-h-[90vh] overflow-y-auto",
-            type === "savings" || type === "split" ? "sm:max-w-2xl" : "sm:max-w-md",
+            type === "savings" || type === "split" || type === "credit_card"
+              ? "sm:max-w-2xl"
+              : "sm:max-w-md",
           )}
         >
           <DialogHeader>
@@ -461,6 +578,17 @@ export default function AccountsPage() {
                   setSplitValues((prev) => ({ ...prev, ...patch }))
                 }
                 accounts={paymentAccounts}
+                idPrefix="acc-new"
+              />
+            )}
+
+            {type === "credit_card" && (
+              <CreditCardFields
+                values={creditCardValues}
+                onChange={(patch) =>
+                  setCreditCardValues((prev) => ({ ...prev, ...patch }))
+                }
+                accounts={creditCardPaymentAccounts}
                 idPrefix="acc-new"
               />
             )}

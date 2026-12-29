@@ -2,6 +2,7 @@ import {
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
+  CreditCard,
   Pencil,
   Percent,
   Split,
@@ -41,6 +42,14 @@ import {
   splitValuesFromAccount,
 } from "../../components/SplitFields";
 import type { SplitFormValues } from "../../components/SplitFields";
+import { CreditCardPanel } from "../../components/CreditCardPanel";
+import {
+  CreditCardFields,
+  EMPTY_CREDIT_CARD_VALUES,
+  creditCardPayload,
+  creditCardValuesFromAccount,
+} from "../../components/CreditCardFields";
+import type { CreditCardFormValues } from "../../components/CreditCardFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -151,6 +160,9 @@ export default function AccountDetailPage() {
   const [formArchived, setFormArchived] = useState(false);
   const [formInterest, setFormInterest] = useState<InterestFormValues>(EMPTY_INTEREST_VALUES);
   const [formSplit, setFormSplit] = useState<SplitFormValues>(EMPTY_SPLIT_VALUES);
+  const [formCreditCard, setFormCreditCard] = useState<CreditCardFormValues>(
+    EMPTY_CREDIT_CARD_VALUES,
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -254,6 +266,21 @@ export default function AccountDetailPage() {
       ),
     [accounts, account],
   );
+
+  // --- блок «Кредитная карта» (только type="credit_card") ---
+  const isCreditCard = account?.type === "credit_card";
+  /** Счета-источники погашений: активные, не сплит и не кредитные карты, кроме самого счёта. */
+  const creditCardPaymentCandidates = useMemo(
+    () =>
+      accounts.filter(
+        (item) =>
+          !item.isArchived &&
+          item.type !== "split" &&
+          item.type !== "credit_card" &&
+          item.id !== account?.id,
+      ),
+    [accounts, account],
+  );
   const expenseCategories = useMemo(
     () => categoryList.filter((item) => item.kind === "expense"),
     [categoryList],
@@ -277,6 +304,7 @@ export default function AccountDetailPage() {
     setFormArchived(account.isArchived);
     setFormInterest(interestValuesFromAccount(account));
     setFormSplit(splitValuesFromAccount(account));
+    setFormCreditCard(creditCardValuesFromAccount(account));
     setFormError(null);
     setDialogOpen(true);
   };
@@ -296,6 +324,7 @@ export default function AccountDetailPage() {
         isArchived: formArchived,
         ...(formType === "savings" ? interestPayload(formInterest) : {}),
         ...(formType === "split" ? splitPayload(formSplit) : {}),
+        ...(formType === "credit_card" ? creditCardPayload(formCreditCard) : {}),
       });
       toast.success("Счёт обновлён");
       setDialogOpen(false);
@@ -410,6 +439,11 @@ export default function AccountDetailPage() {
                 В архиве
               </Badge>
             )}
+            {account?.graceBurned && (
+              <Badge variant="secondary" className="bg-destructive/10 text-destructive">
+                Грейс сгорел
+              </Badge>
+            )}
           </div>
           <p className="m-0 text-sm text-muted-foreground">
             {typeMeta.label}
@@ -504,7 +538,42 @@ export default function AccountDetailPage() {
             </div>
           )}
 
-          {!isSplit && (
+          {isCreditCard && (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Tile
+                label="Кредитный лимит"
+                value={formatMoney(account.creditLimit ?? "0")}
+                Icon={CreditCard}
+              />
+              <Tile
+                label="Долг"
+                value={formatMoney(account.debt ?? "0")}
+                Icon={ArrowDownLeft}
+                tone={Number(account.debt ?? 0) > 0 ? "expense" : undefined}
+              />
+              <Tile
+                label="Доступно"
+                value={formatMoney(account.available ?? "0")}
+                Icon={Wallet}
+                tone={Number(account.available ?? 0) < 0 ? "expense" : undefined}
+              />
+              <Tile
+                label={
+                  account.nearestPaymentDate
+                    ? `Платёж ${formatDayMonth(account.nearestPaymentDate)}`
+                    : "Ближайший платёж"
+                }
+                value={
+                  account.nearestPaymentDate
+                    ? formatMoney(account.nearestPaymentAmount ?? "0")
+                    : "—"
+                }
+                Icon={ArrowUpRight}
+              />
+            </div>
+          )}
+
+          {!isSplit && !isCreditCard && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Tile
               label="Текущий баланс"
@@ -540,6 +609,8 @@ export default function AccountDetailPage() {
               onChanged={load}
             />
           )}
+
+          {isCreditCard && <CreditCardPanel account={account} onChanged={load} />}
 
           {isSavings && (
             <Card>
@@ -840,6 +911,9 @@ export default function AccountDetailPage() {
               Название, тип, начальный остаток и архив
               {formType === "savings" ? ", ставки и условие начисления процентов" : ""}
               {formType === "split" ? ", кредитный лимит и счёт для платежей" : ""}
+              {formType === "credit_card"
+                ? ", кредитный лимит, лимит переводов и счёт для погашений"
+                : ""}
             </DialogDescription>
           </DialogHeader>
 
@@ -912,6 +986,15 @@ export default function AccountDetailPage() {
                 values={formSplit}
                 onChange={(patch) => setFormSplit((prev) => ({ ...prev, ...patch }))}
                 accounts={paymentCandidates}
+                idPrefix="acc-edit"
+              />
+            )}
+
+            {formType === "credit_card" && (
+              <CreditCardFields
+                values={formCreditCard}
+                onChange={(patch) => setFormCreditCard((prev) => ({ ...prev, ...patch }))}
+                accounts={creditCardPaymentCandidates}
                 idPrefix="acc-edit"
               />
             )}
