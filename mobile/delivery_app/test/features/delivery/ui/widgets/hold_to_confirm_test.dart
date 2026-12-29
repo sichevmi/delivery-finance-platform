@@ -19,12 +19,11 @@ double _progress(WidgetTester tester) {
   return box.widthFactor ?? 0;
 }
 
-/// Нажатие, удержание дольше holdDuration и отпускание.
+/// Нажатие, удержание дольше holdDuration (0.5 с) и отпускание.
 Future<void> _hold(WidgetTester tester, Finder finder) async {
   final gesture = await tester.startGesture(tester.getCenter(finder));
   await tester.pump(const Duration(milliseconds: 120));
-  await tester.pump(const Duration(milliseconds: 500));
-  await tester.pump(const Duration(milliseconds: 1200));
+  await tester.pump(const Duration(milliseconds: 600));
   await gesture.up();
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
@@ -35,13 +34,13 @@ Future<void> _hold(WidgetTester tester, Finder finder) async {
 Future<void> _shortHold(WidgetTester tester, Finder finder) async {
   final gesture = await tester.startGesture(tester.getCenter(finder));
   await tester.pump(const Duration(milliseconds: 120));
-  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pump(const Duration(milliseconds: 200));
   await gesture.up();
   await tester.pump();
 }
 
 void main() {
-  testWidgets('удержание 1.5 с вызывает onConfirmed ровно один раз',
+  testWidgets('удержание 0.5 с вызывает onConfirmed ровно один раз',
       (tester) async {
     var confirmed = 0;
     await tester.pumpWidget(_wrap(HoldToConfirm(
@@ -54,14 +53,14 @@ void main() {
     final gesture = await tester.startGesture(tester.getCenter(finder));
     await tester.pump(const Duration(milliseconds: 120));
 
-    // Прогресс растёт, но действие ещё не сработало.
-    await tester.pump(const Duration(milliseconds: 500));
+    // Прогресс растёт, но действие ещё не сработало (200 из 500 мс).
+    await tester.pump(const Duration(milliseconds: 200));
     expect(_progress(tester), greaterThan(0.1));
     expect(_progress(tester), lessThan(1.0));
     expect(confirmed, 0);
 
-    // Достигли 1.5 с удержания — действие сработало.
-    await tester.pump(const Duration(milliseconds: 1200));
+    // Достигли 0.5 с удержания — действие сработало.
+    await tester.pump(const Duration(milliseconds: 500));
     expect(confirmed, 1);
 
     await gesture.up();
@@ -150,7 +149,7 @@ void main() {
     final finder = find.byType(HoldToConfirm);
     final gesture = await tester.startGesture(tester.getCenter(finder));
     await tester.pump(const Duration(milliseconds: 120));
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(_progress(tester), greaterThan(0.1));
 
     setState(() => label = 'Второй');
@@ -183,7 +182,7 @@ void main() {
     final finder = find.byType(HoldToConfirm);
     final gesture = await tester.startGesture(tester.getCenter(finder));
     await tester.pump(const Duration(milliseconds: 120));
-    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 200));
     expect(_progress(tester), greaterThan(0.1));
 
     setState(() => enabled = false);

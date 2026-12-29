@@ -13,11 +13,11 @@ Widget _wrap(Widget child, {double width = 420}) {
   );
 }
 
-/// Удержание дольше 1.5 с — действие должно сработать.
+/// Удержание дольше 0.5 с — действие должно сработать.
 Future<void> _hold(WidgetTester tester, Finder finder) async {
   final gesture = await tester.startGesture(tester.getCenter(finder));
   await tester.pump(const Duration(milliseconds: 120));
-  await tester.pump(const Duration(milliseconds: 1700));
+  await tester.pump(const Duration(milliseconds: 600));
   await gesture.up();
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 300));
@@ -28,7 +28,7 @@ Future<void> _hold(WidgetTester tester, Finder finder) async {
 Future<void> _shortPress(WidgetTester tester, Finder finder) async {
   final gesture = await tester.startGesture(tester.getCenter(finder));
   await tester.pump(const Duration(milliseconds: 120));
-  await tester.pump(const Duration(milliseconds: 300));
+  await tester.pump(const Duration(milliseconds: 200));
   await gesture.up();
   await tester.pumpAndSettle();
 }

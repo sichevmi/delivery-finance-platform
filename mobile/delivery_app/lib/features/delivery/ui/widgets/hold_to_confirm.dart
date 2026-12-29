@@ -31,7 +31,7 @@ class HoldToConfirm extends StatefulWidget {
     this.icon = Icons.check,
     this.enabled = true,
     this.height = 52,
-    this.holdDuration = const Duration(milliseconds: 1500),
+    this.holdDuration = const Duration(milliseconds: 500),
     this.fontSize = 15,
     this.maxLines = 1,
     this.trackColor = const Color(0xFF2C2C2C),
