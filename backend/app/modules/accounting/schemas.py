@@ -26,6 +26,8 @@ TransactionSource = Literal[
     "credit_disbursement",
     "credit_payment",
     "credit_interest",
+    "bonus_spend",
+    "bonus_redemption",
 ]
 SplitFrequency = Literal["monthly", "biweekly"]
 SplitStrategy = Literal["recalc", "credit_next"]
@@ -36,6 +38,18 @@ CreditPrepayStrategy = Literal["payment", "term"]
 
 # Ставки — в процентах годовых (13.000 = 13%).
 RATE_MAX = Decimal("1000")
+
+
+def _clean_mcc(value: Optional[str]) -> Optional[str]:
+    """Нормализует MCC: 4 цифры; пустая строка → None; иначе ошибка валидации."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text == "":
+        return None
+    if len(text) != 4 or not text.isdigit():
+        raise ValueError("MCC должен состоять из 4 цифр")
+    return text
 
 
 class AccountingBase(BaseModel):
@@ -166,6 +180,9 @@ class AccountOut(AccountingBase):
     payments_paid: Optional[int] = None  # оплачено платежей
     payments_total: Optional[int] = None  # всего платежей в графике
     progress: Optional[float] = None  # доля погашенного основного долга, % (0..100)
+    # --- бонусы (кэшбэк): заполняется, если к счёту привязана программа ---
+    bonus_program: Optional[str] = None  # yandex_pay | tinkoff
+    bonus_points: Optional[int] = None  # баланс баллов
     is_archived: bool
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
@@ -216,6 +233,13 @@ class TransactionCreate(AccountingBase):
     amount: Decimal = Field(gt=0, decimal_places=None)
     occurred_at: datetime
     comment: Optional[str] = Field(default=None, max_length=500)
+    # MCC операции (4 цифры) — основа выбора категории кэшбэка
+    mcc: Optional[str] = None
+
+    @field_validator("mcc")
+    @classmethod
+    def _mcc_clean(cls, v: Optional[str]) -> Optional[str]:
+        return _clean_mcc(v)
 
 
 class TransferCreate(AccountingBase):
@@ -236,6 +260,13 @@ class TransactionUpdate(AccountingBase):
     comment: Optional[str] = Field(default=None, max_length=500)
     # Только для kind='transfer': счёт-получатель (``account_id`` = счёт-источник).
     to_account_id: Optional[int] = None
+    # MCC операции (4 цифры); пустая строка/None — очистить
+    mcc: Optional[str] = None
+
+    @field_validator("mcc")
+    @classmethod
+    def _mcc_clean(cls, v: Optional[str]) -> Optional[str]:
+        return _clean_mcc(v)
 
 
 class TransactionOut(AccountingBase):
@@ -250,6 +281,7 @@ class TransactionOut(AccountingBase):
     comment: Optional[str]
     source: str = "manual"
     is_system: bool = False
+    mcc: Optional[str] = None
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
 
@@ -593,3 +625,195 @@ class CreditDetailOut(AccountingBase):
     schedule: list[CreditPaymentOut] = Field(default_factory=list)
     upcoming_payments: list[CreditUpcomingItem] = Field(default_factory=list)
     operations: list[TransactionOut] = Field(default_factory=list)
+
+
+# ============================================================
+# БОНУСЫ / КЭШБЭК (Яндекс Пэй, Тинькофф)
+# ============================================================
+
+BonusProgram = Literal["yandex_pay", "tinkoff"]
+BonusTransactionType = Literal["accrual", "redemption"]
+
+
+class BonusAccountCreate(AccountingBase):
+    """Привязка бонусной программы к счёту-карте."""
+
+    account_id: int
+    program: BonusProgram = "yandex_pay"
+    point_value: Decimal = Field(default=Decimal("1.000"), gt=0, le=RATE_MAX)
+    monthly_limit: int = Field(default=10000, ge=0, le=1000000)
+    level: Optional[str] = Field(default=None, max_length=20)
+
+
+class BonusAccountUpdate(AccountingBase):
+    """Изменение параметров бонусной программы счёта."""
+
+    program: Optional[BonusProgram] = None
+    point_value: Optional[Decimal] = Field(default=None, gt=0, le=RATE_MAX)
+    monthly_limit: Optional[int] = Field(default=None, ge=0, le=1000000)
+    level: Optional[str] = Field(default=None, max_length=20)
+
+
+class BonusAccountOut(AccountingBase):
+    """Бонусный счёт: параметры программы и срез текущего месяца."""
+
+    id: int
+    account_id: int
+    program: str
+    points_balance: int
+    point_value: Decimal
+    monthly_limit: int
+    level: Optional[str] = None
+    accrued_this_month: int = 0  # начислено баллов за текущий месяц
+    limit_left: int = 0  # остаток лимита начисления
+    redeemed_rub_this_month: Decimal = Field(default=Decimal("0.00"))
+    reverse_limit_left: Decimal = Field(default=Decimal("10000.00"))
+
+
+class BonusCategoryIn(AccountingBase):
+    """Категория кэшбэка на месяц со ставкой в процентах."""
+
+    category_id: int
+    rate: Decimal = Field(gt=0, le=Decimal("100"))
+
+
+class BonusCategoriesSetIn(AccountingBase):
+    """Набор категорий кэшбэка на календарный месяц (заменяет прежний)."""
+
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
+    categories: list[BonusCategoryIn] = Field(default_factory=list)
+
+
+class BonusCategoryOut(AccountingBase):
+    """Выбранная категория кэшбэка месяца (с названием/иконкой категории)."""
+
+    id: int
+    category_id: int
+    category_name: Optional[str] = None
+    category_icon: Optional[str] = None
+    category_color: Optional[str] = None
+    rate: Decimal
+    month: int
+    year: int
+
+
+class CategoryMccIn(AccountingBase):
+    """Привязка MCC-кода к категории (для гибридного определения категории)."""
+
+    category_id: int
+    mcc: str
+
+    @field_validator("mcc")
+    @classmethod
+    def _mcc_required(cls, v: str) -> str:
+        cleaned = _clean_mcc(v)
+        if cleaned is None:
+            raise ValueError("Укажите MCC из 4 цифр")
+        return cleaned
+
+
+class CategoryMccOut(AccountingBase):
+    """Связка «MCC → категория» пользователя."""
+
+    id: int
+    category_id: int
+    mcc: str
+
+
+class BonusExcludedMccIn(AccountingBase):
+    """Добавление MCC в список исключений из кэшбэка."""
+
+    mcc: str
+
+    @field_validator("mcc")
+    @classmethod
+    def _mcc_required(cls, v: str) -> str:
+        cleaned = _clean_mcc(v)
+        if cleaned is None:
+            raise ValueError("Укажите MCC из 4 цифр")
+        return cleaned
+
+
+class BonusExcludedMccOut(AccountingBase):
+    """Исключённый из кэшбэка MCC-код."""
+
+    id: int
+    mcc: str
+
+
+class BonusTransactionOut(AccountingBase):
+    """Запись истории баллов: начисление или списание."""
+
+    id: int
+    bonus_account_id: int
+    transaction_id: Optional[int] = None
+    type: str  # accrual | redemption
+    points: int
+    rate: Optional[Decimal] = None
+    source: Optional[str] = None  # manual | import | bank_api | discount | reverse_cashback
+    date: date
+    created_at: Optional[datetime] = None
+
+
+class BonusSpendIn(AccountingBase):
+    """Оплата покупки баллами: деньги + баллы (скидка)."""
+
+    account_id: int
+    category_id: int
+    money: Decimal = Field(ge=0)  # сумма деньгами (может быть 0)
+    points: int = Field(gt=0)  # сколько баллов списать
+    occurred_at: Optional[datetime] = None
+    comment: Optional[str] = Field(default=None, max_length=500)
+    mcc: Optional[str] = None
+
+    @field_validator("mcc")
+    @classmethod
+    def _mcc_clean(cls, v: Optional[str]) -> Optional[str]:
+        return _clean_mcc(v)
+
+
+class BonusSpendOut(AccountingBase):
+    """Результат оплаты баллами: расход + запись списания + новые балансы."""
+
+    transaction: TransactionOut
+    bonus_transaction: BonusTransactionOut
+    rub: Decimal  # скидка в рублях, которую дали баллы
+    points_balance: int
+
+
+class ReverseCashbackIn(AccountingBase):
+    """Реверсивный кэшбэк: вывод кэшбэка деньгами за покупку (<= 30 дней)."""
+
+    transaction_id: int  # покупка (expense на счёте с бонусной программой)
+    occurred_at: Optional[datetime] = None  # дата зачисления (по умолчанию — сейчас)
+    comment: Optional[str] = Field(default=None, max_length=500)
+
+
+class ReverseCashbackOut(AccountingBase):
+    """Результат вывода кэшбэка: доход + запись списания + новые балансы."""
+
+    transaction: TransactionOut  # income с source='bonus_redemption'
+    bonus_transaction: BonusTransactionOut
+    points: int
+    rub: Decimal
+    points_balance: int
+
+
+class BonusDetailOut(AccountingBase):
+    """Детали бонусной программы счёта: баланс, лимиты, категории, история."""
+
+    account_id: int
+    program: str
+    points_balance: int
+    point_value: Decimal
+    monthly_limit: int
+    level: Optional[str] = None
+    month: int
+    year: int
+    accrued_this_month: int = 0
+    limit_left: int = 0
+    redeemed_rub_this_month: Decimal = Field(default=Decimal("0.00"))
+    reverse_limit_left: Decimal = Field(default=Decimal("10000.00"))
+    categories: list[BonusCategoryOut] = Field(default_factory=list)
+    history: list[BonusTransactionOut] = Field(default_factory=list)

@@ -15,7 +15,9 @@ export type TransactionSource =
   | "split_payment"
   | "credit_disbursement"
   | "credit_payment"
-  | "credit_interest";
+  | "credit_interest"
+  | "bonus_spend"
+  | "bonus_redemption";
 export type SplitFrequency = "monthly" | "biweekly";
 export type SplitStrategy = "recalc" | "credit_next";
 /** Тип платежей по кредиту: аннуитет (равные платежи) | дифференцированный. */
@@ -80,6 +82,11 @@ export interface Account {
   transferLimitRemaining: string | null;
   /** Потрачено / лимит * 100. */
   transferLimitProgress: number | null;
+  // --- бонусы / кэшбэк (Яндекс Пэй, Тинькофф) ---
+  /** Привязанная бонусная программа (null — программа не подключена). */
+  bonusProgram: BonusProgram | null;
+  /** Баланс баллов бонусной программы. */
+  bonusPoints: number | null;
   // --- кредит (условия, только type="credit") ---
   /** Срок кредита, месяцев. */
   termMonths: number | null;
@@ -178,6 +185,8 @@ export interface Transaction {
   source: TransactionSource;
   /** Пометка «%» / «Сплит»; операции сплита нельзя править и удалять вручную. */
   isSystem: boolean;
+  /** MCC-код операции (4 цифры) — основа выбора категории кэшбэка. */
+  mcc: string | null;
   createdAt: string | null;
   updatedAt: string | null;
 }
@@ -189,6 +198,8 @@ export interface TransactionPayload {
   amount?: string;
   occurredAt?: string;
   comment?: string | null;
+  /** MCC-код (4 цифры); пустая строка очищает. */
+  mcc?: string | null;
 }
 
 export interface TransferPayload {
@@ -742,4 +753,263 @@ export function prepayCredit(
 
 export function getCreditUpcoming(accountId?: number, limit = 10): Promise<CreditUpcoming> {
   return apiFetch<CreditUpcoming>(`/accounting/credit/upcoming${buildQuery({ accountId, limit })}`);
+}
+
+// ---------- Бонусы / кэшбэк (Яндекс Пэй, Тинькофф) ----------
+
+/** Бонусная программа карты. */
+export type BonusProgram = "yandex_pay" | "tinkoff";
+/** Тип записи истории баллов: начисление или списание. */
+export type BonusTransactionType = "accrual" | "redemption";
+
+/** Бонусный счёт: параметры программы и срез текущего месяца. */
+export interface BonusAccount {
+  id: number;
+  accountId: number;
+  program: BonusProgram;
+  pointsBalance: number;
+  /** Стоимость балла, ₽ ("1.000"). */
+  pointValue: string;
+  /** Лимит начисления баллов в месяц. */
+  monthlyLimit: number;
+  level: string | null;
+  accruedThisMonth: number;
+  limitLeft: number;
+  /** Выведено реверсивного кэшбэка за месяц, ₽. */
+  redeemedRubThisMonth: string;
+  reverseLimitLeft: string;
+}
+
+export interface BonusAccountPayload {
+  accountId: number;
+  program?: BonusProgram;
+  pointValue?: string;
+  monthlyLimit?: number;
+  level?: string | null;
+}
+
+export interface BonusAccountUpdatePayload {
+  program?: BonusProgram;
+  pointValue?: string;
+  monthlyLimit?: number;
+  level?: string | null;
+}
+
+/** Категория кэшбэка месяца со ставкой, % от суммы покупки. */
+export interface BonusCategory {
+  id: number;
+  categoryId: number;
+  categoryName: string | null;
+  categoryIcon: string | null;
+  categoryColor: string | null;
+  rate: string;
+  month: number;
+  year: number;
+}
+
+export interface BonusCategoryInput {
+  categoryId: number;
+  rate: string;
+}
+
+export interface BonusCategoriesPayload {
+  month: number;
+  year: number;
+  categories: BonusCategoryInput[];
+}
+
+/** Связка «MCC → категория» (гибридное определение категории кэшбэка). */
+export interface CategoryMcc {
+  id: number;
+  categoryId: number;
+  mcc: string;
+}
+
+export interface CategoryMccPayload {
+  categoryId: number;
+  mcc: string;
+}
+
+/** MCC-код, исключённый из начисления кэшбэка. */
+export interface BonusExcludedMcc {
+  id: number;
+  mcc: string;
+}
+
+/** Запись истории баллов: начисление или списание. */
+export interface BonusTransaction {
+  id: number;
+  bonusAccountId: number;
+  transactionId: number | null;
+  type: BonusTransactionType;
+  /** Количество баллов (всегда положительное; знак задаёт type). */
+  points: number;
+  rate: string | null;
+  /** manual | import | bank_api | discount | reverse_cashback. */
+  source: string | null;
+  date: string;
+  createdAt: string | null;
+}
+
+/** Оплата покупки баллами: деньги + баллы (скидка). */
+export interface BonusSpendPayload {
+  accountId: number;
+  categoryId: number;
+  /** Сумма деньгами, ₽ (может быть 0 — вся покупка баллами). */
+  money: string;
+  /** Сколько баллов списать. */
+  points: number;
+  occurredAt?: string | null;
+  comment?: string | null;
+  mcc?: string | null;
+}
+
+export interface BonusSpendResult {
+  transaction: Transaction;
+  bonusTransaction: BonusTransaction;
+  /** Скидка в рублях, которую дали баллы. */
+  rub: string;
+  pointsBalance: number;
+}
+
+/** Реверсивный кэшбэк: вывод начисленного за покупку кэшбэка деньгами. */
+export interface ReverseCashbackPayload {
+  /** Покупка (расход на счёте с бонусной программой, не старше 30 дней). */
+  transactionId: number;
+  occurredAt?: string | null;
+  comment?: string | null;
+}
+
+export interface ReverseCashbackResult {
+  /** Доход с source="bonus_redemption". */
+  transaction: Transaction;
+  bonusTransaction: BonusTransaction;
+  points: number;
+  rub: string;
+  pointsBalance: number;
+}
+
+/** Детали бонусной программы счёта: баланс, лимиты месяца, категории, история. */
+export interface BonusDetail {
+  accountId: number;
+  program: BonusProgram;
+  pointsBalance: number;
+  pointValue: string;
+  monthlyLimit: number;
+  level: string | null;
+  month: number;
+  year: number;
+  accruedThisMonth: number;
+  limitLeft: number;
+  redeemedRubThisMonth: string;
+  reverseLimitLeft: string;
+  categories: BonusCategory[];
+  history: BonusTransaction[];
+}
+
+/** Привязка бонусной программы к счёту-карте. */
+export function createBonusAccount(payload: BonusAccountPayload): Promise<BonusAccount> {
+  return apiFetch<BonusAccount>("/accounting/bonus/accounts", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Изменение параметров бонусной программы счёта. */
+export function updateBonusAccount(
+  accountId: number,
+  payload: BonusAccountUpdatePayload,
+): Promise<BonusAccount> {
+  return apiFetch<BonusAccount>(`/accounting/bonus/accounts/${accountId}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Отвязка бонусной программы (запрещена, если уже были списания/вывод кэшбэка). */
+export function deleteBonusAccount(accountId: number): Promise<void> {
+  return apiFetch<void>(`/accounting/bonus/accounts/${accountId}`, { method: "DELETE" });
+}
+
+/** Детали программы счёта: баланс, лимиты месяца, категории, история баллов. */
+export function getBonusDetail(accountId: number): Promise<BonusDetail> {
+  return apiFetch<BonusDetail>(`/accounting/bonus/accounts/${accountId}`);
+}
+
+/** Категории кэшбэка счёта на месяц (по умолчанию — текущий). */
+export function getBonusCategories(
+  accountId: number,
+  month?: number,
+  year?: number,
+): Promise<BonusCategory[]> {
+  return apiFetch<BonusCategory[]>(
+    `/accounting/bonus/accounts/${accountId}/categories${buildQuery({ month, year })}`,
+  );
+}
+
+/** Задаёт категории кэшбэка на месяц (полностью заменяет прежние). */
+export function setBonusCategories(
+  accountId: number,
+  payload: BonusCategoriesPayload,
+): Promise<BonusCategory[]> {
+  return apiFetch<BonusCategory[]>(`/accounting/bonus/accounts/${accountId}/categories`, {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Оплата покупки баллами: деньги + баллы (скидка). */
+export function spendBonus(accountId: number, payload: BonusSpendPayload): Promise<BonusSpendResult> {
+  return apiFetch<BonusSpendResult>(`/accounting/bonus/accounts/${accountId}/spend`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Реверсивный кэшбэк: вывод начисленного за покупку кэшбэка деньгами. */
+export function reverseCashback(payload: ReverseCashbackPayload): Promise<ReverseCashbackResult> {
+  return apiFetch<ReverseCashbackResult>("/accounting/bonus/reverse-cashback", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Связки «MCC → категория» пользователя. */
+export function getCategoryMcc(): Promise<CategoryMcc[]> {
+  return apiFetch<CategoryMcc[]>("/accounting/bonus/category-mcc");
+}
+
+/** Привязка MCC к категории (для MCC с маппингом — смена категории). */
+export function setCategoryMcc(payload: CategoryMccPayload): Promise<CategoryMcc> {
+  return apiFetch<CategoryMcc>("/accounting/bonus/category-mcc", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Удаление связки MCC → категория. */
+export function deleteCategoryMcc(mcc: string): Promise<void> {
+  return apiFetch<void>(`/accounting/bonus/category-mcc/${encodeURIComponent(mcc)}`, {
+    method: "DELETE",
+  });
+}
+
+/** MCC-коды, исключённые из начисления кэшбэка. */
+export function getExcludedMcc(): Promise<BonusExcludedMcc[]> {
+  return apiFetch<BonusExcludedMcc[]>("/accounting/bonus/excluded-mcc");
+}
+
+/** Добавление MCC в список исключений из кэшбэка. */
+export function addExcludedMcc(mcc: string): Promise<BonusExcludedMcc> {
+  return apiFetch<BonusExcludedMcc>("/accounting/bonus/excluded-mcc", {
+    method: "POST",
+    body: JSON.stringify({ mcc }),
+  });
+}
+
+/** Удаление MCC из списка исключений. */
+export function deleteExcludedMcc(mcc: string): Promise<void> {
+  return apiFetch<void>(`/accounting/bonus/excluded-mcc/${encodeURIComponent(mcc)}`, {
+    method: "DELETE",
+  });
 }

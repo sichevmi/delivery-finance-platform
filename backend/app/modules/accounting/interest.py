@@ -82,7 +82,8 @@ def balance_at(db: Session, account: Account, moment: datetime) -> Decimal:
 
     Выдача кредита (``source='credit_disbursement'``) не учитывается: деньги
     ушли в банк как первый взнос, это не деньги пользователя — в базу
-    начисления процентов они попадать не должны.
+    начисления процентов они попадать не должны. Реверсивный кэшбэк
+    (``source='bonus_redemption'``) — настоящие деньги на счёте: учитывается.
     """
     rows = (
         db.query(Transaction.kind, func.coalesce(func.sum(Transaction.amount), 0))
@@ -90,7 +91,7 @@ def balance_at(db: Session, account: Account, moment: datetime) -> Decimal:
             Transaction.user_id == account.user_id,
             Transaction.account_id == account.id,
             Transaction.occurred_at < moment,
-            services._without_loan_disbursement(),
+            services._without_non_balance_sources(),
         )
         .group_by(Transaction.kind)
         .all()

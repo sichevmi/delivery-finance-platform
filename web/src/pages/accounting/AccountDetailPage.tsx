@@ -44,6 +44,7 @@ import {
 } from "../../components/SplitFields";
 import type { SplitFormValues } from "../../components/SplitFields";
 import { CreditCardPanel } from "../../components/CreditCardPanel";
+import { BonusPanel } from "../../components/BonusPanel";
 import {
   CreditCardFields,
   EMPTY_CREDIT_CARD_VALUES,
@@ -104,20 +105,33 @@ const CREDIT_DELETE_LOCKED =
 /** Перевод нельзя править со страницы счёта. */
 const TRANSFER_EDIT_LOCKED = "Переводы редактируются в разделе «Операции»";
 
-/** Операция создана сплитом или кредитом — правится только в своём разделе. */
+/** Операции бонусной программы правятся и удаляются только через раздел «Кэшбэк». */
+const BONUS_EDIT_LOCKED =
+  "Операция бонусной программы — правка изменит баланс баллов. Списание баллов и вывод кэшбэка делаются в блоке «Кэшбэк».";
+const BONUS_DELETE_LOCKED =
+  "Операция бонусной программы — удаление изменит баланс баллов. Списание баллов и вывод кэшбэка делаются в блоке «Кэшбэк».";
+
+/** Операция создана сплитом, кредитом или бонусной программой — правится в своём разделе. */
 function isLockedTransaction(transaction: Transaction): boolean {
   return (
     transaction.source === "split_purchase" ||
     transaction.source === "split_payment" ||
     transaction.source === "credit_disbursement" ||
     transaction.source === "credit_payment" ||
-    transaction.source === "credit_interest"
+    transaction.source === "credit_interest" ||
+    transaction.source === "bonus_spend" ||
+    transaction.source === "bonus_redemption"
   );
 }
 
 /** Операция создана кредитом (выдача, основной долг, проценты). */
 function isCreditSource(transaction: Transaction): boolean {
   return transaction.source.startsWith("credit_");
+}
+
+/** Операция бонусной программы (оплата баллами или вывод кэшбэка). */
+function isBonusSource(transaction: Transaction): boolean {
+  return transaction.source === "bonus_spend" || transaction.source === "bonus_redemption";
 }
 
 /** «2026-12-25T14:30:00» → «25 декабря, 14:30». */
@@ -203,6 +217,7 @@ export default function AccountDetailPage() {
   const [txAmount, setTxAmount] = useState("");
   const [txOccurredAt, setTxOccurredAt] = useState("");
   const [txComment, setTxComment] = useState("");
+  const [txMcc, setTxMcc] = useState("");
   const [txError, setTxError] = useState<string | null>(null);
   const [txSaving, setTxSaving] = useState(false);
 
@@ -405,6 +420,7 @@ export default function AccountDetailPage() {
     // «2026-12-25T14:30:00» → «2026-12-25T14:30» (datetime-local)
     setTxOccurredAt(transaction.occurredAt.slice(0, 16));
     setTxComment(transaction.comment ?? "");
+    setTxMcc(transaction.mcc ?? "");
     setTxError(null);
     setTxDialogOpen(true);
   };
@@ -422,6 +438,11 @@ export default function AccountDetailPage() {
       setTxError("Сумма должна быть больше нуля");
       return;
     }
+    const mcc = txMcc.trim();
+    if (mcc !== "" && !/^\d{4}$/.test(mcc)) {
+      setTxError("MCC — ровно 4 цифры (или оставьте поле пустым)");
+      return;
+    }
     setTxSaving(true);
     setTxError(null);
     try {
@@ -430,6 +451,7 @@ export default function AccountDetailPage() {
         amount: txAmount,
         occurredAt: txOccurredAt.length === 16 ? `${txOccurredAt}:00` : txOccurredAt,
         comment: txComment.trim() ? txComment.trim() : null,
+        mcc: mcc === "" ? null : mcc,
       });
       toast.success("Операция обновлена");
       setTxDialogOpen(false);
@@ -728,6 +750,15 @@ export default function AccountDetailPage() {
 
           {isCreditCard && <CreditCardPanel account={account} onChanged={load} />}
 
+          {(account.type === "card" || isCreditCard) && (
+            <BonusPanel
+              account={account}
+              categories={expenseCategories}
+              transactions={data?.items ?? []}
+              onChanged={load}
+            />
+          )}
+
           {isCredit && (
             <CreditPanel account={account} sourceAccounts={creditPaymentCandidates} onChanged={load} />
           )}
@@ -900,6 +931,7 @@ export default function AccountDetailPage() {
                       const isIncome = transaction.kind === "income";
                       const locked = isLockedTransaction(transaction);
                       const creditLocked = isCreditSource(transaction);
+                      const bonusLocked = isBonusSource(transaction);
                       // Перевод: списание с этого счёта → «в», иначе «из» счёта-источника.
                       const transferOut = isTransfer && transaction.accountId === account.id;
                       const otherAccount = isTransfer
@@ -912,7 +944,9 @@ export default function AccountDetailPage() {
                       const editLockedHint = locked
                         ? creditLocked
                           ? CREDIT_EDIT_LOCKED
-                          : SPLIT_EDIT_LOCKED
+                          : bonusLocked
+                            ? BONUS_EDIT_LOCKED
+                            : SPLIT_EDIT_LOCKED
                         : isTransfer
                           ? TRANSFER_EDIT_LOCKED
                           : null;
@@ -951,16 +985,19 @@ export default function AccountDetailPage() {
                                   title={
                                     creditLocked
                                       ? "Операция создана кредитом — правьте её в разделе «Кредит»"
-                                      : "Операция создана сплитом — правьте её в блоке сплита"
+                                      : bonusLocked
+                                        ? "Операция бонусной программы — правьте её в блоке «Кэшбэк»"
+                                        : "Операция создана сплитом — правьте её в блоке сплита"
                                   }
                                 >
-                                  {creditLocked ? "Кредит" : "Сплит"}
+                                  {creditLocked ? "Кредит" : bonusLocked ? "Кэшбэк" : "Сплит"}
                                 </Badge>
                               )}
                             </div>
                             <div className="truncate text-xs text-muted-foreground">
                               {formatOccurredAt(transaction.occurredAt)}
                               {transaction.comment ? ` · ${transaction.comment}` : ""}
+                              {transaction.mcc ? ` · MCC ${transaction.mcc}` : ""}
                             </div>
                           </div>
                           <div
@@ -995,7 +1032,9 @@ export default function AccountDetailPage() {
                               locked
                                 ? creditLocked
                                   ? CREDIT_DELETE_LOCKED
-                                  : SPLIT_DELETE_LOCKED
+                                  : bonusLocked
+                                    ? BONUS_DELETE_LOCKED
+                                    : SPLIT_DELETE_LOCKED
                                 : null
                             }
                             actionTitle="Удалить операцию"
@@ -1237,6 +1276,21 @@ export default function AccountDetailPage() {
                 value={txComment}
                 onChange={(e) => setTxComment(e.target.value)}
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="acc-tx-mcc">MCC</Label>
+              <Input
+                id="acc-tx-mcc"
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="Необязательно · 4 цифры"
+                value={txMcc}
+                onChange={(e) => setTxMcc(e.target.value)}
+              />
+              <p className="m-0 text-xs text-muted-foreground">
+                Код категории покупки из выписки банка — по нему определяется категория кэшбэка.
+              </p>
             </div>
 
             {txError && (

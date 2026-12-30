@@ -68,20 +68,27 @@ interface Filters {
   q: string;
 }
 
-/** Операции сплита и кредита правятся только в своих разделах на странице счёта. */
+/** Операции сплита, кредита и бонусов правятся только в своих разделах на странице счёта. */
 function isLockedTransaction(transaction: Transaction): boolean {
   return (
     transaction.source === "split_purchase" ||
     transaction.source === "split_payment" ||
     transaction.source === "credit_disbursement" ||
     transaction.source === "credit_payment" ||
-    transaction.source === "credit_interest"
+    transaction.source === "credit_interest" ||
+    transaction.source === "bonus_spend" ||
+    transaction.source === "bonus_redemption"
   );
 }
 
 /** Операция создана кредитом (выдача, основной долг, проценты). */
 function isCreditSource(transaction: Transaction): boolean {
   return transaction.source.startsWith("credit_");
+}
+
+/** Операция бонусной программы (оплата баллами или вывод кэшбэка). */
+function isBonusSource(transaction: Transaction): boolean {
+  return transaction.source === "bonus_spend" || transaction.source === "bonus_redemption";
 }
 
 /** Причины блокировки сплит-операций — показываем в тосте по клику на иконку. */
@@ -95,6 +102,12 @@ const CREDIT_EDIT_LOCKED =
   "Операция создана кредитом — правка изменит график платежей. Платежи по кредиту проводятся в разделе «Кредит» на странице счёта (оплата / досрочное погашение).";
 const CREDIT_DELETE_LOCKED =
   "Операция создана кредитом — удаление изменит график платежей. Платежи по кредиту проводятся в разделе «Кредит» на странице счёта.";
+
+/** Причины блокировки операций бонусной программы. */
+const BONUS_EDIT_LOCKED =
+  "Операция бонусной программы — правка изменит баланс баллов. Списание баллов и вывод кэшбэка делаются в блоке «Кэшбэк» на странице карты.";
+const BONUS_DELETE_LOCKED =
+  "Операция бонусной программы — удаление изменит баланс баллов. Списание баллов и вывод кэшбэка делаются в блоке «Кэшбэк» на странице карты.";
 
 const EMPTY_FILTERS: Filters = {
   dateFrom: "",
@@ -185,6 +198,7 @@ export default function TransactionsPage() {
   const [formAmount, setFormAmount] = useState("");
   const [formOccurredAt, setFormOccurredAt] = useState(() => nowLocalInput());
   const [formComment, setFormComment] = useState("");
+  const [formMcc, setFormMcc] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -327,6 +341,7 @@ export default function TransactionsPage() {
     setFormKind("expense");
     setFormAmount("");
     setFormComment("");
+    setFormMcc("");
     setFormOccurredAt(nowLocalInput());
     setFormOpen(true);
   };
@@ -342,6 +357,7 @@ export default function TransactionsPage() {
     // «2026-01-25T00:00:00» → «2026-01-25T00:00» (формат datetime-local)
     setFormOccurredAt(transaction.occurredAt.slice(0, 16));
     setFormComment(transaction.comment ?? "");
+    setFormMcc(transaction.mcc ?? "");
     setFormOpen(true);
   };
 
@@ -361,6 +377,11 @@ export default function TransactionsPage() {
       setFormError("Сумма должна быть больше нуля");
       return;
     }
+    const mcc = formKind === "transfer" ? "" : formMcc.trim();
+    if (mcc !== "" && !/^\d{4}$/.test(mcc)) {
+      setFormError("MCC — ровно 4 цифры (или оставьте поле пустым)");
+      return;
+    }
     setSaving(true);
     try {
       const occurredAt = formOccurredAt.length === 16 ? `${formOccurredAt}:00` : formOccurredAt;
@@ -370,6 +391,7 @@ export default function TransactionsPage() {
         amount: amount.toFixed(2),
         occurredAt,
         comment: formComment.trim() || null,
+        mcc: mcc === "" ? null : mcc,
       };
       if (editingId !== null) {
         await api.updateTransaction(editingId, payload);
@@ -378,6 +400,7 @@ export default function TransactionsPage() {
         await api.createTransaction(payload);
         setFormAmount("");
         setFormComment("");
+        setFormMcc("");
         setFormOccurredAt(nowLocalInput());
         toast.success("Операция добавлена");
       }
@@ -637,6 +660,7 @@ export default function TransactionsPage() {
                     const isIncome = transaction.kind === "income";
                     const locked = isLockedTransaction(transaction);
                     const creditLocked = isCreditSource(transaction);
+                    const bonusLocked = isBonusSource(transaction);
                     const transferTo =
                       transaction.toAccountId !== null
                         ? accountMap.get(transaction.toAccountId)
@@ -676,16 +700,23 @@ export default function TransactionsPage() {
                                     title={
                                       creditLocked
                                         ? "Операция создана кредитом — правьте её на странице счёта-кредита"
-                                        : "Операция создана сплитом — правьте её на странице сплит-счёта"
+                                        : bonusLocked
+                                          ? "Операция бонусной программы — правьте её в блоке «Кэшбэк»"
+                                          : "Операция создана сплитом — правьте её на странице сплит-счёта"
                                     }
                                   >
-                                    {creditLocked ? "Кредит" : "Сплит"}
+                                    {creditLocked ? "Кредит" : bonusLocked ? "Кэшбэк" : "Сплит"}
                                   </Badge>
                                 )}
                               </div>
                               {transaction.comment && (
                                 <div className="text-xs text-muted-foreground">
                                   {transaction.comment}
+                                </div>
+                              )}
+                              {transaction.mcc && (
+                                <div className="text-xs text-muted-foreground">
+                                  MCC {transaction.mcc}
                                 </div>
                               )}
                             </div>
@@ -724,7 +755,9 @@ export default function TransactionsPage() {
                                 locked
                                   ? creditLocked
                                     ? CREDIT_EDIT_LOCKED
-                                    : SPLIT_EDIT_LOCKED
+                                    : bonusLocked
+                                      ? BONUS_EDIT_LOCKED
+                                      : SPLIT_EDIT_LOCKED
                                   : null
                               }
                               actionTitle="Редактировать операцию"
@@ -741,7 +774,9 @@ export default function TransactionsPage() {
                                 locked
                                   ? creditLocked
                                     ? CREDIT_DELETE_LOCKED
-                                    : SPLIT_DELETE_LOCKED
+                                    : bonusLocked
+                                      ? BONUS_DELETE_LOCKED
+                                      : SPLIT_DELETE_LOCKED
                                   : null
                               }
                               actionTitle="Удалить операцию"
@@ -952,6 +987,24 @@ export default function TransactionsPage() {
                 onChange={(e) => setFormComment(e.target.value)}
               />
             </div>
+
+            {formKind !== "transfer" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="tx-mcc">MCC</Label>
+                <Input
+                  id="tx-mcc"
+                  inputMode="numeric"
+                  maxLength={4}
+                  placeholder="Необязательно · 4 цифры"
+                  value={formMcc}
+                  onChange={(e) => setFormMcc(e.target.value)}
+                />
+                <p className="m-0 text-xs text-muted-foreground">
+                  Код категории покупки из выписки банка — по нему определяется категория
+                  кэшбэка.
+                </p>
+              </div>
+            )}
 
             {formError && (
               <p role="alert" className="m-0 text-sm text-destructive">

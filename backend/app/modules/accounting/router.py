@@ -9,7 +9,7 @@ from datetime import date
 from typing import Optional
 
 from app.core.database import get_db
-from app.modules.accounting import credit, schemas, services, split
+from app.modules.accounting import cashback, credit, schemas, services, split
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.models import User
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -421,3 +421,167 @@ def prepay_credit(
         paid_date=data.paid_date,
         comment=data.comment,
     )
+
+
+# ============================================================
+# БОНУСЫ / КЭШБЭК (Яндекс Пэй, Тинькофф)
+# ============================================================
+
+
+@router.post("/bonus/accounts", response_model=schemas.BonusAccountOut, status_code=201)
+def create_bonus_account(
+    data: schemas.BonusAccountCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Привязка бонусной программы к счёту-карте."""
+    return cashback.create_bonus_account(db, current_user.id, data)
+
+
+@router.patch("/bonus/accounts/{account_id}", response_model=schemas.BonusAccountOut)
+def update_bonus_account(
+    account_id: int,
+    data: schemas.BonusAccountUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Изменение параметров бонусной программы счёта."""
+    return cashback.update_bonus_account(db, current_user.id, account_id, data)
+
+
+@router.delete("/bonus/accounts/{account_id}", status_code=204)
+def delete_bonus_account(
+    account_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Отвязка бонусной программы от счёта (история баллов удаляется)."""
+    cashback.delete_bonus_account(db, current_user.id, account_id)
+
+
+@router.get("/bonus/accounts/{account_id}", response_model=schemas.BonusDetailOut)
+def get_bonus_detail(
+    account_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Детали бонусной программы: баланс, лимиты месяца, категории, история."""
+    return cashback.bonus_detail(db, current_user.id, account_id)
+
+
+@router.get(
+    "/bonus/accounts/{account_id}/categories",
+    response_model=list[schemas.BonusCategoryOut],
+)
+def get_bonus_categories(
+    account_id: int,
+    month: Optional[int] = Query(default=None, ge=1, le=12),
+    year: Optional[int] = Query(default=None, ge=2000, le=2100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Категории кэшбэка счёта на месяц (по умолчанию — текущий)."""
+    return cashback.list_bonus_categories(db, current_user.id, account_id, month=month, year=year)
+
+
+@router.put(
+    "/bonus/accounts/{account_id}/categories",
+    response_model=list[schemas.BonusCategoryOut],
+)
+def set_bonus_categories(
+    account_id: int,
+    data: schemas.BonusCategoriesSetIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Задать категории кэшбэка на календарный месяц (заменяет прежние)."""
+    return cashback.set_bonus_categories(db, current_user.id, account_id, data)
+
+
+@router.post(
+    "/bonus/accounts/{account_id}/spend",
+    response_model=schemas.BonusSpendOut,
+    status_code=201,
+)
+def spend_bonus(
+    account_id: int,
+    data: schemas.BonusSpendIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Оплата покупки баллами: деньги + баллы (скидка), кэшбэк не начисляется."""
+    if data.account_id != account_id:
+        raise HTTPException(status_code=400, detail="Счёт не совпадает с путём запроса")
+    return cashback.spend_bonus(db, current_user.id, data)
+
+
+@router.post(
+    "/bonus/reverse-cashback",
+    response_model=schemas.ReverseCashbackOut,
+    status_code=201,
+)
+def reverse_cashback(
+    data: schemas.ReverseCashbackIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Реверсивный кэшбэк: вывод начисленного за покупку кэшбэка деньгами."""
+    return cashback.reverse_cashback(db, current_user.id, data)
+
+
+@router.get("/bonus/category-mcc", response_model=list[schemas.CategoryMccOut])
+def get_category_mcc(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Связки «MCC → категория» пользователя."""
+    return cashback.list_category_mcc(db, current_user.id)
+
+
+@router.post("/bonus/category-mcc", response_model=schemas.CategoryMccOut, status_code=201)
+def set_category_mcc(
+    data: schemas.CategoryMccIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Привязка MCC к категории (для MCC с маппингом — смена категории)."""
+    return cashback.set_category_mcc(db, current_user.id, data)
+
+
+@router.delete("/bonus/category-mcc/{mcc}", status_code=204)
+def delete_category_mcc(
+    mcc: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Удаление связки MCC → категория."""
+    cashback.delete_category_mcc(db, current_user.id, mcc)
+
+
+@router.get("/bonus/excluded-mcc", response_model=list[schemas.BonusExcludedMccOut])
+def get_excluded_mcc(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """MCC-коды, исключённые из начисления кэшбэка."""
+    return cashback.list_excluded_mcc(db, current_user.id)
+
+
+@router.post("/bonus/excluded-mcc", response_model=schemas.BonusExcludedMccOut, status_code=201)
+def add_excluded_mcc(
+    data: schemas.BonusExcludedMccIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Добавление MCC в список исключений из кэшбэка."""
+    return cashback.add_excluded_mcc(db, current_user.id, data)
+
+
+@router.delete("/bonus/excluded-mcc/{mcc}", status_code=204)
+def delete_excluded_mcc(
+    mcc: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Удаление MCC из списка исключений."""
+    cashback.delete_excluded_mcc(db, current_user.id, mcc)

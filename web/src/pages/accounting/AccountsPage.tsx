@@ -324,6 +324,23 @@ function CreditSummary({ account }: { account: Account }) {
   );
 }
 
+/** Строка «Кэшбэк» у карты с подключённой бонусной программой: программа и баланс баллов. */
+function BonusSummary({ account }: { account: Account }) {
+  if (!account.bonusProgram) return null;
+  const label = account.bonusProgram === "yandex_pay" ? "Яндекс Пэй" : "Тинькофф";
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+      <span>Кэшбэк · {label}</span>
+      <span>
+        <span className="font-medium tabular-nums text-foreground">
+          {account.bonusPoints ?? 0}
+        </span>{" "}
+        баллов
+      </span>
+    </div>
+  );
+}
+
 export default function AccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -565,6 +582,7 @@ export default function AccountsPage() {
                   <SplitSummary account={account} />
                   <CreditCardSummary account={account} />
                   <CreditSummary account={account} />
+                  <BonusSummary account={account} />
                 </div>
                 <div
                   className={cn(

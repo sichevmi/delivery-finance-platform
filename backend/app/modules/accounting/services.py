@@ -10,10 +10,13 @@ from decimal import Decimal
 from typing import Optional
 from uuid import uuid4
 
+from app.modules.accounting import cashback
 from app.modules.accounting import credit_card as cc
 from app.modules.accounting import schemas
 from app.modules.accounting.models import (
     Account,
+    BonusAccount,
+    BonusTransaction,
     Category,
     SplitPayment,
     SplitPurchase,
@@ -237,7 +240,8 @@ def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
 
     Выдача кредита (``source='credit_disbursement'``) баланс не меняет: деньги
     ушли в банк как первый взнос, это не деньги пользователя (в списке операций
-    она остаётся, но в суммы и остатки не входит).
+    она остаётся, но в суммы и остатки не входит). Реверсивный кэшбэк
+    (``source='bonus_redemption'``) — настоящие деньги на счёте: баланс растёт.
     """
     rows = (
         db.query(
@@ -245,7 +249,7 @@ def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
             Transaction.kind,
             func.coalesce(func.sum(Transaction.amount), 0),
         )
-        .filter(Transaction.user_id == user_id, _without_loan_disbursement())
+        .filter(Transaction.user_id == user_id, _without_non_balance_sources())
         .group_by(Transaction.account_id, Transaction.kind)
         .all()
     )
@@ -470,6 +474,7 @@ def _account_out(
     split_stats: Optional[dict] = None,
     credit_stats: Optional[dict] = None,
     loan_stats: Optional[dict] = None,
+    bonus_account: Optional[BonusAccount] = None,
 ) -> schemas.AccountOut:
     is_split = account.type == "split"
     is_credit = account.type == "credit_card"
@@ -564,6 +569,8 @@ def _account_out(
         payments_paid=payments_paid,
         payments_total=payments_total,
         progress=progress,
+        bonus_program=bonus_account.program if bonus_account is not None else None,
+        bonus_points=bonus_account.points_balance if bonus_account is not None else None,
         is_archived=account.is_archived,
         created_at=account.created_at,
         updated_at=account.updated_at,
@@ -722,6 +729,7 @@ def list_accounts(
     split_stats = _split_accounts_stats(db, user_id)
     credit_stats = _credit_card_stats(db, user_id)
     loan_stats = _credit_accounts_stats(db, user_id)
+    bonus_accounts = cashback.bonus_accounts_map(db, user_id)
     result = []
     for a in accounts:
         balance = _account_balance(a, deltas.get(a.id, ZERO))
@@ -732,6 +740,7 @@ def list_accounts(
                 split_stats.get(a.id),
                 credit_stats.get(a.id),
                 loan_stats.get(a.id),
+                bonus_accounts.get(a.id),
             )
         )
     return result
@@ -1021,6 +1030,7 @@ def update_account(
         _split_accounts_stats(db, user_id).get(account.id),
         _credit_card_stats(db, user_id).get(account.id),
         _credit_accounts_stats(db, user_id).get(account.id),
+        cashback.get_bonus_account(db, user_id, account.id),
     )
 
 
@@ -1127,7 +1137,12 @@ def get_credit_card_detail(
     deltas = _account_balances(db, user_id)
     balance = _account_balance(account, deltas.get(account.id, ZERO))
     return schemas.CreditCardDetailOut(
-        account=_account_out(account, balance, credit_stats=stats or None),
+        account=_account_out(
+            account,
+            balance,
+            credit_stats=stats or None,
+            bonus_account=cashback.get_bonus_account(db, user_id, account.id),
+        ),
         period_start=period_start,
         period_end=period_end,
         next_statement_date=cc.next_statement_date(day),
@@ -1307,10 +1322,12 @@ def _validate_transaction_refs(
 SPLIT_LOCKED_SOURCES = ("split_purchase", "split_payment")
 # Операции, созданные кредитом: правятся/удаляются только через раздел «Кредит».
 CREDIT_LOCKED_SOURCES = ("credit_disbursement", "credit_payment", "credit_interest")
+# Операции бонусов: списание баллов и реверсивный кэшбэк — только через раздел «Кэшбэк».
+BONUS_LOCKED_SOURCES = ("bonus_spend", "bonus_redemption")
 
 
 def _ensure_not_locked(transaction: Transaction) -> None:
-    """Запрещает ручную правку/удаление операций, созданных сплитом и кредитом."""
+    """Запрещает ручную правку/удаление операций сплита, кредита и бонусов."""
     if transaction.source in SPLIT_LOCKED_SOURCES:
         raise HTTPException(
             status_code=400,
@@ -1321,10 +1338,35 @@ def _ensure_not_locked(transaction: Transaction) -> None:
             status_code=400,
             detail="Операция создана кредитом — измените её через раздел «Кредит»",
         )
+    if transaction.source in BONUS_LOCKED_SOURCES:
+        raise HTTPException(
+            status_code=400,
+            detail="Операция создана бонусной программой — измените её через раздел «Кэшбэк»",
+        )
+
+
+def _ensure_not_reversed(db: Session, user_id: int, transaction: Transaction, action: str) -> None:
+    """Запрещает изменить/удалить покупку, по которой уже выведен реверсивный кэшбэк."""
+    has_redemption = (
+        db.query(BonusTransaction.id)
+        .filter(
+            BonusTransaction.user_id == user_id,
+            BonusTransaction.transaction_id == transaction.id,
+            BonusTransaction.type == cashback.REDEMPTION,
+            BonusTransaction.source == cashback.REVERSE_SOURCE,
+        )
+        .first()
+        is not None
+    )
+    if has_redemption:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Нельзя {action} покупку: по ней уже выведен реверсивный кэшбэк",
+        )
 
 
 def _ensure_not_split_locked(transaction: Transaction) -> None:
-    """Прежнее имя проверки блокировок операций (сплит + кредит)."""
+    """Прежнее имя проверки блокировок операций (сплит + кредит + бонусы)."""
     _ensure_not_locked(transaction)
 
 
@@ -1359,14 +1401,32 @@ def _validate_transfer_refs(
 
 # Выдача кредита — не доход пользователя: операции с этим ``source`` исключаем из отчётов.
 LOAN_DISBURSEMENT_SOURCE = "credit_disbursement"
+# Реверсивный кэшбэк — возврат части расходов: в отчётах доходом не считается,
+# но это реальные деньги на счёте, поэтому баланс счёта он увеличивает.
+BONUS_REDEMPTION_SOURCE = "bonus_redemption"
+
+# Источники, не являющиеся доходом/расходом пользователя в суммах и отчётах.
+NON_INCOME_SOURCES = (LOAN_DISBURSEMENT_SOURCE, BONUS_REDEMPTION_SOURCE)
+# Источники, не меняющие реальный баланс счёта (выдача кредита ушла в банк).
+NON_BALANCE_SOURCES = (LOAN_DISBURSEMENT_SOURCE,)
 
 
-def _without_loan_disbursement():
-    """Условие «операция не является выдачей кредита» (NULL-safe по ``source``)."""
+def _without_sources(sources: tuple[str, ...]):
+    """Условие «``source`` не входит в перечень» (NULL-safe по ``source``)."""
     return or_(
         Transaction.source.is_(None),
-        Transaction.source != LOAN_DISBURSEMENT_SOURCE,
+        Transaction.source.notin_(sources),
     )
+
+
+def _without_non_income_sources():
+    """Условие «операция учитывается в суммах и отчётах как доход/расход»."""
+    return _without_sources(NON_INCOME_SOURCES)
+
+
+def _without_non_balance_sources():
+    """Условие «операция меняет реальный баланс счёта»."""
+    return _without_sources(NON_BALANCE_SOURCES)
 
 
 def _transactions_filters(
@@ -1421,11 +1481,11 @@ def list_transactions(
 
     total = db.query(func.count(Transaction.id)).filter(*conditions).scalar() or 0
 
-    # Выдача кредита — не доход: в суммы (sum_income и т.д.) она не попадает,
-    # но сама операция остаётся в списке ниже.
+    # Выдача кредита и реверсивный кэшбэк — не доход: в суммы (sum_income и т.д.)
+    # они не попадают, но сами операции остаются в списке ниже.
     sums = (
         db.query(Transaction.kind, func.coalesce(func.sum(Transaction.amount), 0))
-        .filter(*conditions, _without_loan_disbursement())
+        .filter(*conditions, _without_non_income_sources())
         .group_by(Transaction.kind)
         .all()
     )
@@ -1460,6 +1520,10 @@ def list_transactions(
     )
 
 
+# Поля операции, изменение которых влияет на начисление кэшбэка.
+_BONUS_ACCRUAL_FIELDS = ("amount", "category_id", "account_id", "mcc", "occurred_at")
+
+
 def create_transaction(
     db: Session, user_id: int, data: schemas.TransactionCreate
 ) -> schemas.TransactionOut:
@@ -1474,8 +1538,12 @@ def create_transaction(
         comment=data.comment,
         source="manual",
         is_system=False,
+        mcc=data.mcc,
     )
     db.add(transaction)
+    db.flush()
+    # Кэшбэк: если к счёту привязана бонусная программа — начисляем баллы
+    cashback.accrue_for_transaction(db, user_id, transaction)
     db.commit()
     db.refresh(transaction)
     return schemas.TransactionOut.model_validate(transaction)
@@ -1517,6 +1585,7 @@ def update_transaction(
 ) -> schemas.TransactionOut:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
     _ensure_not_locked(transaction)
+    _ensure_not_reversed(db, user_id, transaction, "изменить")
     payload = data.model_dump(exclude_unset=True)
 
     if transaction.kind == "transfer":
@@ -1560,6 +1629,12 @@ def update_transaction(
         transaction.occurred_at = _normalize_dt(payload["occurred_at"])
     if "comment" in payload:
         transaction.comment = payload["comment"]
+    if "mcc" in payload:
+        transaction.mcc = payload["mcc"]
+
+    # Изменились поля, влияющие на кэшбэк — пересчитываем начисление баллов
+    if any(field in payload for field in _BONUS_ACCRUAL_FIELDS):
+        cashback.accrue_for_transaction(db, user_id, transaction)
 
     db.commit()
     db.refresh(transaction)
@@ -1569,6 +1644,9 @@ def update_transaction(
 def delete_transaction(db: Session, user_id: int, transaction_id: int) -> None:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
     _ensure_not_locked(transaction)
+    _ensure_not_reversed(db, user_id, transaction, "удалить")
+    # Снимаем начисленный за операцию кэшбэк (баллы возвращаются на баланс)
+    cashback.remove_accrual(db, transaction.id, user_id)
     db.delete(transaction)
     db.commit()
 
@@ -1584,8 +1662,8 @@ def report_summary(
     conditions = _transactions_filters(user_id, date_from, date_to)
     # Переводы не являются доходом или расходом — в сводку не попадают
     conditions.append(Transaction.kind != "transfer")
-    # Выдача кредита — не доход: в сводку не попадает
-    conditions.append(_without_loan_disbursement())
+    # Выдача кредита и реверсивный кэшбэк — не доход: в сводку не попадают
+    conditions.append(_without_non_income_sources())
     rows = (
         db.query(
             Transaction.kind,
@@ -1628,7 +1706,7 @@ def report_by_category(
             func.coalesce(func.sum(Transaction.amount), 0),
         )
         .join(Category, Transaction.category_id == Category.id)
-        .filter(*conditions, Transaction.kind != "transfer", _without_loan_disbursement())
+        .filter(*conditions, Transaction.kind != "transfer", _without_non_income_sources())
         .group_by(Transaction.category_id, Category.name)
         .all()
     )
@@ -1662,7 +1740,7 @@ def report_monthly(db: Session, user_id: int, year: int) -> schemas.MonthlyRepor
             Transaction.occurred_at >= start,
             Transaction.occurred_at < end,
             Transaction.kind != "transfer",
-            _without_loan_disbursement(),
+            _without_non_income_sources(),
         )
         .all()
     )
@@ -1705,7 +1783,7 @@ def report_daily(
 
     rows = (
         db.query(day, func.coalesce(func.sum(Transaction.amount), 0))
-        .filter(*conditions, Transaction.kind != "transfer", _without_loan_disbursement())
+        .filter(*conditions, Transaction.kind != "transfer", _without_non_income_sources())
         .group_by(day)
         .order_by(day.asc())
         .all()

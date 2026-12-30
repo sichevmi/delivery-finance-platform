@@ -11,6 +11,7 @@ from decimal import Decimal
 from app.core.database import Base
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     Date,
     DateTime,
@@ -19,6 +20,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    UniqueConstraint,
 )
 
 ACCOUNTING_SCHEMA = "accounting"
@@ -127,14 +129,24 @@ class Transaction(Base):
 
     ``source`` — происхождение операции: ``manual`` (ввёл пользователь),
     ``interest`` (начисление процентов по накопительному счёту), ``import``
-    (резерв под импорт). ``is_system`` — только визуальная пометка «%»:
-    такие операции остаются полностью редактируемыми и удаляемыми.
+    (резерв под импорт), ``bonus_spend`` (покупка с оплатой баллами),
+    ``bonus_redemption`` (реверсивный кэшбэк — баллы выведены деньгами).
+    ``is_system`` — только визуальная пометка «%»: такие операции остаются
+    полностью редактируемыми и удаляемыми (кроме источников из
+    ``BONUS_LOCKED_SOURCES`` — их правит только бонусная логика).
+
+    ``mcc`` — MCC-код операции (4 цифры): основа выбора категории кэшбэка;
+    NULL, пока код не задан (ручной ввод или будущий импорт из банка).
     """
 
     __tablename__ = "acc_transactions"
     __table_args__ = (
         Index("ix_acc_transactions_user_occurred", "user_id", "occurred_at"),
         Index("ix_acc_transactions_user_category", "user_id", "category_id"),
+        CheckConstraint(
+            "mcc IS NULL OR length(mcc) = 4",
+            name="ck_acc_transactions_mcc",
+        ),
         {"schema": ACCOUNTING_SCHEMA},
     )
 
@@ -160,8 +172,11 @@ class Transaction(Base):
     comment = Column(String(500), nullable=True)
     # manual | interest | import | split_purchase | split_payment
     # | credit_disbursement | credit_payment | credit_interest
+    # | bonus_spend | bonus_redemption
     source = Column(String(20), nullable=False, default="manual")
     is_system = Column(Boolean, nullable=False, default=False)
+    # MCC-код операции (4 цифры) — зацеп для кэшбэка и будущего банковского API
+    mcc = Column(String(4), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -285,3 +300,173 @@ class CreditPayment(Base):
     )
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# ============================================================
+# БОНУСЫ / КЭШБЭК (Яндекс Пэй, Тинькофф)
+# ============================================================
+
+
+class BonusAccount(Base):
+    """Бонусная программа, привязанная к счёту-карте (``acc_accounts``).
+
+    Один счёт участвует максимум в одной программе (``program``:
+    ``yandex_pay`` | ``tinkoff``). ``points_balance`` — баланс баллов;
+    ``point_value`` — стоимость балла в рублях (по умолчанию 1 балл = 1 ₽);
+    ``monthly_limit`` — лимит начисления баллов за календарный месяц
+    (по умолчанию 10 000); ``level`` — уровень программы (справочно).
+    """
+
+    __tablename__ = "acc_bonus_accounts"
+    __table_args__ = (
+        Index("ix_acc_bonus_accounts_user", "user_id"),
+        UniqueConstraint("account_id", name="uq_acc_bonus_accounts_account"),
+        CheckConstraint(
+            "program IN ('yandex_pay', 'tinkoff')",
+            name="ck_acc_bonus_accounts_program",
+        ),
+        CheckConstraint("points_balance >= 0", name="ck_acc_bonus_accounts_points_balance"),
+        CheckConstraint("point_value > 0", name="ck_acc_bonus_accounts_point_value"),
+        CheckConstraint("monthly_limit >= 0", name="ck_acc_bonus_accounts_monthly_limit"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    account_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    program = Column(String(20), nullable=False)  # yandex_pay | tinkoff
+    points_balance = Column(Integer, nullable=False, default=0)
+    point_value = Column(Numeric(8, 3), nullable=False, default=Decimal("1.000"))
+    monthly_limit = Column(Integer, nullable=False, default=10000)
+    level = Column(String(20), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class BonusCategory(Base):
+    """Выбранная категория кэшбэка на календарный месяц со ставкой в процентах.
+
+    Уникальность — одна ставка на категорию в рамках бонусного счёта и
+    месяца (``month`` 1..12, ``year``). ``rate`` — процент кэшбэка (> 0).
+    """
+
+    __tablename__ = "acc_bonus_categories"
+    __table_args__ = (
+        Index("ix_acc_bonus_categories_bonus_account", "bonus_account_id"),
+        UniqueConstraint(
+            "bonus_account_id",
+            "category_id",
+            "month",
+            "year",
+            name="uq_acc_bonus_categories_period",
+        ),
+        CheckConstraint("rate > 0", name="ck_acc_bonus_categories_rate"),
+        CheckConstraint("month >= 1 AND month <= 12", name="ck_acc_bonus_categories_month"),
+        CheckConstraint("year >= 2000 AND year <= 2100", name="ck_acc_bonus_categories_year"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    bonus_account_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_bonus_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    category_id = Column(
+        Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_categories.id"), nullable=False
+    )
+    rate = Column(Numeric(5, 2), nullable=False)  # процент кэшбэка
+    month = Column(Integer, nullable=False)  # 1..12
+    year = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class CategoryMcc(Base):
+    """Связка «MCC-код → категория» пользователя (одна категория на MCC).
+
+    Нужна для гибридного определения категории кэшбэка по операции с ``mcc``:
+    если MCC не найден или исключён — используется категория операции.
+    """
+
+    __tablename__ = "acc_category_mcc"
+    __table_args__ = (
+        UniqueConstraint("user_id", "mcc", name="uq_acc_category_mcc_user_mcc"),
+        CheckConstraint("length(mcc) = 4", name="ck_acc_category_mcc_mcc_len"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    category_id = Column(
+        Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_categories.id"), nullable=False
+    )
+    mcc = Column(String(4), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class BonusExcludedMcc(Base):
+    """MCC-коды пользователя, исключённые из начисления кэшбэка."""
+
+    __tablename__ = "acc_bonus_excluded_mcc"
+    __table_args__ = (
+        UniqueConstraint("user_id", "mcc", name="uq_acc_bonus_excluded_mcc_user_mcc"),
+        CheckConstraint("length(mcc) = 4", name="ck_acc_bonus_excluded_mcc_mcc_len"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    mcc = Column(String(4), nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class BonusTransaction(Base):
+    """История движения баллов: начисление (``accrual``) или списание (``redemption``).
+
+    ``transaction_id`` — операция, к которой относится запись: для начисления —
+    расход; для скидки — расход ``source='bonus_spend'``; для реверсивного
+    кэшбэка — покупка (доход ``source='bonus_redemption'`` создаётся отдельной
+    операцией и в записи не хранится). ``points`` — количество баллов (>= 0),
+    ``rate`` — ставка кэшбэка в процентах (начисление / реверсивный кэшбэк),
+    ``date`` — дата операции (по ней считаются лимиты месяца).
+    """
+
+    __tablename__ = "acc_bonus_transactions"
+    __table_args__ = (
+        Index("ix_acc_bonus_transactions_account_date", "bonus_account_id", "date"),
+        Index("ix_acc_bonus_transactions_user_date", "user_id", "date"),
+        Index("ix_acc_bonus_transactions_transaction", "transaction_id"),
+        UniqueConstraint(
+            "bonus_account_id",
+            "transaction_id",
+            "type",
+            name="uq_acc_bonus_transactions_tx_type",
+        ),
+        CheckConstraint("type IN ('accrual', 'redemption')", name="ck_acc_bonus_transactions_type"),
+        CheckConstraint("points >= 0", name="ck_acc_bonus_transactions_points"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    bonus_account_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_bonus_accounts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    transaction_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    type = Column(String(10), nullable=False)  # accrual | redemption
+    points = Column(Integer, nullable=False, default=0)
+    rate = Column(Numeric(5, 2), nullable=True)
+    # manual | import | bank_api (начисление) | discount | reverse_cashback (списание)
+    source = Column(String(20), nullable=True)
+    date = Column(Date, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)

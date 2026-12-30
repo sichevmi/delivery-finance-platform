@@ -64,14 +64,16 @@ const RECENT_LIMIT = 5;
 /** Сколько ближайших дат платежей по сплиту показываем на дашборде. */
 const UPCOMING_LIMIT = 6;
 
-/** Операции, созданные сплитом или кредитом: удаляются только со страницы своего счёта. */
+/** Операции, созданные сплитом, кредитом или бонусами: удаляются только в своём разделе. */
 function isLockedTransaction(transaction: Transaction): boolean {
   return (
     transaction.source === "split_purchase" ||
     transaction.source === "split_payment" ||
     transaction.source === "credit_disbursement" ||
     transaction.source === "credit_payment" ||
-    transaction.source === "credit_interest"
+    transaction.source === "credit_interest" ||
+    transaction.source === "bonus_spend" ||
+    transaction.source === "bonus_redemption"
   );
 }
 
@@ -80,11 +82,19 @@ function isCreditSource(transaction: Transaction): boolean {
   return transaction.source.startsWith("credit_");
 }
 
+/** Операция бонусной программы (оплата баллами или вывод кэшбэка). */
+function isBonusSource(transaction: Transaction): boolean {
+  return transaction.source === "bonus_spend" || transaction.source === "bonus_redemption";
+}
+
 const SPLIT_DELETE_LOCKED =
   "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит» на странице сплит-счёта.";
 
 const CREDIT_DELETE_LOCKED =
   "Операция создана кредитом — удаление изменит график платежей. Платежи по кредиту проводятся в разделе «Кредит» на странице счёта.";
+
+const BONUS_DELETE_LOCKED =
+  "Операция бонусной программы — удаление изменит баланс баллов. Списание баллов и вывод кэшбэка делаются в блоке «Кэшбэк» на странице карты.";
 
 /** «1 платёж» / «3 платежа» / «5 платежей». */
 function paymentsWord(count: number): string {
@@ -625,7 +635,9 @@ export default function DashboardPage() {
                             locked
                               ? isCreditSource(transaction)
                                 ? CREDIT_DELETE_LOCKED
-                                : SPLIT_DELETE_LOCKED
+                                : isBonusSource(transaction)
+                                  ? BONUS_DELETE_LOCKED
+                                  : SPLIT_DELETE_LOCKED
                               : null
                           }
                           actionTitle="Удалить операцию"
