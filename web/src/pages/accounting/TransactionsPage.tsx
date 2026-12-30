@@ -68,9 +68,20 @@ interface Filters {
   q: string;
 }
 
-/** Операции сплита (покупка, платёж) правятся только через раздел «Сплит». */
-function isSplitLocked(transaction: Transaction): boolean {
-  return transaction.source === "split_purchase" || transaction.source === "split_payment";
+/** Операции сплита и кредита правятся только в своих разделах на странице счёта. */
+function isLockedTransaction(transaction: Transaction): boolean {
+  return (
+    transaction.source === "split_purchase" ||
+    transaction.source === "split_payment" ||
+    transaction.source === "credit_disbursement" ||
+    transaction.source === "credit_payment" ||
+    transaction.source === "credit_interest"
+  );
+}
+
+/** Операция создана кредитом (выдача, основной долг, проценты). */
+function isCreditSource(transaction: Transaction): boolean {
+  return transaction.source.startsWith("credit_");
 }
 
 /** Причины блокировки сплит-операций — показываем в тосте по клику на иконку. */
@@ -78,6 +89,12 @@ const SPLIT_EDIT_LOCKED =
   "Операция связана со сплитом — правка изменит график платежей. Меняйте её в разделе «Покупки в сплит» на странице сплит-счёта (досрочное погашение / удаление покупки).";
 const SPLIT_DELETE_LOCKED =
   "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит» на странице сплит-счёта.";
+
+/** Причины блокировки операций кредита. */
+const CREDIT_EDIT_LOCKED =
+  "Операция создана кредитом — правка изменит график платежей. Платежи по кредиту проводятся в разделе «Кредит» на странице счёта (оплата / досрочное погашение).";
+const CREDIT_DELETE_LOCKED =
+  "Операция создана кредитом — удаление изменит график платежей. Платежи по кредиту проводятся в разделе «Кредит» на странице счёта.";
 
 const EMPTY_FILTERS: Filters = {
   dateFrom: "",
@@ -209,9 +226,9 @@ export default function TransactionsPage() {
     [categories, formKind],
   );
 
-  // Переводы бывают только между обычными счетами (сплит — через платежи по сплиту)
+  // Переводы бывают только между обычными счетами (сплит и кредит — через свои разделы)
   const transferAccounts = useMemo(
-    () => accounts.filter((account) => account.type !== "split"),
+    () => accounts.filter((account) => account.type !== "split" && account.type !== "credit"),
     [accounts],
   );
   const transferAccountIds = useMemo(
@@ -618,7 +635,8 @@ export default function TransactionsPage() {
                     const account = accountMap.get(transaction.accountId);
                     const isTransfer = transaction.kind === "transfer";
                     const isIncome = transaction.kind === "income";
-                    const locked = isSplitLocked(transaction);
+                    const locked = isLockedTransaction(transaction);
+                    const creditLocked = isCreditSource(transaction);
                     const transferTo =
                       transaction.toAccountId !== null
                         ? accountMap.get(transaction.toAccountId)
@@ -655,9 +673,13 @@ export default function TransactionsPage() {
                                 {locked && (
                                   <Badge
                                     variant="secondary"
-                                    title="Операция создана сплитом — правьте её на странице сплит-счёта"
+                                    title={
+                                      creditLocked
+                                        ? "Операция создана кредитом — правьте её на странице счёта-кредита"
+                                        : "Операция создана сплитом — правьте её на странице сплит-счёта"
+                                    }
                                   >
-                                    Сплит
+                                    {creditLocked ? "Кредит" : "Сплит"}
                                   </Badge>
                                 )}
                               </div>
@@ -698,7 +720,13 @@ export default function TransactionsPage() {
                               variant="ghost"
                               size="icon"
                               className="text-muted-foreground"
-                              lockedHint={locked ? SPLIT_EDIT_LOCKED : null}
+                              lockedHint={
+                                locked
+                                  ? creditLocked
+                                    ? CREDIT_EDIT_LOCKED
+                                    : SPLIT_EDIT_LOCKED
+                                  : null
+                              }
                               actionTitle="Редактировать операцию"
                               aria-label="Редактировать операцию"
                               onAction={() => openEdit(transaction)}
@@ -709,7 +737,13 @@ export default function TransactionsPage() {
                               variant="ghost"
                               size="icon"
                               className="text-muted-foreground hover:text-destructive"
-                              lockedHint={locked ? SPLIT_DELETE_LOCKED : null}
+                              lockedHint={
+                                locked
+                                  ? creditLocked
+                                    ? CREDIT_DELETE_LOCKED
+                                    : SPLIT_DELETE_LOCKED
+                                  : null
+                              }
                               actionTitle="Удалить операцию"
                               aria-label="Удалить операцию"
                               disabled={deletingId === transaction.id}
@@ -765,7 +799,7 @@ export default function TransactionsPage() {
                   title={
                     transferAccountsReady
                       ? undefined
-                      : "Для перевода нужно минимум два счёта (сплит-счета не участвуют)"
+                      : "Для перевода нужно минимум два счёта (сплит и кредит не участвуют)"
                   }
                 >
                   Перевод
@@ -863,7 +897,8 @@ export default function TransactionsPage() {
                 </Select>
                 <p className="text-xs text-muted-foreground">
                   Переводы между своими счетами: в доходы и расходы не попадают. Платежи
-                  по сплиту оформляются в блоке сплит-счёта.
+                  по сплиту оформляются в блоке сплит-счёта, платежи по кредиту — в разделе
+                  «Кредит» на странице счёта-кредита.
                 </p>
                 {(formFromAccount?.type === "credit_card" ||
                   formToAccount?.type === "credit_card") && (

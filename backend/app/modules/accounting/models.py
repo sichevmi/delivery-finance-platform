@@ -28,7 +28,7 @@ ZERO = Decimal("0.00")
 
 class Account(Base):
     """Счёт (кошелёк): наличные (cash), карта (card), накопительный счёт (savings),
-    «Сплит» (split) и «Кредитная карта» (credit_card).
+    «Сплит» (split), «Кредитная карта» (credit_card) и «Кредит» (credit).
 
     Для ``savings`` хранятся параметры ежедневного начисления процентов:
     базовая ставка, промо-ставка со сроком действия, условная ставка
@@ -38,6 +38,12 @@ class Account(Base):
     Для ``credit_card`` хранятся условия льготного периода: день выписки
     (``statement_day``, фикс 8), день платежа (``payment_day``, фикс 1),
     длина грейса в днях и лимит переводов за расчётный месяц.
+
+    Для ``credit`` (кредит) хранятся сумма (``credit_limit``), ставка
+    (``interest_rate``), срок в месяцах (``term_months``), тип платежей
+    (``payment_type``: annuity | differentiated) и дата первого платежа
+    (``first_payment_date``). ``payment_account_id`` обязателен — счёт,
+    на который пришла выдача и с которого идут погашения.
     """
 
     __tablename__ = "acc_accounts"
@@ -77,6 +83,15 @@ class Account(Base):
     payment_day = Column(Integer, nullable=True)  # день платежа (фикс 1)
     grace_period_days = Column(Integer, nullable=True)  # длина грейса, дней (по умолчанию 55)
     transfer_limit = Column(Numeric(12, 2), nullable=True)  # лимит переводов за расчётный месяц
+    # --- кредит (только type='credit'): срок, тип платежей, дата первого платежа ---
+    term_months = Column(Integer, nullable=True)  # срок кредита, месяцев
+    payment_type = Column(String(14), nullable=True)  # annuity | differentiated
+    first_payment_date = Column(Date, nullable=True)  # дата первого платежа (вводится вручную)
+    disbursement_transaction_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
+        nullable=True,
+    )  # выдача кредита (income на счёт-источник, source='credit_disbursement')
     is_archived = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -144,6 +159,7 @@ class Transaction(Base):
     occurred_at = Column(DateTime, nullable=False)
     comment = Column(String(500), nullable=True)
     # manual | interest | import | split_purchase | split_payment
+    # | credit_disbursement | credit_payment | credit_interest
     source = Column(String(20), nullable=False, default="manual")
     is_system = Column(Boolean, nullable=False, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -215,6 +231,49 @@ class SplitPayment(Base):
     paid_date = Column(Date, nullable=True)
     status = Column(String(10), nullable=False, default="pending")  # pending | paid
     transaction_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class CreditPayment(Base):
+    """Строка графика платежей по кредиту (``type='credit'``).
+
+    ``amount`` = ``principal`` + ``interest``. В БД ``status`` только
+    ``pending`` / ``paid``; «просрочен» вычисляется на чтении (``pending`` и
+    ``due_date < today``). ``transaction_id`` — перевод «счёт-источник →
+    кредит» на основной долг (``source='credit_payment'``),
+    ``interest_transaction_id`` — расход на проценты отдельной операцией
+    (``source='credit_interest'``, категория «Проценты по кредиту»).
+    """
+
+    __tablename__ = "acc_credit_payments"
+    __table_args__ = (
+        Index("ix_acc_credit_payments_user", "user_id"),
+        Index("ix_acc_credit_payments_account_due", "account_id", "due_date"),
+        Index("ix_acc_credit_payments_status_due", "status", "due_date"),
+        {"schema": ACCOUNTING_SCHEMA},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    account_id = Column(Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id"), nullable=False)
+    due_date = Column(Date, nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)  # principal + interest
+    principal = Column(Numeric(12, 2), nullable=False)  # основной долг
+    interest = Column(Numeric(12, 2), nullable=False)  # проценты
+    paid = Column(Boolean, nullable=False, default=False)
+    paid_date = Column(Date, nullable=True)
+    status = Column(String(10), nullable=False, default="pending")  # pending | paid
+    transaction_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    interest_transaction_id = Column(
         Integer,
         ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
         nullable=True,

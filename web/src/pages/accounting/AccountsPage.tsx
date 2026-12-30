@@ -58,6 +58,13 @@ import {
   creditCardPayload,
 } from "../../components/CreditCardFields";
 import type { CreditCardFormValues } from "../../components/CreditCardFields";
+import {
+  CreditFields,
+  EMPTY_CREDIT_VALUES,
+  creditPayload,
+  creditValuesError,
+} from "../../components/CreditFields";
+import type { CreditFormValues } from "../../components/CreditFields";
 import { Progress } from "@/components/ui/progress";
 import { formatDayMonth, formatMoney } from "../../utils/format";
 
@@ -73,6 +80,7 @@ export const ACCOUNT_TYPES: AccountTypeMeta[] = [
   { value: "savings", label: "Накопительный счёт", Icon: PiggyBank },
   { value: "split", label: "Сплит", Icon: Split },
   { value: "credit_card", label: "Кредитная карта", Icon: CreditCard },
+  { value: "credit", label: "Кредит", Icon: Landmark },
 ];
 
 const TYPE_BY_VALUE: Record<string, AccountTypeMeta> = Object.fromEntries(
@@ -257,6 +265,65 @@ function CreditCardSummary({ account }: { account: Account }) {
   );
 }
 
+/**
+ * Сводка счёта-кредита: сумма / остаток / выплачено, ставка, платёж,
+ * прогресс погашения и ближайший платёж.
+ */
+function CreditSummary({ account }: { account: Account }) {
+  if (account.type !== "credit") return null;
+  const progress = Math.min(100, Math.max(0, account.progress ?? 0));
+  const nearest = account.nearestPaymentDate;
+
+  return (
+    <div className="space-y-1.5 pt-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        <span>
+          Сумма{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.creditLimit ?? "0")} ₽
+          </span>
+        </span>
+        <span>
+          Остаток{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.debt ?? "0")} ₽
+          </span>
+        </span>
+        <span>
+          Выплачено{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.paidAmount ?? "0")} ₽
+          </span>
+        </span>
+      </div>
+      <Progress value={progress} className="h-1.5" />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        <span>
+          Ставка{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {Number(account.interestRate ?? 0)}%
+          </span>
+        </span>
+        <span>
+          Платёж{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.monthlyPayment ?? "0")} ₽
+          </span>
+        </span>
+        <span className="tabular-nums">{progress.toFixed(0)}% погашено</span>
+      </div>
+      {nearest && (
+        <div className="text-xs text-muted-foreground">
+          Ближайший платёж {formatDayMonth(nearest)} —{" "}
+          <span className="font-medium tabular-nums text-foreground">
+            {formatMoney(account.nearestPaymentAmount ?? "0")} ₽
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function AccountsPage() {
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -274,6 +341,7 @@ export default function AccountsPage() {
   const [creditCardValues, setCreditCardValues] = useState<CreditCardFormValues>(
     EMPTY_CREDIT_CARD_VALUES,
   );
+  const [creditValues, setCreditValues] = useState<CreditFormValues>(EMPTY_CREDIT_VALUES);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -310,13 +378,14 @@ export default function AccountsPage() {
     setInterestValues(EMPTY_INTEREST_VALUES);
     setSplitValues(EMPTY_SPLIT_VALUES);
     setCreditCardValues(EMPTY_CREDIT_CARD_VALUES);
+    setCreditValues(EMPTY_CREDIT_VALUES);
     setFormError(null);
     setDialogOpen(true);
   };
 
   /** Счета, которые можно выбрать счётом-источником платежей по сплиту. */
   const paymentAccounts = useMemo(
-    () => activeAccounts.filter((account) => account.type !== "split"),
+    () => activeAccounts.filter((account) => account.type !== "split" && account.type !== "credit"),
     [activeAccounts],
   );
 
@@ -324,7 +393,18 @@ export default function AccountsPage() {
   const creditCardPaymentAccounts = useMemo(
     () =>
       activeAccounts.filter(
-        (account) => account.type !== "split" && account.type !== "credit_card",
+        (account) =>
+          account.type !== "split" && account.type !== "credit_card" && account.type !== "credit",
+      ),
+    [activeAccounts],
+  );
+
+  /** Счета, которые можно выбрать счётом-источником платежей по кредиту. */
+  const creditPaymentAccounts = useMemo(
+    () =>
+      activeAccounts.filter(
+        (account) =>
+          account.type !== "split" && account.type !== "credit_card" && account.type !== "credit",
       ),
     [activeAccounts],
   );
@@ -341,6 +421,13 @@ export default function AccountsPage() {
       setFormError("Для счёта «Кредитная карта» укажите кредитный лимит");
       return;
     }
+    if (type === "credit") {
+      const creditError = creditValuesError(creditValues);
+      if (creditError) {
+        setFormError(creditError);
+        return;
+      }
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -351,6 +438,7 @@ export default function AccountsPage() {
         ...(type === "savings" ? interestPayload(interestValues) : {}),
         ...(type === "split" ? splitPayload(splitValues) : {}),
         ...(type === "credit_card" ? creditCardPayload(creditCardValues) : {}),
+        ...(type === "credit" ? creditPayload(creditValues) : {}),
       });
       toast.success("Счёт добавлен");
       setDialogOpen(false);
@@ -368,8 +456,8 @@ export default function AccountsPage() {
         <div className="space-y-1">
           <h1 className="m-0 text-2xl font-semibold tracking-tight">Счета</h1>
           <p className="m-0 text-sm text-muted-foreground">
-            Наличные, карты, накопительные счета, сплит и кредитные карты — баланс считается по
-            операциям
+            Наличные, карты, накопительные счета, сплит, кредитные карты и кредиты — баланс
+            считается по операциям
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -473,6 +561,7 @@ export default function AccountsPage() {
                   <SavingsRates account={account} />
                   <SplitSummary account={account} />
                   <CreditCardSummary account={account} />
+                  <CreditSummary account={account} />
                 </div>
                 <div
                   className={cn(
@@ -503,7 +592,7 @@ export default function AccountsPage() {
         <DialogContent
           className={cn(
             "max-h-[90vh] overflow-y-auto",
-            type === "savings" || type === "split" || type === "credit_card"
+            type === "savings" || type === "split" || type === "credit_card" || type === "credit"
               ? "sm:max-w-2xl"
               : "sm:max-w-md",
           )}
@@ -589,6 +678,17 @@ export default function AccountsPage() {
                   setCreditCardValues((prev) => ({ ...prev, ...patch }))
                 }
                 accounts={creditCardPaymentAccounts}
+                idPrefix="acc-new"
+              />
+            )}
+
+            {type === "credit" && (
+              <CreditFields
+                values={creditValues}
+                onChange={(patch) =>
+                  setCreditValues((prev) => ({ ...prev, ...patch }))
+                }
+                accounts={creditPaymentAccounts}
                 idPrefix="acc-new"
               />
             )}

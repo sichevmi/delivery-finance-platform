@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   CreditCard,
+  Landmark,
   Pencil,
   Percent,
   Split,
@@ -50,6 +51,15 @@ import {
   creditCardValuesFromAccount,
 } from "../../components/CreditCardFields";
 import type { CreditCardFormValues } from "../../components/CreditCardFields";
+import { CreditPanel } from "../../components/CreditPanel";
+import {
+  CreditFields,
+  EMPTY_CREDIT_VALUES,
+  creditPayload,
+  creditValuesError,
+  creditValuesFromAccount,
+} from "../../components/CreditFields";
+import type { CreditFormValues } from "../../components/CreditFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -70,6 +80,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -84,11 +95,29 @@ const SPLIT_EDIT_LOCKED =
 const SPLIT_DELETE_LOCKED =
   "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит».";
 
+/** Операции кредита правятся и удаляются только через раздел «Кредит». */
+const CREDIT_EDIT_LOCKED =
+  "Операция создана кредитом — правка изменит график платежей. Меняйте её в разделе «Кредит» (оплата / досрочное погашение).";
+const CREDIT_DELETE_LOCKED =
+  "Операция создана кредитом — удаление изменит график платежей. Отменить платёж по кредиту нельзя — используйте досрочное погашение.";
+
 /** Перевод нельзя править со страницы счёта. */
 const TRANSFER_EDIT_LOCKED = "Переводы редактируются в разделе «Операции»";
 
-function isSplitLocked(transaction: Transaction): boolean {
-  return transaction.source === "split_purchase" || transaction.source === "split_payment";
+/** Операция создана сплитом или кредитом — правится только в своём разделе. */
+function isLockedTransaction(transaction: Transaction): boolean {
+  return (
+    transaction.source === "split_purchase" ||
+    transaction.source === "split_payment" ||
+    transaction.source === "credit_disbursement" ||
+    transaction.source === "credit_payment" ||
+    transaction.source === "credit_interest"
+  );
+}
+
+/** Операция создана кредитом (выдача, основной долг, проценты). */
+function isCreditSource(transaction: Transaction): boolean {
+  return transaction.source.startsWith("credit_");
 }
 
 /** «2026-12-25T14:30:00» → «25 декабря, 14:30». */
@@ -163,6 +192,7 @@ export default function AccountDetailPage() {
   const [formCreditCard, setFormCreditCard] = useState<CreditCardFormValues>(
     EMPTY_CREDIT_CARD_VALUES,
   );
+  const [formCredit, setFormCredit] = useState<CreditFormValues>(EMPTY_CREDIT_VALUES);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -258,18 +288,22 @@ export default function AccountDetailPage() {
 
   // --- блок «Сплит» (только type="split") ---
   const isSplit = account?.type === "split";
-  /** Счета-источники платежей: активные, не сплит, кроме самого счёта. */
+  /** Счета-источники платежей: активные, не сплит и не кредит, кроме самого счёта. */
   const paymentCandidates = useMemo(
     () =>
       accounts.filter(
-        (item) => !item.isArchived && item.type !== "split" && item.id !== account?.id,
+        (item) =>
+          !item.isArchived &&
+          item.type !== "split" &&
+          item.type !== "credit" &&
+          item.id !== account?.id,
       ),
     [accounts, account],
   );
 
   // --- блок «Кредитная карта» (только type="credit_card") ---
   const isCreditCard = account?.type === "credit_card";
-  /** Счета-источники погашений: активные, не сплит и не кредитные карты, кроме самого счёта. */
+  /** Счета-источники погашений: активные, не сплит, не кредитные карты и не кредит, кроме самого счёта. */
   const creditCardPaymentCandidates = useMemo(
     () =>
       accounts.filter(
@@ -277,6 +311,23 @@ export default function AccountDetailPage() {
           !item.isArchived &&
           item.type !== "split" &&
           item.type !== "credit_card" &&
+          item.type !== "credit" &&
+          item.id !== account?.id,
+      ),
+    [accounts, account],
+  );
+
+  // --- блок «Кредит» (только type="credit") ---
+  const isCredit = account?.type === "credit";
+  /** Счета-источники платежей по кредиту: активные, не сплит, не кредитка, не кредит. */
+  const creditPaymentCandidates = useMemo(
+    () =>
+      accounts.filter(
+        (item) =>
+          !item.isArchived &&
+          item.type !== "split" &&
+          item.type !== "credit_card" &&
+          item.type !== "credit" &&
           item.id !== account?.id,
       ),
     [accounts, account],
@@ -305,6 +356,7 @@ export default function AccountDetailPage() {
     setFormInterest(interestValuesFromAccount(account));
     setFormSplit(splitValuesFromAccount(account));
     setFormCreditCard(creditCardValuesFromAccount(account));
+    setFormCredit(creditValuesFromAccount(account));
     setFormError(null);
     setDialogOpen(true);
   };
@@ -314,6 +366,13 @@ export default function AccountDetailPage() {
     if (!account) return;
     const trimmed = formName.trim();
     if (!trimmed) return;
+    if (formType === "credit") {
+      const creditError = creditValuesError(formCredit);
+      if (creditError) {
+        setFormError(creditError);
+        return;
+      }
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -325,6 +384,7 @@ export default function AccountDetailPage() {
         ...(formType === "savings" ? interestPayload(formInterest) : {}),
         ...(formType === "split" ? splitPayload(formSplit) : {}),
         ...(formType === "credit_card" ? creditCardPayload(formCreditCard) : {}),
+        ...(formType === "credit" ? creditPayload(formCredit) : {}),
       });
       toast.success("Счёт обновлён");
       setDialogOpen(false);
@@ -573,7 +633,59 @@ export default function AccountDetailPage() {
             </div>
           )}
 
-          {!isSplit && !isCreditCard && (
+          {isCredit && (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Tile
+                  label="Сумма кредита"
+                  value={formatMoney(account.creditLimit ?? "0")}
+                  Icon={Landmark}
+                />
+                <Tile
+                  label="Остаток долга"
+                  value={formatMoney(account.debt ?? "0")}
+                  Icon={ArrowDownLeft}
+                  tone={Number(account.debt ?? 0) > 0 ? "expense" : undefined}
+                />
+                <Tile
+                  label="Выплачено"
+                  value={formatMoney(account.paidAmount ?? "0")}
+                  Icon={ArrowUpRight}
+                  tone="income"
+                />
+                <Tile
+                  label={
+                    account.paymentType === "differentiated"
+                      ? "Первый платёж"
+                      : "Ежемесячный платёж"
+                  }
+                  value={formatMoney(account.monthlyPayment ?? "0")}
+                  Icon={Percent}
+                />
+              </div>
+              <Card>
+                <CardContent className="space-y-2 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="text-xs text-muted-foreground">Прогресс погашения</div>
+                    <div className="text-lg font-semibold tabular-nums tracking-tight">
+                      {Math.min(100, Math.max(0, account.progress ?? 0)).toFixed(0)}%
+                    </div>
+                  </div>
+                  <Progress
+                    value={Math.min(100, Math.max(0, account.progress ?? 0))}
+                    aria-label="Прогресс погашения кредита"
+                  />
+                  <div className="text-xs text-muted-foreground">
+                    {account.paymentsPaid ?? 0}/{account.paymentsTotal ?? 0} платежей ·
+                    начислено процентов {formatMoney(account.paidInterest ?? "0")} ₽ из{" "}
+                    {formatMoney(account.totalInterest ?? "0")} ₽
+                  </div>
+                </CardContent>
+              </Card>
+            </>
+          )}
+
+          {!isSplit && !isCreditCard && !isCredit && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Tile
               label="Текущий баланс"
@@ -611,6 +723,10 @@ export default function AccountDetailPage() {
           )}
 
           {isCreditCard && <CreditCardPanel account={account} onChanged={load} />}
+
+          {isCredit && (
+            <CreditPanel account={account} sourceAccounts={creditPaymentCandidates} onChanged={load} />
+          )}
 
           {isSavings && (
             <Card>
@@ -778,7 +894,8 @@ export default function AccountDetailPage() {
                           : undefined;
                       const isTransfer = transaction.kind === "transfer";
                       const isIncome = transaction.kind === "income";
-                      const locked = isSplitLocked(transaction);
+                      const locked = isLockedTransaction(transaction);
+                      const creditLocked = isCreditSource(transaction);
                       // Перевод: списание с этого счёта → «в», иначе «из» счёта-источника.
                       const transferOut = isTransfer && transaction.accountId === account.id;
                       const otherAccount = isTransfer
@@ -789,7 +906,9 @@ export default function AccountDetailPage() {
                           )
                         : undefined;
                       const editLockedHint = locked
-                        ? SPLIT_EDIT_LOCKED
+                        ? creditLocked
+                          ? CREDIT_EDIT_LOCKED
+                          : SPLIT_EDIT_LOCKED
                         : isTransfer
                           ? TRANSFER_EDIT_LOCKED
                           : null;
@@ -825,9 +944,13 @@ export default function AccountDetailPage() {
                               {locked && (
                                 <Badge
                                   variant="secondary"
-                                  title="Операция создана сплитом — правьте её в блоке сплита"
+                                  title={
+                                    creditLocked
+                                      ? "Операция создана кредитом — правьте её в разделе «Кредит»"
+                                      : "Операция создана сплитом — правьте её в блоке сплита"
+                                  }
                                 >
-                                  Сплит
+                                  {creditLocked ? "Кредит" : "Сплит"}
                                 </Badge>
                               )}
                             </div>
@@ -864,7 +987,13 @@ export default function AccountDetailPage() {
                             variant="ghost"
                             size="icon"
                             className="shrink-0 text-muted-foreground hover:text-destructive"
-                            lockedHint={locked ? SPLIT_DELETE_LOCKED : null}
+                            lockedHint={
+                              locked
+                                ? creditLocked
+                                  ? CREDIT_DELETE_LOCKED
+                                  : SPLIT_DELETE_LOCKED
+                                : null
+                            }
                             actionTitle="Удалить операцию"
                             aria-label="Удалить операцию"
                             disabled={busyId === transaction.id}
@@ -913,6 +1042,9 @@ export default function AccountDetailPage() {
               {formType === "split" ? ", кредитный лимит и счёт для платежей" : ""}
               {formType === "credit_card"
                 ? ", кредитный лимит, лимит переводов и счёт для погашений"
+                : ""}
+              {formType === "credit"
+                ? ", сумма, ставка, срок, тип платежей, дата первого платежа и счёт для платежей"
                 : ""}
             </DialogDescription>
           </DialogHeader>
@@ -995,6 +1127,15 @@ export default function AccountDetailPage() {
                 values={formCreditCard}
                 onChange={(patch) => setFormCreditCard((prev) => ({ ...prev, ...patch }))}
                 accounts={creditCardPaymentCandidates}
+                idPrefix="acc-edit"
+              />
+            )}
+
+            {formType === "credit" && (
+              <CreditFields
+                values={formCredit}
+                onChange={(patch) => setFormCredit((prev) => ({ ...prev, ...patch }))}
+                accounts={creditPaymentCandidates}
                 idPrefix="acc-edit"
               />
             )}

@@ -17,6 +17,7 @@ import type {
   Account,
   Category,
   CategoryReport,
+  CreditUpcoming,
   DailyReport,
   ReportSummary,
   SplitUpcoming,
@@ -63,13 +64,27 @@ const RECENT_LIMIT = 5;
 /** Сколько ближайших дат платежей по сплиту показываем на дашборде. */
 const UPCOMING_LIMIT = 6;
 
-/** Операции, созданные сплитом: удаляются только со страницы сплит-счёта. */
-function isSplitLocked(transaction: Transaction): boolean {
-  return transaction.source === "split_purchase" || transaction.source === "split_payment";
+/** Операции, созданные сплитом или кредитом: удаляются только со страницы своего счёта. */
+function isLockedTransaction(transaction: Transaction): boolean {
+  return (
+    transaction.source === "split_purchase" ||
+    transaction.source === "split_payment" ||
+    transaction.source === "credit_disbursement" ||
+    transaction.source === "credit_payment" ||
+    transaction.source === "credit_interest"
+  );
+}
+
+/** Операция создана кредитом (выдача, основной долг, проценты). */
+function isCreditSource(transaction: Transaction): boolean {
+  return transaction.source.startsWith("credit_");
 }
 
 const SPLIT_DELETE_LOCKED =
   "Операция связана со сплитом — удаление изменит график платежей. Удалить покупку можно в разделе «Покупки в сплит» на странице сплит-счёта.";
+
+const CREDIT_DELETE_LOCKED =
+  "Операция создана кредитом — удаление изменит график платежей. Платежи по кредиту проводятся в разделе «Кредит» на странице счёта.";
 
 /** «1 платёж» / «3 платежа» / «5 платежей». */
 function paymentsWord(count: number): string {
@@ -148,6 +163,7 @@ export default function DashboardPage() {
   const [daily, setDaily] = useState<DailyReport | null>(null);
   const [recent, setRecent] = useState<TransactionList | null>(null);
   const [upcoming, setUpcoming] = useState<SplitUpcoming | null>(null);
+  const [upcomingCredit, setUpcomingCredit] = useState<CreditUpcoming | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -165,6 +181,7 @@ export default function DashboardPage() {
         dailyData,
         recentData,
         upcomingData,
+        upcomingCreditData,
       ] = await Promise.all([
         api.getAccounts(),
         api.getCategories(),
@@ -173,6 +190,7 @@ export default function DashboardPage() {
         api.getReportDaily("expense", dateFrom, dateTo),
         api.getTransactions({ limit: RECENT_LIMIT }),
         api.getSplitUpcoming(undefined, UPCOMING_LIMIT),
+        api.getCreditUpcoming(undefined, UPCOMING_LIMIT),
       ]);
       setAccounts(accountsData);
       setCategories(categoriesData);
@@ -181,6 +199,7 @@ export default function DashboardPage() {
       setDaily(dailyData);
       setRecent(recentData);
       setUpcoming(upcomingData);
+      setUpcomingCredit(upcomingCreditData);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось загрузить дашборд");
     } finally {
@@ -429,7 +448,7 @@ export default function DashboardPage() {
           <Card>
             <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-4">
               <div className="space-y-1">
-                <CardTitle className="text-base">Ближайшие платежи</CardTitle>
+                <CardTitle className="text-base">Ближайшие платежи по сплиту</CardTitle>
                 <CardDescription>Сплит: сумма платежей по датам</CardDescription>
               </div>
               <span className="flex items-center gap-2 pt-0.5 text-sm font-medium tabular-nums">
@@ -473,6 +492,61 @@ export default function DashboardPage() {
           <Card>
             <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-4">
               <div className="space-y-1">
+                <CardTitle className="text-base">Ближайшие платежи по кредитам</CardTitle>
+                <CardDescription>Кредит: платёж, основной долг и проценты по датам</CardDescription>
+              </div>
+              <span className="flex items-center gap-2 pt-0.5 text-sm font-medium tabular-nums">
+                <CalendarClock size={16} className="text-muted-foreground" aria-hidden="true" />
+                {formatMoney(upcomingCredit?.total ?? "0")} ₽
+              </span>
+            </CardHeader>
+            <CardContent>
+              {!upcomingCredit || upcomingCredit.items.length === 0 ? (
+                <div className="flex h-[120px] items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
+                  Запланированных платежей по кредитам нет.
+                </div>
+              ) : (
+                <>
+                  <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
+                    {upcomingCredit.items.map((item) => (
+                      <div
+                        key={item.date}
+                        className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted/40"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span className="truncate">{formatDayMonth(item.date)}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {item.count} {paymentsWord(item.count)}
+                          </span>
+                          {item.isOverdue && (
+                            <Badge variant="destructive" className="text-xs">
+                              Просрочено
+                            </Badge>
+                          )}
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <span className="block font-medium tabular-nums">
+                            {formatMoney(item.amount)} ₽
+                          </span>
+                          <span className="block text-xs tabular-nums text-muted-foreground">
+                            долг {formatMoney(item.principal)} ₽ · проценты{" "}
+                            {formatMoney(item.interest)} ₽
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="pt-3 text-xs text-muted-foreground">
+                    Проценты в составе платежей: {formatMoney(upcomingCredit.totalInterest)} ₽
+                  </p>
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row flex-wrap items-start justify-between gap-3 space-y-0 pb-4">
+              <div className="space-y-1">
                 <CardTitle className="text-base">Последние операции</CardTitle>
                 <CardDescription>Последние {RECENT_LIMIT} записей по всем счетам</CardDescription>
               </div>
@@ -498,7 +572,7 @@ export default function DashboardPage() {
                     const account = accountMap.get(transaction.accountId);
                     const isTransfer = transaction.kind === "transfer";
                     const isIncome = transaction.kind === "income";
-                    const locked = isSplitLocked(transaction);
+                    const locked = isLockedTransaction(transaction);
                     const transferTo =
                       transaction.toAccountId !== null
                         ? accountMap.get(transaction.toAccountId)
@@ -547,7 +621,13 @@ export default function DashboardPage() {
                           variant="ghost"
                           size="icon"
                           className="shrink-0 text-muted-foreground hover:text-destructive"
-                          lockedHint={locked ? SPLIT_DELETE_LOCKED : null}
+                          lockedHint={
+                            locked
+                              ? isCreditSource(transaction)
+                                ? CREDIT_DELETE_LOCKED
+                                : SPLIT_DELETE_LOCKED
+                              : null
+                          }
                           actionTitle="Удалить операцию"
                           aria-label="Удалить операцию"
                           disabled={deletingId === transaction.id}

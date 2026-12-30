@@ -9,10 +9,10 @@ from datetime import date
 from typing import Optional
 
 from app.core.database import get_db
-from app.modules.accounting import schemas, services, split
+from app.modules.accounting import credit, schemas, services, split
 from app.modules.users.dependencies import get_current_user
 from app.modules.users.models import User
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -329,3 +329,90 @@ def get_credit_card_detail(
 ):
     """Детали кредитной карты: расчётный месяц (8–7), выписки, траты, платежи."""
     return services.get_credit_card_detail(db, current_user.id, account_id, today=today)
+
+
+# ============================================================
+# КРЕДИТ (аннуитет / дифференцированные платежи, график, досрочка)
+# ============================================================
+
+
+@router.post("/credit/preview", response_model=schemas.CreditPreviewOut)
+def preview_credit(
+    data: schemas.CreditPreviewIn,
+    current_user: User = Depends(get_current_user),
+):
+    """Предпросмотр графика платежей по параметрам кредита (без БД)."""
+    first_payment_date = data.first_payment_date or credit.add_months(date.today(), 1)
+    try:
+        return schemas.CreditPreviewOut.model_validate(
+            credit.preview(
+                data.amount,
+                data.interest_rate,
+                data.term_months,
+                first_payment_date,
+                data.payment_type,
+            )
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/credit/upcoming", response_model=schemas.CreditUpcomingOut)
+def get_credit_upcoming(
+    accountId: Optional[int] = Query(default=None),
+    limit: int = Query(default=10, ge=1, le=100),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """«Ближайшие платежи по кредитам» — pending-строки, агрегированные по дате."""
+    return credit.upcoming(db, current_user.id, account_id=accountId, limit=limit)
+
+
+@router.get("/credit/{account_id}", response_model=schemas.CreditDetailOut)
+def get_credit_detail(
+    account_id: int,
+    today: Optional[date] = Query(default=None, description="Дата расчёта (YYYY-MM-DD)"),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Детали кредита: график платежей, ближайшие платежи, операции."""
+    return credit.credit_detail(db, current_user.id, account_id, today=today)
+
+
+@router.post("/credit/{account_id}/pay", response_model=schemas.CreditPayOut)
+def pay_credit(
+    account_id: int,
+    data: schemas.CreditPayIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Оплата строк графика: перевод основного долга + расход на проценты."""
+    return credit.pay(
+        db,
+        current_user.id,
+        account_id,
+        payment_ids=data.payment_ids,
+        from_account_id=data.from_account_id,
+        paid_date=data.paid_date,
+        comment=data.comment,
+    )
+
+
+@router.post("/credit/{account_id}/prepay", response_model=schemas.CreditPayOut)
+def prepay_credit(
+    account_id: int,
+    data: schemas.CreditPrepayIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Досрочное погашение суммой: остаток основного долга и пересчёт графика."""
+    return credit.prepay(
+        db,
+        current_user.id,
+        account_id,
+        data.amount,
+        strategy=data.strategy,
+        from_account_id=data.from_account_id,
+        paid_date=data.paid_date,
+        comment=data.comment,
+    )

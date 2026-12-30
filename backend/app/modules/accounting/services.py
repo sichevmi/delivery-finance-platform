@@ -117,7 +117,11 @@ def _date_range_bounds(
 
 def ensure_defaults(db: Session, user_id: int) -> None:
     """Лениво создаёт набор базовых категорий при первом обращении пользователя."""
-    existing = db.query(Category).filter(Category.user_id == user_id).first()
+    existing = (
+        db.query(Category)
+        .filter(Category.user_id == user_id, Category.is_system.is_(False))
+        .first()
+    )
     if existing is not None:
         return
 
@@ -130,46 +134,56 @@ def ensure_defaults(db: Session, user_id: int) -> None:
     logger.info("✅ Accounting default categories created for user %s", user_id)
 
 
-def ensure_interest_category(db: Session, user_id: int, commit: bool = True) -> Category:
-    """Возвращает системную категорию «Проценты по вкладу», создавая её при отсутствии.
+def ensure_system_category(
+    db: Session,
+    user_id: int,
+    name: str,
+    kind: str,
+    icon: Optional[str] = None,
+    color: Optional[str] = None,
+    commit: bool = True,
+) -> Category:
+    """Системная категория по имени: ищем ``name`` + ``kind``, создаём при отсутствии.
 
-    Ищем по ``is_system=True AND kind='income'`` (переименование категории
-    пользователем не ломает поиск). Если у пользователя уже есть категория
-    с таким именем (создана вручную), помечаем её системной и разархивируем.
+    Поиск сначала по имени (в системе уже несколько системных категорий —
+    проценты по вкладу, выдача кредита, проценты по кредиту — поэтому
+    ``is_system`` больше не однозначен). Если по имени не нашли, допускаем
+    fallback по ``is_system=True``, но только когда системная категория этого
+    вида ровно одна (совместимость с переименованными категориями). Ручная
+    категория с нужным именем помечается системной, архив снимается.
     """
     category = (
         db.query(Category)
-        .filter(
-            Category.user_id == user_id,
-            Category.kind == "income",
-            Category.is_system.is_(True),
-        )
+        .filter(Category.user_id == user_id, Category.kind == kind, Category.name == name)
         .first()
     )
     if category is None:
-        category = (
+        system_categories = (
             db.query(Category)
             .filter(
                 Category.user_id == user_id,
-                Category.kind == "income",
-                Category.name == INTEREST_CATEGORY_NAME,
+                Category.kind == kind,
+                Category.is_system.is_(True),
             )
-            .first()
+            .limit(2)
+            .all()
         )
-        if category is not None:
-            category.is_system = True
+        if len(system_categories) == 1:
+            category = system_categories[0]
 
     if category is None:
         category = Category(
             user_id=user_id,
-            name=INTEREST_CATEGORY_NAME,
-            kind="income",
-            icon=INTEREST_CATEGORY_ICON,
-            color=INTEREST_CATEGORY_COLOR,
+            name=name,
+            kind=kind,
+            icon=icon,
+            color=color,
             is_system=True,
         )
         db.add(category)
-    elif category.is_archived:
+    elif not category.is_system:
+        category.is_system = True
+    if category.is_archived:
         category.is_archived = False
 
     if commit:
@@ -178,6 +192,19 @@ def ensure_interest_category(db: Session, user_id: int, commit: bool = True) -> 
     else:
         db.flush()
     return category
+
+
+def ensure_interest_category(db: Session, user_id: int, commit: bool = True) -> Category:
+    """Возвращает системную категорию «Проценты по вкладу», создавая её при отсутствии."""
+    return ensure_system_category(
+        db,
+        user_id,
+        name=INTEREST_CATEGORY_NAME,
+        kind="income",
+        icon=INTEREST_CATEGORY_ICON,
+        color=INTEREST_CATEGORY_COLOR,
+        commit=commit,
+    )
 
 
 # ============================================================
@@ -403,18 +430,34 @@ def _credit_card_stats(db: Session, user_id: int, today: Optional[date] = None) 
     return stats
 
 
+def _credit_accounts_stats(db: Session, user_id: int) -> dict[int, dict]:
+    """Сводка по кредитам (``type='credit'``): ``{account_id: summarize(...)}``.
+
+    Долг, прогресс погашения, ближайший платёж и итоги графика считаются
+    чистой логикой ``credit.summarize`` по строкам ``acc_credit_payments``.
+    """
+    from app.modules.accounting import credit as credit_module
+
+    return credit_module.stats(db, user_id)
+
+
 def _account_out(
     account: Account,
     balance: Decimal,
     split_stats: Optional[dict] = None,
     credit_stats: Optional[dict] = None,
+    loan_stats: Optional[dict] = None,
 ) -> schemas.AccountOut:
     is_split = account.type == "split"
     is_credit = account.type == "credit_card"
+    is_loan = account.type == "credit"
     credit_limit = _to_decimal_opt(account.credit_limit)
     debt = available = nearest_date = nearest_amount = None
     statement_date = grace_days_left = grace_burned = None
     transfer_spent = transfer_remaining = transfer_progress = None
+    monthly_payment = total_interest = total_payment = None
+    paid_amount = paid_principal = paid_interest = None
+    payments_paid = payments_total = progress = None
     if is_split:
         stats = split_stats or {}
         debt = _quantize(_to_decimal(stats.get("debt", ZERO)))
@@ -435,6 +478,22 @@ def _account_out(
         transfer_spent = stats.get("spent", ZERO)
         transfer_remaining = stats.get("remaining")
         transfer_progress = stats.get("progress")
+    elif is_loan:
+        stats = loan_stats or {}
+        debt = _quantize(_to_decimal(stats.get("debt", ZERO)))
+        # Кредит — обязательство: баланс счёта показываем отрицательным (минус долг)
+        balance = -debt
+        nearest_date = stats.get("nearest_date")
+        nearest_amount = stats.get("nearest_amount")
+        monthly_payment = stats.get("monthly_payment")
+        total_interest = stats.get("total_interest")
+        total_payment = stats.get("total_payment")
+        paid_amount = stats.get("paid_amount")
+        paid_principal = stats.get("paid_principal")
+        paid_interest = stats.get("paid_interest")
+        payments_paid = stats.get("payments_paid")
+        payments_total = stats.get("payments_total")
+        progress = stats.get("progress")
     return schemas.AccountOut(
         id=account.id,
         name=account.name,
@@ -466,6 +525,18 @@ def _account_out(
         transfer_limit_spent=transfer_spent,
         transfer_limit_remaining=transfer_remaining,
         transfer_limit_progress=transfer_progress,
+        term_months=account.term_months,
+        payment_type=account.payment_type,
+        first_payment_date=account.first_payment_date,
+        monthly_payment=_to_decimal_opt(monthly_payment),
+        total_interest=_to_decimal_opt(total_interest),
+        total_payment=_to_decimal_opt(total_payment),
+        paid_amount=_to_decimal_opt(paid_amount),
+        paid_principal=_to_decimal_opt(paid_principal),
+        paid_interest=_to_decimal_opt(paid_interest),
+        payments_paid=payments_paid,
+        payments_total=payments_total,
+        progress=progress,
         is_archived=account.is_archived,
         created_at=account.created_at,
         updated_at=account.updated_at,
@@ -499,7 +570,7 @@ def _validate_payment_account(
     """Проверяет счёт-источник платежей (сплит/кредитная карта).
 
     Требования: существует у пользователя, не в архиве, не сплит-счёт,
-    не кредитная карта и не сам счёт.
+    не кредитная карта, не кредит и не сам счёт.
     """
     if payment_account_id is None:
         return
@@ -524,6 +595,8 @@ def _validate_payment_account(
         raise HTTPException(
             status_code=400, detail="Счёт для платежей не может быть кредитной картой"
         )
+    if account.type == "credit":
+        raise HTTPException(status_code=400, detail="Счёт для платежей не может быть кредитом")
 
 
 # Поля условий кредитной карты: доступны только для type='credit_card'.
@@ -555,6 +628,62 @@ def _reset_credit_card_terms(account: Account) -> None:
     account.transfer_limit = None
 
 
+# Поля условий кредита: доступны только для type='credit'.
+_LOAN_TERM_FIELDS = ("term_months", "payment_type", "first_payment_date")
+
+
+def _validate_loan_terms(
+    db: Session,
+    user_id: int,
+    credit_limit: Optional[Decimal],
+    interest_rate: Optional[Decimal],
+    term_months: Optional[int],
+    payment_type: Optional[str],
+    first_payment_date: Optional[date],
+    payment_account_id: Optional[int],
+    self_id: Optional[int] = None,
+) -> None:
+    """Проверяет обязательные условия счёта «Кредит» (``type='credit'``).
+
+    Все шесть условий обязательны (сумма, ставка, срок, тип платежей, дата
+    первого платежа, счёт для платежей), срок/тип платежей — по правилам
+    ``credit.validate_params``.
+    """
+    from app.modules.accounting import credit as credit_module
+
+    if credit_limit is None:
+        raise HTTPException(status_code=400, detail="Для счёта «Кредит» укажите сумму кредита")
+    if _to_decimal(credit_limit) <= ZERO:
+        raise HTTPException(status_code=400, detail="Сумма кредита должна быть больше нуля")
+    if interest_rate is None:
+        raise HTTPException(status_code=400, detail="Для счёта «Кредит» укажите ставку")
+    if term_months is None:
+        raise HTTPException(status_code=400, detail="Для счёта «Кредит» укажите срок в месяцах")
+    if payment_type is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Для счёта «Кредит» укажите тип платежей (annuity или differentiated)",
+        )
+    if first_payment_date is None:
+        raise HTTPException(
+            status_code=400, detail="Для счёта «Кредит» укажите дату первого платежа"
+        )
+    if payment_account_id is None:
+        raise HTTPException(status_code=400, detail="Для счёта «Кредит» укажите счёт для платежей")
+    try:
+        credit_module.validate_params(term_months, payment_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _validate_payment_account(db, user_id, payment_account_id, self_id=self_id)
+
+
+def _reset_loan_terms(account: Account) -> None:
+    """Сбрасывает условия кредита при смене типа счёта."""
+    account.term_months = None
+    account.payment_type = None
+    account.first_payment_date = None
+
+
 def list_accounts(
     db: Session, user_id: int, include_archived: bool = False
 ) -> list[schemas.AccountOut]:
@@ -565,16 +694,26 @@ def list_accounts(
     deltas = _account_balances(db, user_id)
     split_stats = _split_accounts_stats(db, user_id)
     credit_stats = _credit_card_stats(db, user_id)
+    loan_stats = _credit_accounts_stats(db, user_id)
     result = []
     for a in accounts:
         balance = _to_decimal(a.initial_balance) + deltas.get(a.id, ZERO)
-        result.append(_account_out(a, balance, split_stats.get(a.id), credit_stats.get(a.id)))
+        result.append(
+            _account_out(
+                a,
+                balance,
+                split_stats.get(a.id),
+                credit_stats.get(a.id),
+                loan_stats.get(a.id),
+            )
+        )
     return result
 
 
 def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> schemas.AccountOut:
     _validate_condition_account(db, user_id, data.condition_account_id)
     has_credit_terms = any(getattr(data, field) is not None for field in _CREDIT_CARD_TERM_FIELDS)
+    has_loan_terms = any(getattr(data, field) is not None for field in _LOAN_TERM_FIELDS)
     if data.type == "split":
         if data.credit_limit is None:
             raise HTTPException(status_code=400, detail="Для счёта «Сплит» укажите кредитный лимит")
@@ -591,7 +730,28 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
             )
         _validate_credit_card_terms(data.statement_day, data.payment_day)
         _validate_payment_account(db, user_id, data.payment_account_id)
-    elif data.credit_limit is not None or data.payment_account_id is not None or has_credit_terms:
+    elif data.type == "credit":
+        if has_credit_terms:
+            raise HTTPException(
+                status_code=400,
+                detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
+            )
+        _validate_loan_terms(
+            db,
+            user_id,
+            credit_limit=data.credit_limit,
+            interest_rate=data.interest_rate,
+            term_months=data.term_months,
+            payment_type=data.payment_type,
+            first_payment_date=data.first_payment_date,
+            payment_account_id=data.payment_account_id,
+        )
+    elif (
+        data.credit_limit is not None
+        or data.payment_account_id is not None
+        or has_credit_terms
+        or has_loan_terms
+    ):
         raise HTTPException(
             status_code=400,
             detail="Кредитный лимит, счёт для платежей и условия кредитной карты доступны "
@@ -599,6 +759,7 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
         )
     is_split = data.type == "split"
     is_credit = data.type == "credit_card"
+    is_loan = data.type == "credit"
     account = Account(
         user_id=user_id,
         name=data.name,
@@ -613,23 +774,36 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
         interest_payout=data.interest_payout,
         condition_type=data.condition_type,
         condition_amount=_to_decimal_opt(data.condition_amount),
-        credit_limit=_to_decimal_opt(data.credit_limit) if is_split or is_credit else None,
-        payment_account_id=(data.payment_account_id if is_split or is_credit else None),
+        credit_limit=(
+            _to_decimal_opt(data.credit_limit) if is_split or is_credit or is_loan else None
+        ),
+        payment_account_id=(data.payment_account_id if is_split or is_credit or is_loan else None),
         statement_day=cc.STATEMENT_DAY if is_credit else None,
         payment_day=cc.PAYMENT_DAY if is_credit else None,
         grace_period_days=(
             (data.grace_period_days or cc.DEFAULT_GRACE_DAYS) if is_credit else None
         ),
         transfer_limit=_to_decimal_opt(data.transfer_limit) if is_credit else None,
+        term_months=data.term_months if is_loan else None,
+        payment_type=data.payment_type if is_loan else None,
+        first_payment_date=data.first_payment_date if is_loan else None,
     )
     db.add(account)
+    db.flush()
+    if is_loan:
+        # Выдача кредита (income на счёт-источник) + график платежей
+        from app.modules.accounting import credit as credit_module
+
+        credit_module.create_loan(db, account)
     db.commit()
     db.refresh(account)
     credit_stats = _credit_card_stats(db, user_id).get(account.id)
+    loan_stats = _credit_accounts_stats(db, user_id).get(account.id)
     return _account_out(
         account,
         _to_decimal(account.initial_balance),
         credit_stats=credit_stats,
+        loan_stats=loan_stats,
     )
 
 
@@ -655,6 +829,7 @@ def update_account(
     db: Session, user_id: int, account_id: int, data: schemas.AccountUpdate
 ) -> schemas.AccountOut:
     account = _get_account_or_404(db, user_id, account_id)
+    original_type = account.type
     payload = data.model_dump(exclude_unset=True)
     for field in ("name", "type", "currency"):
         if field in payload and payload[field] is not None:
@@ -673,6 +848,15 @@ def update_account(
         else account.payment_account_id
     )
     has_credit_terms = any(payload.get(field) is not None for field in _CREDIT_CARD_TERM_FIELDS)
+    if new_type != original_type and original_type == "credit":
+        # Кредит с графиком платежей нельзя превратить в счёт другого типа
+        from app.modules.accounting import credit as credit_module
+
+        if credit_module.has_payments(db, user_id, account.id):
+            raise HTTPException(
+                status_code=400,
+                detail="По счёту «Кредит» есть график платежей — тип счёта менять нельзя",
+            )
     if new_type == "split":
         if credit_limit is None:
             raise HTTPException(status_code=400, detail="Для счёта «Сплит» укажите кредитный лимит")
@@ -701,8 +885,60 @@ def update_account(
         )
         if "transfer_limit" in payload:
             account.transfer_limit = _to_decimal_opt(payload["transfer_limit"])
+    elif new_type == "credit":
+        from app.modules.accounting import credit as credit_module
+
+        effective_rate = (
+            payload["interest_rate"] if "interest_rate" in payload else account.interest_rate
+        )
+        effective_term = payload["term_months"] if "term_months" in payload else account.term_months
+        effective_payment_type = (
+            payload["payment_type"] if "payment_type" in payload else account.payment_type
+        )
+        effective_first_date = (
+            payload["first_payment_date"]
+            if "first_payment_date" in payload
+            else account.first_payment_date
+        )
+        if has_credit_terms:
+            raise HTTPException(
+                status_code=400,
+                detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
+            )
+        _validate_loan_terms(
+            db,
+            user_id,
+            credit_limit=credit_limit,
+            interest_rate=effective_rate,
+            term_months=effective_term,
+            payment_type=effective_payment_type,
+            first_payment_date=effective_first_date,
+            payment_account_id=payment_account_id,
+            self_id=account.id,
+        )
+        conditions_changed = (
+            _to_decimal_opt(credit_limit) != _to_decimal_opt(account.credit_limit)
+            or _to_decimal_opt(effective_rate) != _to_decimal_opt(account.interest_rate)
+            or effective_term != account.term_months
+            or effective_payment_type != account.payment_type
+            or effective_first_date != account.first_payment_date
+        )
+        if conditions_changed and credit_module.has_paid_payments(db, user_id, account.id):
+            raise HTTPException(
+                status_code=400, detail="Условия кредита нельзя менять после первой оплаты"
+            )
+        account.credit_limit = _to_decimal(credit_limit)
+        account.interest_rate = _to_decimal_opt(effective_rate)
+        account.term_months = effective_term
+        account.payment_type = effective_payment_type
+        account.first_payment_date = effective_first_date
+        account.payment_account_id = payment_account_id
+        _reset_credit_card_terms(account)
+        if conditions_changed:
+            # Условия поменялись до первой оплаты — график пересобирается
+            credit_module.reschedule(db, account)
     else:
-        if account.type in ("split", "credit_card") and credit_limit is not None:
+        if account.type in ("split", "credit_card", "credit") and credit_limit is not None:
             raise HTTPException(
                 status_code=400,
                 detail="Кредитный лимит доступен только для счетов «Сплит» и «Кредитная карта»",
@@ -717,9 +953,16 @@ def update_account(
                 status_code=400,
                 detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
             )
+        if any(payload.get(field) is not None for field in _LOAN_TERM_FIELDS):
+            raise HTTPException(
+                status_code=400,
+                detail="Срок, тип платежей и дата первого платежа доступны "
+                "только для счёта «Кредит»",
+            )
         account.credit_limit = None
         account.payment_account_id = None
         _reset_credit_card_terms(account)
+        _reset_loan_terms(account)
 
     if "condition_account_id" in payload:
         _validate_condition_account(
@@ -744,6 +987,7 @@ def update_account(
         balance,
         _split_accounts_stats(db, user_id).get(account.id),
         _credit_card_stats(db, user_id).get(account.id),
+        _credit_accounts_stats(db, user_id).get(account.id),
     )
 
 
@@ -767,6 +1011,13 @@ def delete_account(db: Session, user_id: int, account_id: int) -> None:
         raise HTTPException(
             status_code=400, detail="Нельзя удалить сплит-счёт с покупками — закройте их"
         )
+    from app.modules.accounting import credit as credit_module
+
+    if credit_module.has_payments(db, user_id, account_id):
+        raise HTTPException(
+            status_code=400,
+            detail="Нельзя удалить счёт «Кредит» с графиком платежей — сначала закройте кредит",
+        )
     # Страховка для диалектов без FK ON DELETE SET NULL (SQLite в тестах):
     # снимаем ссылки «счёт-условие» у накопительных счетов пользователя.
     db.query(Account).filter(
@@ -776,9 +1027,6 @@ def delete_account(db: Session, user_id: int, account_id: int) -> None:
     db.query(Account).filter(
         Account.user_id == user_id, Account.payment_account_id == account_id
     ).update({Account.payment_account_id: None}, synchronize_session=False)
-    db.delete(account)
-    db.commit()
-
     db.delete(account)
     db.commit()
 
@@ -1011,6 +1259,11 @@ def _validate_transaction_refs(
             status_code=400,
             detail="Операции по сплит-счёту создаются только через покупки в сплит",
         )
+    if account.type == "credit":
+        raise HTTPException(
+            status_code=400,
+            detail="Операции по счёту «Кредит» создаются через раздел «Кредит»",
+        )
     category = _get_category_or_404(db, user_id, category_id)
     if category.is_archived:
         raise HTTPException(status_code=400, detail="Категория в архиве — выберите другую")
@@ -1019,14 +1272,27 @@ def _validate_transaction_refs(
 
 # Операции, созданные сплитом: правятся/удаляются только через раздел «Сплит».
 SPLIT_LOCKED_SOURCES = ("split_purchase", "split_payment")
+# Операции, созданные кредитом: правятся/удаляются только через раздел «Кредит».
+CREDIT_LOCKED_SOURCES = ("credit_disbursement", "credit_payment", "credit_interest")
 
 
-def _ensure_not_split_locked(transaction: Transaction) -> None:
+def _ensure_not_locked(transaction: Transaction) -> None:
+    """Запрещает ручную правку/удаление операций, созданных сплитом и кредитом."""
     if transaction.source in SPLIT_LOCKED_SOURCES:
         raise HTTPException(
             status_code=400,
             detail="Операция создана сплитом — измените её через платежи по сплиту",
         )
+    if transaction.source in CREDIT_LOCKED_SOURCES:
+        raise HTTPException(
+            status_code=400,
+            detail="Операция создана кредитом — измените её через раздел «Кредит»",
+        )
+
+
+def _ensure_not_split_locked(transaction: Transaction) -> None:
+    """Прежнее имя проверки блокировок операций (сплит + кредит)."""
+    _ensure_not_locked(transaction)
 
 
 def _validate_transfer_refs(
@@ -1050,7 +1316,24 @@ def _validate_transfer_refs(
             status_code=400,
             detail="Платежи по сплиту оформляются через раздел «Сплит», а не переводом",
         )
+    if "credit" in (from_account.type, to_account.type):
+        raise HTTPException(
+            status_code=400,
+            detail="Погашение кредита оформляется через раздел «Кредит», а не переводом",
+        )
     return from_account, to_account
+
+
+# Выдача кредита — не доход пользователя: операции с этим ``source`` исключаем из отчётов.
+LOAN_DISBURSEMENT_SOURCE = "credit_disbursement"
+
+
+def _without_loan_disbursement():
+    """Условие «операция не является выдачей кредита» (NULL-safe по ``source``)."""
+    return or_(
+        Transaction.source.is_(None),
+        Transaction.source != LOAN_DISBURSEMENT_SOURCE,
+    )
 
 
 def _transactions_filters(
@@ -1198,7 +1481,7 @@ def update_transaction(
     db: Session, user_id: int, transaction_id: int, data: schemas.TransactionUpdate
 ) -> schemas.TransactionOut:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
-    _ensure_not_split_locked(transaction)
+    _ensure_not_locked(transaction)
     payload = data.model_dump(exclude_unset=True)
 
     if transaction.kind == "transfer":
@@ -1250,7 +1533,7 @@ def update_transaction(
 
 def delete_transaction(db: Session, user_id: int, transaction_id: int) -> None:
     transaction = _get_transaction_or_404(db, user_id, transaction_id)
-    _ensure_not_split_locked(transaction)
+    _ensure_not_locked(transaction)
     db.delete(transaction)
     db.commit()
 
@@ -1266,6 +1549,8 @@ def report_summary(
     conditions = _transactions_filters(user_id, date_from, date_to)
     # Переводы не являются доходом или расходом — в сводку не попадают
     conditions.append(Transaction.kind != "transfer")
+    # Выдача кредита — не доход: в сводку не попадает
+    conditions.append(_without_loan_disbursement())
     rows = (
         db.query(
             Transaction.kind,
@@ -1308,7 +1593,7 @@ def report_by_category(
             func.coalesce(func.sum(Transaction.amount), 0),
         )
         .join(Category, Transaction.category_id == Category.id)
-        .filter(*conditions, Transaction.kind != "transfer")
+        .filter(*conditions, Transaction.kind != "transfer", _without_loan_disbursement())
         .group_by(Transaction.category_id, Category.name)
         .all()
     )
@@ -1342,6 +1627,7 @@ def report_monthly(db: Session, user_id: int, year: int) -> schemas.MonthlyRepor
             Transaction.occurred_at >= start,
             Transaction.occurred_at < end,
             Transaction.kind != "transfer",
+            _without_loan_disbursement(),
         )
         .all()
     )
@@ -1384,7 +1670,7 @@ def report_daily(
 
     rows = (
         db.query(day, func.coalesce(func.sum(Transaction.amount), 0))
-        .filter(*conditions, Transaction.kind != "transfer")
+        .filter(*conditions, Transaction.kind != "transfer", _without_loan_disbursement())
         .group_by(day)
         .order_by(day.asc())
         .all()

@@ -11,15 +11,28 @@ from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
-AccountType = Literal["cash", "card", "savings", "split", "credit_card"]
+AccountType = Literal["cash", "card", "savings", "split", "credit_card", "credit"]
 Kind = Literal["income", "expense"]
 # Вид операции: у перевода нет категории, есть счёт-получатель.
 TransactionKind = Literal["income", "expense", "transfer"]
 ConditionType = Literal["daily_spend"]
 InterestPayout = Literal["daily"]
-TransactionSource = Literal["manual", "interest", "import", "split_purchase", "split_payment"]
+TransactionSource = Literal[
+    "manual",
+    "interest",
+    "import",
+    "split_purchase",
+    "split_payment",
+    "credit_disbursement",
+    "credit_payment",
+    "credit_interest",
+]
 SplitFrequency = Literal["monthly", "biweekly"]
 SplitStrategy = Literal["recalc", "credit_next"]
+# Тип платежей по кредиту: аннуитет (равные платежи) | дифференцированный.
+PaymentType = Literal["annuity", "differentiated"]
+# Стратегия досрочного погашения кредита: пересчёт платежа | сокращение срока.
+CreditPrepayStrategy = Literal["payment", "term"]
 
 # Ставки — в процентах годовых (13.000 = 13%).
 RATE_MAX = Decimal("1000")
@@ -60,6 +73,10 @@ class AccountCreate(AccountingBase):
     payment_day: Optional[int] = None  # день платежа (фикс 1, иное — 400)
     grace_period_days: Optional[int] = Field(default=None, gt=0, le=120)
     transfer_limit: Optional[Decimal] = Field(default=None, ge=0)
+    # --- кредит (type='credit'): срок, тип платежей, дата первого платежа ---
+    term_months: Optional[int] = Field(default=None, ge=1, le=600)
+    payment_type: Optional[PaymentType] = None
+    first_payment_date: Optional[date] = None
 
     @field_validator("currency")
     @classmethod
@@ -90,6 +107,10 @@ class AccountUpdate(AccountingBase):
     payment_day: Optional[int] = None
     grace_period_days: Optional[int] = Field(default=None, gt=0, le=120)
     transfer_limit: Optional[Decimal] = Field(default=None, ge=0)
+    # --- кредит: условия пересобирают график (до первой оплаты) ---
+    term_months: Optional[int] = Field(default=None, ge=1, le=600)
+    payment_type: Optional[PaymentType] = None
+    first_payment_date: Optional[date] = None
 
     @field_validator("currency")
     @classmethod
@@ -131,6 +152,20 @@ class AccountOut(AccountingBase):
     transfer_limit_spent: Optional[Decimal] = None  # переводов за расчётный месяц (8–7)
     transfer_limit_remaining: Optional[Decimal] = None  # осталось (>= 0)
     transfer_limit_progress: Optional[float] = None  # потрачено / лимит * 100
+    # --- кредит (type='credit'): условия ---
+    term_months: Optional[int] = None  # срок кредита, месяцев
+    payment_type: Optional[str] = None  # annuity | differentiated
+    first_payment_date: Optional[date] = None  # дата первого платежа
+    # --- кредит: вычисляемые поля (только для type='credit') ---
+    monthly_payment: Optional[Decimal] = None  # платёж (аннуитет) / первый платёж (дифф.)
+    total_interest: Optional[Decimal] = None  # проценты за весь срок по графику
+    total_payment: Optional[Decimal] = None  # сумма всех платежей по графику
+    paid_amount: Optional[Decimal] = None  # выплачено всего (principal + interest)
+    paid_principal: Optional[Decimal] = None  # выплачено основного долга
+    paid_interest: Optional[Decimal] = None  # выплачено процентов
+    payments_paid: Optional[int] = None  # оплачено платежей
+    payments_total: Optional[int] = None  # всего платежей в графике
+    progress: Optional[float] = None  # доля погашенного основного долга, % (0..100)
     is_archived: bool
     created_at: Optional[datetime]
     updated_at: Optional[datetime]
@@ -435,4 +470,121 @@ class CreditCardDetailOut(AccountingBase):
     statements: list[CreditCardStatementOut] = Field(default_factory=list)
     charges: list[CreditCardChargeOut] = Field(default_factory=list)
     upcoming_payments: list[CreditCardStatementOut] = Field(default_factory=list)
+    operations: list[TransactionOut] = Field(default_factory=list)
+
+
+# ============================================================
+# КРЕДИТ (аннуитет / дифференцированные платежи, график, проценты)
+# ============================================================
+
+
+class CreditScheduleItem(AccountingBase):
+    """Строка графика кредита: платёж, основной долг, проценты, остаток."""
+
+    index: int  # номер платежа (1..n)
+    due_date: date
+    amount: Decimal  # principal + interest
+    principal: Decimal  # основной долг
+    interest: Decimal  # проценты
+    balance_after: Decimal  # остаток основного долга после платежа
+
+
+class CreditPreviewIn(AccountingBase):
+    """Параметры предпросмотра графика кредита (без создания счёта)."""
+
+    amount: Decimal = Field(gt=0)
+    interest_rate: Decimal = Field(ge=0)
+    term_months: int = Field(ge=1, le=600)
+    payment_type: str = "annuity"
+    first_payment_date: Optional[date] = None
+
+
+class CreditPreviewOut(AccountingBase):
+    """Предпросмотр графика по параметрам кредита (без создания счёта)."""
+
+    amount: Decimal
+    interest_rate: Decimal
+    term_months: int
+    payment_type: str  # annuity | differentiated
+    first_payment_date: date
+    monthly_payment: Decimal  # платёж (аннуитет) / первый платёж (дифф.)
+    total_interest: Decimal
+    total_payment: Decimal
+    schedule: list[CreditScheduleItem] = Field(default_factory=list)
+
+
+class CreditPaymentOut(AccountingBase):
+    """Строка графика кредита с эффективным статусом."""
+
+    id: int
+    account_id: int
+    due_date: date
+    amount: Decimal
+    principal: Decimal
+    interest: Decimal
+    balance_after: Decimal  # остаток основного долга после платежа
+    paid: bool
+    paid_date: Optional[date] = None
+    # эффективный статус: paid | overdue | pending (в БД только paid/pending)
+    status: str
+    # early — оплачен раньше даты платежа, scheduled — в дату или позже
+    paid_kind: Optional[str] = None
+    transaction_id: Optional[int] = None  # перевод на основной долг
+    interest_transaction_id: Optional[int] = None  # расход на проценты
+
+
+class CreditPayIn(AccountingBase):
+    """Оплата строк графика кредита (плановый или досрочный платёж по строкам)."""
+
+    payment_ids: list[int] = Field(min_length=1)
+    from_account_id: Optional[int] = None
+    paid_date: Optional[date] = None
+    comment: Optional[str] = Field(default=None, max_length=500)
+
+
+class CreditPrepayIn(AccountingBase):
+    """Досрочное погашение кредита суммой (пересчёт графика)."""
+
+    amount: Decimal = Field(gt=0)
+    # payment — пересчитать платёж (срок и даты те же), term — сократить срок
+    strategy: CreditPrepayStrategy = "payment"
+    from_account_id: Optional[int] = None
+    paid_date: Optional[date] = None
+    comment: Optional[str] = Field(default=None, max_length=500)
+
+
+class CreditPayOut(AccountingBase):
+    """Результат оплаты/досрочного погашения: операции + график после операции."""
+
+    transaction_id: int  # перевод на основной долг (source='credit_payment')
+    interest_transaction_id: Optional[int] = None  # расход на проценты
+    amount: Decimal  # сумма перевода на основной долг
+    principal: Decimal  # погашено основного долга
+    interest: Decimal  # уплачено процентов
+    schedule: list[CreditPaymentOut] = Field(default_factory=list)
+
+
+class CreditUpcomingItem(AccountingBase):
+    """Агрегат платежей по дате: сумма pending-платежей по всем кредитам на дату."""
+
+    date: date
+    amount: Decimal
+    principal: Decimal
+    interest: Decimal
+    count: int
+    is_overdue: bool = False
+
+
+class CreditUpcomingOut(AccountingBase):
+    items: list[CreditUpcomingItem] = Field(default_factory=list)
+    total: Decimal = Field(default=Decimal("0.00"))
+    total_interest: Decimal = Field(default=Decimal("0.00"))
+
+
+class CreditDetailOut(AccountingBase):
+    """Детали кредита: график, ближайшие платежи, операции."""
+
+    account: AccountOut
+    schedule: list[CreditPaymentOut] = Field(default_factory=list)
+    upcoming_payments: list[CreditUpcomingItem] = Field(default_factory=list)
     operations: list[TransactionOut] = Field(default_factory=list)

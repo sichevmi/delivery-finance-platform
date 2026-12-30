@@ -1,6 +1,6 @@
 import { apiFetch } from "./client";
 
-export type AccountType = "cash" | "card" | "savings" | "split" | "credit_card";
+export type AccountType = "cash" | "card" | "savings" | "split" | "credit_card" | "credit";
 /** Вид категории/отчёта — только доход или расход. */
 export type Kind = "income" | "expense";
 /** Вид операции: у перевода нет категории, есть счёт-получатель. */
@@ -12,9 +12,16 @@ export type TransactionSource =
   | "interest"
   | "import"
   | "split_purchase"
-  | "split_payment";
+  | "split_payment"
+  | "credit_disbursement"
+  | "credit_payment"
+  | "credit_interest";
 export type SplitFrequency = "monthly" | "biweekly";
 export type SplitStrategy = "recalc" | "credit_next";
+/** Тип платежей по кредиту: аннуитет (равные платежи) | дифференцированный. */
+export type CreditPaymentType = "annuity" | "differentiated";
+/** Стратегия досрочного погашения кредита: пересчёт платежа | сокращение срока. */
+export type CreditPrepayStrategy = "payment" | "term";
 
 // Денежные поля приходят с backend как Decimal (в JSON — строка "123.45"),
 // поэтому в интерфейсах они типизированы как string и парсятся через Number().
@@ -73,6 +80,32 @@ export interface Account {
   transferLimitRemaining: string | null;
   /** Потрачено / лимит * 100. */
   transferLimitProgress: number | null;
+  // --- кредит (условия, только type="credit") ---
+  /** Срок кредита, месяцев. */
+  termMonths: number | null;
+  /** Тип платежей: аннуитет (равные) или дифференцированный. */
+  paymentType: CreditPaymentType | null;
+  /** Дата первого платежа (YYYY-MM-DD). */
+  firstPaymentDate: string | null;
+  // --- кредит (вычисляемые поля, только type="credit") ---
+  /** Платёж (аннуитет) или первый платёж (дифференцированный). */
+  monthlyPayment: string | null;
+  /** Проценты за весь срок по графику. */
+  totalInterest: string | null;
+  /** Сумма всех платежей по графику. */
+  totalPayment: string | null;
+  /** Выплачено всего (основной долг + проценты). */
+  paidAmount: string | null;
+  /** Выплачено основного долга. */
+  paidPrincipal: string | null;
+  /** Выплачено процентов. */
+  paidInterest: string | null;
+  /** Оплачено платежей. */
+  paymentsPaid: number | null;
+  /** Всего платежей в графике. */
+  paymentsTotal: number | null;
+  /** Доля погашенного основного долга, % (0..100). */
+  progress: number | null;
   isArchived: boolean;
   createdAt: string | null;
   updatedAt: string | null;
@@ -98,6 +131,10 @@ export interface AccountPayload {
   paymentDay?: number | null;
   gracePeriodDays?: number | null;
   transferLimit?: string | null;
+  /** Условия кредита (только type="credit"): срок, тип платежей, дата первого платежа. */
+  termMonths?: number | null;
+  paymentType?: CreditPaymentType | null;
+  firstPaymentDate?: string | null;
   isArchived?: boolean;
 }
 
@@ -560,4 +597,143 @@ export function getCreditCardDetail(accountId: number, today?: string): Promise<
   return apiFetch<CreditCardDetail>(
     `/accounting/credit-card/${accountId}${buildQuery({ today })}`,
   );
+}
+
+// ---------- Кредит (аннуитет / дифференцированные платежи, график, досрочка) ----------
+
+/** Статус строки графика: paid — оплачен, overdue — просрочен, pending — ждёт оплаты. */
+export type CreditPaymentStatus = "pending" | "paid" | "overdue";
+/** early — оплачен раньше даты графика, scheduled — в срок или позже. */
+export type CreditPaidKind = "early" | "scheduled";
+
+export interface CreditPreviewInput {
+  /** Сумма кредита, ₽. */
+  amount: string;
+  /** Ставка, % годовых. */
+  interestRate: string;
+  termMonths: number;
+  paymentType?: CreditPaymentType;
+  firstPaymentDate?: string | null;
+}
+
+export interface CreditScheduleItem {
+  /** Номер платежа (1..n). */
+  index: number;
+  dueDate: string;
+  /** Платёж = основной долг + проценты. */
+  amount: string;
+  principal: string;
+  interest: string;
+  /** Остаток основного долга после платежа. */
+  balanceAfter: string;
+}
+
+export interface CreditPreview {
+  amount: string;
+  interestRate: string;
+  termMonths: number;
+  paymentType: CreditPaymentType;
+  firstPaymentDate: string;
+  /** Платёж (аннуитет) или первый платёж (дифференцированный). */
+  monthlyPayment: string;
+  totalInterest: string;
+  totalPayment: string;
+  schedule: CreditScheduleItem[];
+}
+
+export interface CreditPayment {
+  id: number;
+  accountId: number;
+  dueDate: string;
+  amount: string;
+  principal: string;
+  interest: string;
+  /** Остаток основного долга после платежа. */
+  balanceAfter: string;
+  paid: boolean;
+  paidDate: string | null;
+  status: CreditPaymentStatus;
+  paidKind: CreditPaidKind | null;
+  /** Перевод на основной долг (source="credit_payment"). */
+  transactionId: number | null;
+  /** Расход на проценты (source="credit_interest"). */
+  interestTransactionId: number | null;
+}
+
+export interface CreditPayPayload {
+  paymentIds: number[];
+  fromAccountId?: number | null;
+  paidDate?: string | null;
+  comment?: string | null;
+}
+
+export interface CreditPrepayPayload {
+  amount: string;
+  strategy?: CreditPrepayStrategy;
+  fromAccountId?: number | null;
+  paidDate?: string | null;
+  comment?: string | null;
+}
+
+export interface CreditPayResult {
+  transactionId: number;
+  interestTransactionId: number | null;
+  amount: string;
+  principal: string;
+  interest: string;
+  schedule: CreditPayment[];
+}
+
+export interface CreditUpcomingItem {
+  date: string;
+  amount: string;
+  principal: string;
+  interest: string;
+  count: number;
+  isOverdue: boolean;
+}
+
+export interface CreditUpcoming {
+  items: CreditUpcomingItem[];
+  total: string;
+  totalInterest: string;
+}
+
+export interface CreditDetail {
+  account: Account;
+  schedule: CreditPayment[];
+  upcomingPayments: CreditUpcomingItem[];
+  operations: Transaction[];
+}
+
+export function previewCredit(payload: CreditPreviewInput): Promise<CreditPreview> {
+  return apiFetch<CreditPreview>("/accounting/credit/preview", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getCreditDetail(accountId: number, today?: string): Promise<CreditDetail> {
+  return apiFetch<CreditDetail>(`/accounting/credit/${accountId}${buildQuery({ today })}`);
+}
+
+export function payCredit(accountId: number, payload: CreditPayPayload): Promise<CreditPayResult> {
+  return apiFetch<CreditPayResult>(`/accounting/credit/${accountId}/pay`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function prepayCredit(
+  accountId: number,
+  payload: CreditPrepayPayload,
+): Promise<CreditPayResult> {
+  return apiFetch<CreditPayResult>(`/accounting/credit/${accountId}/prepay`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function getCreditUpcoming(accountId?: number, limit = 10): Promise<CreditUpcoming> {
+  return apiFetch<CreditUpcoming>(`/accounting/credit/upcoming${buildQuery({ accountId, limit })}`);
 }
