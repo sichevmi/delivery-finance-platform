@@ -349,6 +349,61 @@ def rebuild_pending(
 
 
 # ============================================================
+# ФАКТИЧЕСКАЯ СУММА ПЛАТЕЖА (ОТКЛОНЕНИЕ ОТ ГРАФИКА)
+# ============================================================
+
+
+def split_by_amount(row: dict, amount) -> tuple[Decimal, Decimal]:
+    """Проценты — плановые (не пересчитываются), остаток суммы — в основной долг.
+
+    ``amount`` меньше процентов → ``ValueError``.
+    """
+    actual = money(amount)
+    interest = money(row["interest"])
+    if actual <= ZERO:
+        raise ValueError("Сумма платежа должна быть больше нуля")
+    if actual < interest:
+        raise ValueError(f"Сумма платежа меньше начисленных процентов: {interest}")
+    return interest, money(actual - interest)
+
+
+def apply_principal_delta(rows: Sequence[dict], delta) -> list[dict]:
+    """Сдвиг основного долга по хвосту графика на отклонение факта от плана.
+
+    ``delta > 0`` (переплата) — уменьшаем ``principal`` с последней строки
+    каскадом (обнулилась — идём к предыдущей); ``delta < 0`` (недоплата) —
+    увеличиваем ``principal`` последней строки. ``amount`` строки всегда
+    ``principal + interest``, строки с ``amount = 0`` отбрасываются. Даты,
+    проценты и ``balance_after`` строк не меняются.
+
+    Переплата больше остатка основного долга → ``ValueError``.
+    """
+    result = [dict(row) for row in rows]
+    deviation = money(delta)
+    if deviation == ZERO:
+        return result
+    if deviation < ZERO:
+        if not result:
+            raise ValueError("Нет строк графика для корректировки")
+        last = result[-1]
+        last["principal"] = money(last["principal"] - deviation)
+        last["amount"] = money(last["principal"] + last["interest"])
+        return result
+    rest = deviation
+    for row in reversed(result):
+        if rest <= ZERO:
+            break
+        principal = money(row["principal"])
+        cut = rest if rest < principal else principal
+        row["principal"] = money(principal - cut)
+        row["amount"] = money(row["principal"] + row["interest"])
+        rest = money(rest - cut)
+    if rest > ZERO:
+        raise ValueError("Сумма больше остатка основного долга")
+    return [row for row in result if money(row["amount"]) > ZERO]
+
+
+# ============================================================
 # СТАТУСЫ И ПРОГРЕСС
 # ============================================================
 
@@ -380,7 +435,8 @@ def summarize(rows: Iterable[dict], today: date) -> dict:
     """Сводка по строкам графика: выплачено/осталось/прогресс/ближайший платёж.
 
     ``rows`` — строки с ключами ``principal``, ``interest``, ``amount``,
-    ``due_date``, ``paid``, ``paid_date``. Возвращает словарь, который
+    ``due_date``, ``paid``, ``paid_date``, ``paid_amount`` (фактически
+    уплачено; ``None`` — считаем по ``amount``). Возвращает словарь, который
     сервис раскладывает в поля ``AccountOut``.
     """
     rows = list(rows)
@@ -401,10 +457,14 @@ def summarize(rows: Iterable[dict], today: date) -> dict:
         payments_paid += 1
         paid_principal += money(row["principal"])
         paid_interest += money(row["interest"])
-        paid_amount += money(row["amount"])
+        paid_row = row.get("paid_amount")
+        paid_amount += money(row["amount"] if paid_row is None else paid_row)
     summary = totals(rows)
+    # Платёж по графику — первая неоплаченная строка (после фактических оплат
+    # её сумма могла измениться), иначе первый платёж графика.
+    monthly = nearest_amount if nearest_amount is not None else summary["monthly_payment"]
     return {
-        "monthly_payment": summary["monthly_payment"],
+        "monthly_payment": monthly,
         "total_interest": summary["total_interest"],
         "total_payment": summary["total_payment"],
         "paid_amount": money(paid_amount),
@@ -527,6 +587,7 @@ def _row_dict(payment: CreditPayment) -> dict:
         "due_date": payment.due_date,
         "paid": bool(payment.paid),
         "paid_date": payment.paid_date,
+        "paid_amount": money(payment.paid_amount) if payment.paid_amount is not None else None,
     }
 
 
@@ -557,6 +618,9 @@ def _schedule_out(payments: Sequence[CreditPayment], today: date) -> list[schema
                 amount=money(payment.amount),
                 principal=money(payment.principal),
                 interest=money(payment.interest),
+                paid_amount=(
+                    money(payment.paid_amount) if payment.paid_amount is not None else None
+                ),
                 balance_after=remaining,
                 paid=paid,
                 paid_date=payment.paid_date,
@@ -685,6 +749,74 @@ def reschedule(db: Session, account: Account) -> list[CreditPayment]:
     return payments
 
 
+def _allocate_paid_amounts(payments: Sequence[CreditPayment], actual) -> list[Decimal]:
+    """Раскладывает фактическую сумму по выбранным строкам графика.
+
+    Первые строки получают плановые суммы, последняя — остаток; при
+    недоплате уменьшение идёт с последней строки назад, но не ниже
+    процентов строки (для строк с нулевыми процентами — минимум копейка,
+    иначе ``amount = 0`` запрещён в БД).
+    """
+    planned = [money(payment.amount) for payment in payments]
+    result = list(planned)
+    if not result:
+        return result
+    rest = money(actual - sum(planned, ZERO))
+    if rest >= ZERO:
+        result[-1] = money(result[-1] + rest)
+        return result
+    cut = money(-rest)
+    for index in range(len(result) - 1, -1, -1):
+        if cut <= ZERO:
+            break
+        interest = money(payments[index].interest)
+        floor = interest if interest > ZERO else PENNY
+        room = money(result[index] - floor)
+        if room <= ZERO:
+            continue
+        take = cut if cut < room else room
+        result[index] = money(result[index] - take)
+        cut = money(cut - take)
+    if cut > ZERO:
+        raise ValueError("Сумма платежа меньше начисленных процентов")
+    return result
+
+
+def _shift_pending_principal(
+    db: Session, account: Account, paid_ids: Sequence[int], deviation
+) -> None:
+    """Сдвигает основной долг неоплаченных строк на отклонение факта от плана.
+
+    Строки с ``amount = 0`` (после переплаты) удаляются. Недоплата по
+    последнему платежу графика невозможна — 400.
+    """
+    deviation = money(deviation)
+    if deviation == ZERO:
+        return
+    pending = [
+        payment
+        for payment in _load_schedule(db, account.id)
+        if not payment.paid and payment.id not in paid_ids
+    ]
+    if deviation < ZERO and not pending:
+        raise HTTPException(
+            status_code=400, detail="Недоплата по последнему платежу графика невозможна"
+        )
+    rows = [{**_row_dict(payment), "id": payment.id} for payment in pending]
+    try:
+        adjusted = apply_principal_delta(rows, deviation)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    by_id = {row["id"]: row for row in adjusted}
+    for payment in pending:
+        row = by_id.get(payment.id)
+        if row is None:
+            db.delete(payment)
+            continue
+        payment.principal = money(row["principal"])
+        payment.amount = money(row["amount"])
+
+
 def pay(
     db: Session,
     user_id: int,
@@ -693,12 +825,19 @@ def pay(
     from_account_id: Optional[int] = None,
     paid_date: Optional[date] = None,
     comment: Optional[str] = None,
+    amount=None,
 ) -> schemas.CreditPayOut:
     """Оплата строк графика: перевод основного долга + расход на проценты.
 
     Основной долг — ``transfer`` со счёта-источника на кредит
     (``source='credit_payment'``), проценты — ``expense`` на счёте-источнике
     (``source='credit_interest'``). Строки графика становятся ``paid``.
+
+    ``amount`` — фактическая сумма платежа (``None`` — плановая сумма
+    выбранных строк). Отклонение факта от плана уходит в основной долг:
+    переплата уменьшает ``principal`` неоплаченных строк с конца графика
+    каскадом, недоплата — увеличивает ``principal`` последней из них;
+    проценты строк не пересчитываются.
     """
     if not payment_ids:
         raise HTTPException(status_code=400, detail="Выберите платежи для оплаты")
@@ -721,13 +860,29 @@ def pay(
     source = _resolve_source(db, user_id, account, from_account_id)
     pay_date = paid_date or _today()
     interest_category = ensure_credit_interest_category(db, user_id)
+    plan_principal = ZERO
+    plan_interest = ZERO
+    for payment in payments:
+        plan_principal = money(plan_principal + money(payment.principal))
+        plan_interest = money(plan_interest + money(payment.interest))
+    plan_total = money(plan_principal + plan_interest)
+    actual = plan_total if amount is None else money(amount)
+    if actual <= ZERO:
+        raise HTTPException(status_code=400, detail="Сумма платежа должна быть больше нуля")
+    if actual < plan_interest:
+        raise HTTPException(
+            status_code=400, detail=f"Сумма платежа меньше начисленных процентов: {plan_interest}"
+        )
+    deviation = money(actual - plan_total)
+    paid_amounts = _allocate_paid_amounts(payments, actual)
+    _shift_pending_principal(db, account, ids, deviation)
     total_principal = ZERO
     total_interest = ZERO
     transfer_id: Optional[int] = None
     interest_tx_id: Optional[int] = None
-    for payment in payments:
-        principal = money(payment.principal)
+    for payment, paid_amount in zip(payments, paid_amounts):
         interest = money(payment.interest)
+        principal = money(paid_amount - interest)
         transfer: Optional[Transaction] = None
         if principal > ZERO:
             transfer = Transaction(
@@ -766,6 +921,9 @@ def pay(
             db.flush()
             total_interest = money(total_interest + interest)
             interest_tx_id = interest_tx_id or interest_tx.id
+        payment.principal = principal
+        payment.amount = paid_amount
+        payment.paid_amount = paid_amount
         payment.paid = True
         payment.paid_date = pay_date
         payment.status = PAID
@@ -778,6 +936,7 @@ def pay(
         amount=total_principal,
         principal=total_principal,
         interest=total_interest,
+        deviation=deviation,
         schedule=_schedule_out(_load_schedule(db, account.id), _today()),
     )
 

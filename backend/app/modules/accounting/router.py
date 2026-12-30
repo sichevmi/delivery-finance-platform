@@ -386,7 +386,11 @@ def pay_credit(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Оплата строк графика: перевод основного долга + расход на проценты."""
+    """Оплата строк графика: перевод основного долга + расход на проценты.
+
+    Фактическая сумма платежа (``amount``) может отличаться от плана —
+    отклонение уходит в основной долг неоплаченных строк.
+    """
     return credit.pay(
         db,
         current_user.id,
@@ -395,6 +399,7 @@ def pay_credit(
         from_account_id=data.from_account_id,
         paid_date=data.paid_date,
         comment=data.comment,
+        amount=data.amount,
     )
 
 

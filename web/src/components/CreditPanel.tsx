@@ -114,8 +114,10 @@ export interface CreditPayDialogProps {
   account: Account;
   /** Строки графика к оплате. */
   paymentIds: number[];
-  /** Сумма к оплате (для отображения). */
+  /** Сумма к оплате по графику — подставляется в поле «Сумма платежа». */
   amount: string;
+  /** Проценты в составе платежа по графику — при отклонении не меняются. */
+  interest: string;
   /** Дата платежа по графику (для подсказки о досрочности). */
   dueDate?: string | null;
   sourceAccounts: Account[];
@@ -132,6 +134,7 @@ export function CreditPayDialog({
   account,
   paymentIds,
   amount,
+  interest,
   dueDate,
   sourceAccounts,
   onPaid,
@@ -139,6 +142,7 @@ export function CreditPayDialog({
   const [fromAccountId, setFromAccountId] = useState("");
   const [paidDate, setPaidDate] = useState(todayIso());
   const [comment, setComment] = useState("");
+  const [payAmount, setPayAmount] = useState(amount);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -147,11 +151,28 @@ export function CreditPayDialog({
     setFromAccountId(defaultSourceId(account, sourceAccounts));
     setPaidDate(todayIso());
     setComment("");
+    setPayAmount(amount);
     setError(null);
-  }, [open, account, sourceAccounts]);
+  }, [open, account, amount, sourceAccounts]);
 
   const early = dueDate ? paidDate !== "" && paidDate < dueDate.slice(0, 10) : false;
-  const canSubmit = paymentIds.length > 0 && fromAccountId !== "" && paidDate !== "";
+  const plan = Number(amount);
+  const interestValue = Number(interest);
+  const fact = payAmount.trim() !== "" ? Number(payAmount) : Number.NaN;
+  const factFilled = Number.isFinite(fact) && fact > 0;
+  const factBelowInterest = factFilled && fact < interestValue;
+  const deviation = factFilled ? fact - plan : 0;
+  const factPrincipal = factFilled ? fact - interestValue : 0;
+  const deviationLabel =
+    deviation === 0
+      ? "0 ₽"
+      : `${deviation > 0 ? "+" : "−"}${formatMoney(Math.abs(deviation))} ₽ в основной долг`;
+  const canSubmit =
+    paymentIds.length > 0 &&
+    fromAccountId !== "" &&
+    paidDate !== "" &&
+    factFilled &&
+    !factBelowInterest;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -159,13 +180,24 @@ export function CreditPayDialog({
     setSaving(true);
     setError(null);
     try {
-      await api.payCredit(account.id, {
+      const result = await api.payCredit(account.id, {
         paymentIds,
+        amount: payAmount.trim(),
         fromAccountId: Number(fromAccountId),
         paidDate,
         comment: comment.trim() ? comment.trim() : null,
       });
-      toast.success(early ? "Платёж по кредиту оплачен досрочно" : "Платёж по кредиту оплачен");
+      const paidMessage = early
+        ? "Платёж по кредиту оплачен досрочно"
+        : "Платёж по кредиту оплачен";
+      const deviationValue = Number(result.deviation);
+      const deviationNote =
+        deviationValue === 0
+          ? ""
+          : ` · ${deviationValue > 0 ? "переплата" : "недоплата"} ${formatMoney(
+              Math.abs(deviationValue),
+            )} ₽ — в основной долг`;
+      toast.success(`${paidMessage}${deviationNote}`);
       onOpenChange(false);
       await onPaid();
     } catch (err) {
@@ -187,6 +219,71 @@ export function CreditPayDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="credit-pay-amount">Сумма платежа, ₽</Label>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-xs"
+                onClick={() => setPayAmount(amount)}
+              >
+                По графику
+              </Button>
+            </div>
+            <Input
+              id="credit-pay-amount"
+              required
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              Проценты в платеже — {formatMoney(interest)} ₽, при отклонении не меняются
+            </p>
+            {factBelowInterest && (
+              <p className="text-xs text-destructive">
+                Сумма меньше начисленных процентов — минимум {formatMoney(interest)} ₽
+              </p>
+            )}
+          </div>
+
+          {factFilled && (
+            <div className="space-y-1 rounded-lg border bg-muted/30 px-4 py-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">План</span>
+                <span className="tabular-nums">{formatMoney(amount)} ₽</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Факт</span>
+                <span className="font-medium tabular-nums">{formatMoney(fact)} ₽</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Отклонение</span>
+                <span
+                  className={
+                    deviation === 0
+                      ? "font-medium tabular-nums"
+                      : deviation > 0
+                        ? "font-medium tabular-nums text-income"
+                        : "font-medium tabular-nums text-expense"
+                  }
+                >
+                  {deviationLabel}
+                </span>
+              </div>
+              {!factBelowInterest && (
+                <div className="text-xs text-muted-foreground">
+                  Проценты {formatMoney(interest)} ₽ + основной долг{" "}
+                  {formatMoney(Math.max(factPrincipal, 0))} ₽
+                </div>
+              )}
+            </div>
+          )}
+
           <SourceAccountField
             id="credit-pay-source"
             value={fromAccountId}
@@ -228,7 +325,9 @@ export function CreditPayDialog({
               Отмена
             </Button>
             <Button type="submit" disabled={saving || !canSubmit}>
-              {saving ? "Оплачиваем…" : `Оплатить ${formatMoney(amount)} ₽`}
+              {saving
+                ? "Оплачиваем…"
+                : `Оплатить ${formatMoney(factFilled ? fact : amount)} ₽`}
             </Button>
           </DialogFooter>
         </form>
@@ -422,6 +521,7 @@ export interface CreditPanelProps {
 interface PayTarget {
   paymentIds: number[];
   amount: string;
+  interest: string;
   dueDate: string;
 }
 
@@ -638,7 +738,7 @@ export function CreditPanel({ account, sourceAccounts, onChanged }: CreditPanelP
                       </div>
                     </div>
                     <span className="text-right font-medium tabular-nums">
-                      {formatMoney(payment.amount)} ₽
+                      {formatMoney(payment.paidAmount ?? payment.amount)} ₽
                     </span>
                     <span className="text-right tabular-nums text-muted-foreground">
                       {formatMoney(payment.principal)} ₽
@@ -659,6 +759,7 @@ export function CreditPanel({ account, sourceAccounts, onChanged }: CreditPanelP
                             setPayTarget({
                               paymentIds: [payment.id],
                               amount: payment.amount,
+                              interest: payment.interest,
                               dueDate: payment.dueDate,
                             })
                           }
@@ -737,6 +838,7 @@ export function CreditPanel({ account, sourceAccounts, onChanged }: CreditPanelP
         account={account}
         paymentIds={payTarget?.paymentIds ?? []}
         amount={payTarget?.amount ?? "0"}
+        interest={payTarget?.interest ?? "0"}
         dueDate={payTarget?.dueDate ?? null}
         sourceAccounts={sourceAccounts}
         onPaid={refresh}

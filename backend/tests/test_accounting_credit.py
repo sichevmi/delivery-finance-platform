@@ -398,6 +398,148 @@ def test_summarize_empty_schedule():
 
 
 # ============================================================
+# ФАКТИЧЕСКАЯ СУММА ПЛАТЕЖА (ОТКЛОНЕНИЕ ОТ ГРАФИКА)
+# ============================================================
+
+
+def _zero_rate_rows():
+    return credit.build_schedule("120000", "0", 12, FIRST, credit.ANNUITY)
+
+
+def test_split_by_amount_plan_matches_schedule_row():
+    row = _diff_rows()[0]
+    assert credit.split_by_amount(row, "26000.00") == (
+        Decimal("1000.00"),
+        Decimal("25000.00"),
+    )
+
+
+def test_split_by_amount_overpayment_goes_to_principal():
+    row = _diff_rows()[0]
+    assert credit.split_by_amount(row, "26004.17") == (
+        Decimal("1000.00"),
+        Decimal("25004.17"),
+    )
+
+
+def test_split_by_amount_underpayment_reduces_principal():
+    row = _diff_rows()[0]
+    assert credit.split_by_amount(row, "25000.00") == (
+        Decimal("1000.00"),
+        Decimal("24000.00"),
+    )
+
+
+def test_split_by_amount_interest_only_has_zero_principal():
+    row = _diff_rows()[0]
+    assert credit.split_by_amount(row, "1000.00") == (
+        Decimal("1000.00"),
+        Decimal("0.00"),
+    )
+
+
+def test_split_by_amount_rejects_below_interest():
+    row = _diff_rows()[0]
+    with pytest.raises(ValueError):
+        credit.split_by_amount(row, "999.99")
+
+
+def test_split_by_amount_rejects_non_positive_amount():
+    row = _diff_rows()[0]
+    with pytest.raises(ValueError):
+        credit.split_by_amount(row, "0")
+    with pytest.raises(ValueError):
+        credit.split_by_amount(row, "-10")
+
+
+def test_apply_principal_delta_zero_returns_copy():
+    rows = _diff_rows()
+    result = credit.apply_principal_delta(rows, "0")
+    assert result == rows
+    assert result is not rows
+    assert result[0] is not rows[0]
+
+
+def test_apply_principal_delta_overpayment_reduces_tail():
+    rows = _diff_rows()
+    result = credit.apply_principal_delta(rows, "4.17")
+    # Даты, проценты, количество строк и начало графика не меняются
+    assert len(result) == len(rows) == 4
+    assert [row["due_date"] for row in result] == [row["due_date"] for row in rows]
+    assert [row["interest"] for row in result] == [row["interest"] for row in rows]
+    assert result[:-1] == rows[:-1]
+    # Хвост графика: 25 000.00 − 4,17 = 24 995,83
+    assert result[-1]["principal"] == Decimal("24995.83")
+    assert result[-1]["amount"] == Decimal("25245.83")
+    assert sum(row["principal"] for row in result) == Decimal("99995.83")
+    # Исходные строки не мутированы
+    assert rows[-1]["principal"] == Decimal("25000.00")
+
+
+def test_apply_principal_delta_overpayment_cascades_over_tail():
+    rows = _diff_rows()
+    result = credit.apply_principal_delta(rows, "25000.01")
+    # Последняя строка: основной долг обнулён, остались только проценты
+    assert result[-1]["principal"] == Decimal("0.00")
+    assert result[-1]["amount"] == Decimal("250.00")
+    # Остаток переплаты уменьшает предыдущую строку
+    assert result[-2]["principal"] == Decimal("24999.99")
+    assert result[-2]["amount"] == Decimal("25499.99")
+    assert result[0] == rows[0]
+    assert sum(row["principal"] for row in result) == Decimal("74999.99")
+
+
+def test_apply_principal_delta_drops_empty_rows_at_zero_rate():
+    rows = _zero_rate_rows()
+    result = credit.apply_principal_delta(rows, "10000.00")
+    # Проценты нулевые — последняя строка обнулилась и исчезла из графика
+    assert len(result) == 11
+    assert sum(row["principal"] for row in result) == Decimal("110000.00")
+    assert all(row["amount"] > 0 for row in result)
+
+
+def test_apply_principal_delta_underpayment_increases_last_row():
+    rows = _diff_rows()
+    result = credit.apply_principal_delta(rows, "-4.17")
+    assert len(result) == 4
+    assert result[-1]["principal"] == Decimal("25004.17")
+    assert result[-1]["amount"] == Decimal("25254.17")
+    assert result[1] == rows[1]
+    assert sum(row["principal"] for row in result) == Decimal("100004.17")
+
+
+def test_apply_principal_delta_keeps_amount_equal_principal_plus_interest():
+    result = credit.apply_principal_delta(_annuity_rows(), "12.34")
+    for row in result:
+        assert row["amount"] == row["principal"] + row["interest"]
+
+
+def test_apply_principal_delta_overpayment_of_whole_principal():
+    result = credit.apply_principal_delta(_diff_rows(), "100000.00")
+    # Основной долг закрыт, в строках остаются только проценты
+    assert [row["principal"] for row in result] == [Decimal("0.00")] * 4
+    assert [row["amount"] for row in result] == [
+        Decimal("1000.00"),
+        Decimal("750.00"),
+        Decimal("500.00"),
+        Decimal("250.00"),
+    ]
+
+
+def test_apply_principal_delta_overpayment_above_debt_raises():
+    with pytest.raises(ValueError):
+        credit.apply_principal_delta(_diff_rows(), "100000.01")
+
+
+def test_apply_principal_delta_empty_schedule():
+    assert credit.apply_principal_delta([], "0") == []
+    with pytest.raises(ValueError):
+        credit.apply_principal_delta([], "-1")
+    with pytest.raises(ValueError):
+        credit.apply_principal_delta([], "1")
+
+
+# ============================================================
 # СЛОЙ БД: КАТЕГОРИИ КРЕДИТА, СТРОКИ ГРАФИКА ДЛЯ API
 # ============================================================
 
@@ -960,6 +1102,168 @@ def test_credit_preview_upcoming_and_detail_endpoints(client, auth_headers):
         ).status_code
         == 400
     )
+
+
+def test_credit_pay_actual_amount_overpayment_reduces_tail(client, auth_headers):
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"])
+    before = _detail(client, auth_headers, loan["id"])["schedule"]
+    first = before[0]
+    overpay = Decimal("4.17")
+    actual = _d(first["amount"]) + overpay
+
+    response = client.post(
+        f"{BASE}/credit/{loan['id']}/pay",
+        json={"paymentIds": [first["id"]], "amount": str(actual), "paidDate": FIRST_PAYMENT},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+
+    # Проценты плановые, переплата ушла в основной долг, отклонение — в ответе
+    assert _d(result["interest"]) == _d(first["interest"])
+    assert _d(result["principal"]) == _d(first["principal"]) + overpay
+    assert _d(result["deviation"]) == overpay
+
+    # Даты, число строк и проценты не изменились
+    after = result["schedule"]
+    assert len(after) == len(before)
+    assert [row["dueDate"] for row in after] == [row["dueDate"] for row in before]
+    assert [_d(row["interest"]) for row in after] == [_d(row["interest"]) for row in before]
+    # Хвост графика уменьшился на переплату
+    assert _d(after[-1]["principal"]) == _d(before[-1]["principal"]) - overpay
+    assert _d(after[-1]["amount"]) == _d(before[-1]["amount"]) - overpay
+    # Оплаченная строка хранит факт, неоплаченные — без paidAmount
+    assert _d(after[0]["paidAmount"]) == actual
+    assert _d(after[0]["amount"]) == actual
+    assert all(row["paidAmount"] is None for row in after[1:])
+
+    # Долг уменьшился на фактический основной долг, итог графика не изменился
+    loan_after = _accounts_by_id(client, auth_headers)[loan["id"]]
+    assert _d(loan_after["debt"]) == Decimal(LOAN_AMOUNT) - (_d(first["principal"]) + overpay)
+    assert _d(loan_after["paidAmount"]) == actual
+    assert _d(loan_after["totalPayment"]) == _d(loan["totalPayment"])
+
+
+def test_credit_pay_actual_amount_underpayment_increases_tail(client, auth_headers):
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"])
+    before = _detail(client, auth_headers, loan["id"])["schedule"]
+    first = before[0]
+    underpay = Decimal("10.00")
+    actual = _d(first["amount"]) - underpay
+
+    response = client.post(
+        f"{BASE}/credit/{loan['id']}/pay",
+        json={"paymentIds": [first["id"]], "amount": str(actual), "paidDate": FIRST_PAYMENT},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+
+    # Недоплата уменьшила основной долг строки, остаток ушёл в хвост графика
+    assert _d(result["interest"]) == _d(first["interest"])
+    assert _d(result["principal"]) == _d(first["principal"]) - underpay
+    assert _d(result["deviation"]) == -underpay
+
+    after = result["schedule"]
+    assert len(after) == len(before)
+    assert [row["dueDate"] for row in after] == [row["dueDate"] for row in before]
+    assert _d(after[-1]["principal"]) == _d(before[-1]["principal"]) + underpay
+    assert _d(after[-1]["amount"]) == _d(before[-1]["amount"]) + underpay
+    assert _d(after[0]["paidAmount"]) == actual
+
+    loan_after = _accounts_by_id(client, auth_headers)[loan["id"]]
+    assert _d(loan_after["debt"]) == Decimal(LOAN_AMOUNT) - (_d(first["principal"]) - underpay)
+    assert _d(loan_after["paidAmount"]) == actual
+    assert _d(loan_after["totalPayment"]) == _d(loan["totalPayment"])
+
+
+def test_credit_pay_without_amount_keeps_plan(client, auth_headers):
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"])
+    before = _detail(client, auth_headers, loan["id"])["schedule"]
+
+    # Без amount — плановая сумма, отклонение 0
+    response = client.post(
+        f"{BASE}/credit/{loan['id']}/pay",
+        json={"paymentIds": [before[0]["id"]], "paidDate": FIRST_PAYMENT},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert _d(result["deviation"]) == Decimal("0.00")
+    assert _d(result["principal"]) == _d(before[0]["principal"])
+    assert _d(result["interest"]) == _d(before[0]["interest"])
+    assert [_d(row["amount"]) for row in result["schedule"]] == [
+        _d(row["amount"]) for row in before
+    ]
+    assert _d(result["schedule"][0]["paidAmount"]) == _d(before[0]["amount"])
+    assert result["schedule"][1]["paidAmount"] is None
+
+    # amount равен плану — график не меняется, отклонение 0
+    response = client.post(
+        f"{BASE}/credit/{loan['id']}/pay",
+        json={
+            "paymentIds": [before[1]["id"]],
+            "amount": before[1]["amount"],
+            "paidDate": FIRST_PAYMENT,
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert _d(result["deviation"]) == Decimal("0.00")
+    assert [_d(row["principal"]) for row in result["schedule"]] == [
+        _d(row["principal"]) for row in before
+    ]
+    loan_after = _accounts_by_id(client, auth_headers)[loan["id"]]
+    assert loan_after["paymentsPaid"] == 2
+
+
+def test_credit_pay_actual_amount_validation(client, auth_headers):
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"])
+    schedule = _detail(client, auth_headers, loan["id"])["schedule"]
+    first = schedule[0]
+
+    def _pay_with(amount):
+        return client.post(
+            f"{BASE}/credit/{loan['id']}/pay",
+            json={
+                "paymentIds": [first["id"]],
+                "amount": amount,
+                "paidDate": FIRST_PAYMENT,
+            },
+            headers=auth_headers,
+        )
+
+    # Меньше начисленных процентов — 400
+    assert _pay_with(str(_d(first["interest"]) - Decimal("0.01"))).status_code == 400
+    # Ноль и отрицательная сумма — отсекает схема (422)
+    assert _pay_with("0").status_code == 422
+    assert _pay_with("-100.00").status_code == 422
+    # Переплата больше остатка основного долга — 400
+    pending = sum((_d(row["principal"]) for row in schedule[1:]), credit.ZERO)
+    overpay_all = _d(first["amount"]) + pending + Decimal("0.01")
+    assert _pay_with(str(overpay_all)).status_code == 400
+
+    # После ошибок график не тронут
+    after = _detail(client, auth_headers, loan["id"])["schedule"]
+    assert [row["paid"] for row in after] == [False] * 4
+    assert [_d(row["amount"]) for row in after] == [_d(row["amount"]) for row in schedule]
+
+
+def test_credit_prepay_returns_zero_deviation(client, auth_headers):
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"])
+    response = client.post(
+        f"{BASE}/credit/{loan['id']}/prepay",
+        json={"amount": "10000.00", "paidDate": FIRST_PAYMENT},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert _d(response.json()["deviation"]) == Decimal("0.00")
 
 
 # ============================================================

@@ -522,6 +522,7 @@ class CreditPaymentOut(AccountingBase):
     amount: Decimal
     principal: Decimal
     interest: Decimal
+    paid_amount: Optional[Decimal] = None  # фактически уплачено по строке
     balance_after: Decimal  # остаток основного долга после платежа
     paid: bool
     paid_date: Optional[date] = None
@@ -537,6 +538,8 @@ class CreditPayIn(AccountingBase):
     """Оплата строк графика кредита (плановый или досрочный платёж по строкам)."""
 
     payment_ids: list[int] = Field(min_length=1)
+    # фактическая сумма платежа банка; None — сумма выбранных строк графика
+    amount: Optional[Decimal] = Field(default=None, gt=0)
     from_account_id: Optional[int] = None
     paid_date: Optional[date] = None
     comment: Optional[str] = Field(default=None, max_length=500)
@@ -561,6 +564,8 @@ class CreditPayOut(AccountingBase):
     amount: Decimal  # сумма перевода на основной долг
     principal: Decimal  # погашено основного долга
     interest: Decimal  # уплачено процентов
+    # отклонение фактического платежа от плана (ушло в основной долг)
+    deviation: Decimal = Field(default=Decimal("0.00"))
     schedule: list[CreditPaymentOut] = Field(default_factory=list)
 
 

@@ -248,6 +248,8 @@ class CreditPayment(Base):
     кредит» на основной долг (``source='credit_payment'``),
     ``interest_transaction_id`` — расход на проценты отдельной операцией
     (``source='credit_interest'``, категория «Проценты по кредиту»).
+    ``paid_amount`` — фактически уплаченная сумма по строке (``amount`` после
+    оплаты с отклонением от графика; NULL у неоплаченных строк).
     """
 
     __tablename__ = "acc_credit_payments"
@@ -265,6 +267,9 @@ class CreditPayment(Base):
     amount = Column(Numeric(12, 2), nullable=False)  # principal + interest
     principal = Column(Numeric(12, 2), nullable=False)  # основной долг
     interest = Column(Numeric(12, 2), nullable=False)  # проценты
+    # Фактическая уплаченная сумма по строке при оплате: план + отклонение
+    # фактического платежа банка (NULL — строка ещё не оплачена).
+    paid_amount = Column(Numeric(12, 2), nullable=True)
     paid = Column(Boolean, nullable=False, default=False)
     paid_date = Column(Date, nullable=True)
     status = Column(String(10), nullable=False, default="pending")  # pending | paid
