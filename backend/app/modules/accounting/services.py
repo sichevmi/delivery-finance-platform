@@ -273,6 +273,23 @@ def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
     return deltas
 
 
+# Типы счетов без «начального остатка»: счёт открывается без денег, поэтому
+# остаток считается только по операциям (кредитная карта — «минус долг»,
+# кредит — «минус долг по графику», см. ``_account_out``).
+_NO_INITIAL_BALANCE_TYPES = ("credit", "credit_card")
+
+
+def _account_balance(account: Account, delta: Decimal) -> Decimal:
+    """Баланс счёта: ``initial_balance + движения``.
+
+    Для ``credit`` и ``credit_card`` начальный остаток не используется —
+    баланс определяется только операциями.
+    """
+    if account.type in _NO_INITIAL_BALANCE_TYPES:
+        return delta
+    return _to_decimal(account.initial_balance) + delta
+
+
 def _split_accounts_stats(db: Session, user_id: int) -> dict[int, dict]:
     """Долг и ближайший платёж по сплит-счетам пользователя.
 
@@ -499,7 +516,11 @@ def _account_out(
         name=account.name,
         type=account.type,
         currency=account.currency,
-        initial_balance=_to_decimal(account.initial_balance),
+        initial_balance=(
+            ZERO
+            if account.type in _NO_INITIAL_BALANCE_TYPES
+            else _to_decimal(account.initial_balance)
+        ),
         balance=_quantize(balance),
         interest_rate=_to_decimal_opt(account.interest_rate),
         interest_rate_promo=_to_decimal_opt(account.interest_rate_promo),
@@ -697,7 +718,7 @@ def list_accounts(
     loan_stats = _credit_accounts_stats(db, user_id)
     result = []
     for a in accounts:
-        balance = _to_decimal(a.initial_balance) + deltas.get(a.id, ZERO)
+        balance = _account_balance(a, deltas.get(a.id, ZERO))
         result.append(
             _account_out(
                 a,
@@ -765,7 +786,9 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
         name=data.name,
         type=data.type,
         currency=data.currency,
-        initial_balance=_to_decimal(data.initial_balance),
+        initial_balance=(
+            ZERO if data.type in _NO_INITIAL_BALANCE_TYPES else _to_decimal(data.initial_balance)
+        ),
         interest_rate=_to_decimal_opt(data.interest_rate),
         interest_rate_promo=_to_decimal_opt(data.interest_rate_promo),
         promo_until=data.promo_until,
@@ -801,7 +824,7 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
     loan_stats = _credit_accounts_stats(db, user_id).get(account.id)
     return _account_out(
         account,
-        _to_decimal(account.initial_balance),
+        _account_balance(account, ZERO),
         credit_stats=credit_stats,
         loan_stats=loan_stats,
     )
@@ -834,8 +857,6 @@ def update_account(
     for field in ("name", "type", "currency"):
         if field in payload and payload[field] is not None:
             setattr(account, field, payload[field])
-    if "initial_balance" in payload and payload["initial_balance"] is not None:
-        account.initial_balance = _to_decimal(payload["initial_balance"])
     if "is_archived" in payload and payload["is_archived"] is not None:
         account.is_archived = payload["is_archived"]
 
@@ -964,6 +985,12 @@ def update_account(
         _reset_credit_card_terms(account)
         _reset_loan_terms(account)
 
+    # Кредит и кредитная карта открываются без денег — начальный остаток не используется
+    if account.type in _NO_INITIAL_BALANCE_TYPES:
+        account.initial_balance = ZERO
+    elif "initial_balance" in payload and payload["initial_balance"] is not None:
+        account.initial_balance = _to_decimal(payload["initial_balance"])
+
     if "condition_account_id" in payload:
         _validate_condition_account(
             db, user_id, payload["condition_account_id"], self_id=account.id
@@ -981,7 +1008,7 @@ def update_account(
     db.refresh(account)
 
     deltas = _account_balances(db, user_id)
-    balance = _to_decimal(account.initial_balance) + deltas.get(account.id, ZERO)
+    balance = _account_balance(account, deltas.get(account.id, ZERO))
     return _account_out(
         account,
         balance,
@@ -1092,7 +1119,7 @@ def get_credit_card_detail(
         )
 
     deltas = _account_balances(db, user_id)
-    balance = _to_decimal(account.initial_balance) + deltas.get(account.id, ZERO)
+    balance = _account_balance(account, deltas.get(account.id, ZERO))
     return schemas.CreditCardDetailOut(
         account=_account_out(account, balance, credit_stats=stats or None),
         period_start=period_start,
@@ -1388,9 +1415,11 @@ def list_transactions(
 
     total = db.query(func.count(Transaction.id)).filter(*conditions).scalar() or 0
 
+    # Выдача кредита — не доход: в суммы (sum_income и т.д.) она не попадает,
+    # но сама операция остаётся в списке ниже.
     sums = (
         db.query(Transaction.kind, func.coalesce(func.sum(Transaction.amount), 0))
-        .filter(*conditions)
+        .filter(*conditions, _without_loan_disbursement())
         .group_by(Transaction.kind)
         .all()
     )

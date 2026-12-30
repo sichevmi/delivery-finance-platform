@@ -576,6 +576,31 @@ def test_credit_account_creates_schedule_and_disbursement(client, auth_headers):
     assert all(_d(point["income"]) == Decimal("0.00") for point in monthly.json()["months"])
 
 
+def test_credit_account_ignores_initial_balance(client, auth_headers):
+    """У счёта «Кредит» нет начального остатка: баланс — только минус долг по графику."""
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"], initialBalance="555000.00")
+
+    # Присланный initialBalance игнорируется — счёт открывается без денег
+    assert _d(loan["initialBalance"]) == Decimal("0.00")
+    assert _d(loan["balance"]) == Decimal("-100000.00")
+    assert _d(loan["debt"]) == Decimal(LOAN_AMOUNT)
+
+    listed = _accounts_by_id(client, auth_headers)[loan["id"]]
+    assert _d(listed["initialBalance"]) == Decimal("0.00")
+    assert _d(listed["balance"]) == Decimal("-100000.00")
+
+    # PATCH не возвращает начальный остаток
+    patched = client.patch(
+        f"{BASE}/accounts/{loan['id']}",
+        json={"initialBalance": "777.00"},
+        headers=auth_headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert _d(patched.json()["initialBalance"]) == Decimal("0.00")
+    assert _d(patched.json()["balance"]) == Decimal("-100000.00")
+
+
 def test_credit_account_requires_all_terms(client, auth_headers):
     card = _create_account(client, auth_headers)
     base = _loan_payload(card["id"])
@@ -935,3 +960,106 @@ def test_credit_preview_upcoming_and_detail_endpoints(client, auth_headers):
         ).status_code
         == 400
     )
+
+
+# ============================================================
+# API: ВЫДАЧА КРЕДИТА — НЕ ДОХОД И НЕ ПОСТУПЛЕНИЕ
+# ============================================================
+
+
+def _income_category(client, headers):
+    """Обычная (не системная) категория дохода — например, «Зарплата»."""
+    response = client.get(f"{BASE}/categories", params={"kind": "income"}, headers=headers)
+    assert response.status_code == 200, response.text
+    return next(item for item in response.json() if not item["isSystem"] and not item["isArchived"])
+
+
+def test_credit_disbursement_excluded_from_income_sums(client, auth_headers):
+    """Выдача кредита не раздувает «Поступления», «Доходы за период» и «Итого»."""
+    card = _create_account(client, auth_headers, initialBalance="200000.00")
+    loan = _create_credit(client, auth_headers, card["id"])
+    salary = _income_category(client, auth_headers)
+
+    created = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": card["id"],
+            "categoryId": salary["id"],
+            "amount": "30000.00",
+            "occurredAt": f"{date.today().isoformat()}T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    # В списке операций выдача есть, но в сумме поступлений её нет
+    listed = client.get(
+        f"{BASE}/transactions", params={"accountId": card["id"]}, headers=auth_headers
+    )
+    assert listed.status_code == 200, listed.text
+    data = listed.json()
+    incomes = [tx for tx in data["items"] if tx["kind"] == "income"]
+    assert sorted(_d(tx["amount"]) for tx in incomes) == [
+        Decimal("30000.00"),
+        Decimal(LOAN_AMOUNT),
+    ]
+    assert _d(data["sumIncome"]) == Decimal("30000.00")
+    assert _d(data["sumExpense"]) == Decimal("0.00")
+    assert _d(data["sumTransfer"]) == Decimal("0.00")
+
+    # Отчёты: сводка, категории, дни, месяцы — тоже без выдачи
+    summary = client.get(f"{BASE}/reports/summary", headers=auth_headers)
+    assert summary.status_code == 200, summary.text
+    assert _d(summary.json()["income"]) == Decimal("30000.00")
+    assert _d(summary.json()["expense"]) == Decimal("0.00")
+    assert _d(summary.json()["balance"]) == Decimal("30000.00")
+
+    by_category = client.get(
+        f"{BASE}/reports/by-category", params={"kind": "income"}, headers=auth_headers
+    )
+    assert by_category.status_code == 200, by_category.text
+    assert _d(by_category.json()["total"]) == Decimal("30000.00")
+    assert [item["name"] for item in by_category.json()["items"]] == [salary["name"]]
+
+    daily = client.get(f"{BASE}/reports/daily", params={"kind": "income"}, headers=auth_headers)
+    assert daily.status_code == 200, daily.text
+    assert _d(daily.json()["total"]) == Decimal("30000.00")
+
+    monthly = client.get(
+        f"{BASE}/reports/monthly", params={"year": date.today().year}, headers=auth_headers
+    )
+    assert monthly.status_code == 200, monthly.text
+    monthly_income = sum(
+        (_d(point["income"]) for point in monthly.json()["months"]), Decimal("0.00")
+    )
+    assert monthly_income == Decimal("30000.00")
+
+    # Оплата кредита: основной долг — перевод, проценты — расход, но не доход
+    schedule = _detail(client, auth_headers, loan["id"])["schedule"]
+    paid = client.post(
+        f"{BASE}/credit/{loan['id']}/pay",
+        json={"paymentIds": [schedule[0]["id"]], "paidDate": "2027-02-01"},
+        headers=auth_headers,
+    )
+    assert paid.status_code == 200, paid.text
+    result = paid.json()
+
+    after = client.get(
+        f"{BASE}/transactions", params={"accountId": card["id"]}, headers=auth_headers
+    )
+    assert after.status_code == 200, after.text
+    after_data = after.json()
+    assert _d(after_data["sumIncome"]) == Decimal("30000.00")
+    assert _d(after_data["sumExpense"]) == _d(result["interest"])
+    assert _d(after_data["sumTransfer"]) == _d(result["principal"])
+
+    summary_after = client.get(f"{BASE}/reports/summary", headers=auth_headers)
+    assert summary_after.status_code == 200, summary_after.text
+    assert _d(summary_after.json()["income"]) == Decimal("30000.00")
+    assert _d(summary_after.json()["expense"]) == _d(result["interest"])
+
+    expenses = client.get(
+        f"{BASE}/reports/by-category", params={"kind": "expense"}, headers=auth_headers
+    )
+    assert expenses.status_code == 200, expenses.text
+    assert _d(expenses.json()["total"]) == _d(result["interest"])

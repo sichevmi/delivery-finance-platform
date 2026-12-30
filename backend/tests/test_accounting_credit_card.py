@@ -459,6 +459,37 @@ def test_credit_card_expense_grows_debt_and_reduces_available(client, auth_heade
     assert D(updated["available"]) == D("-5000.00")
 
 
+def test_credit_card_ignores_initial_balance(client, auth_headers):
+    """Начальный остаток для кредитной карты не используется: баланс = минус долг."""
+    today = _today()
+    card = _credit_card(client, auth_headers, creditLimit="100000.00", initialBalance="170232.14")
+
+    # Присланный initialBalance игнорируется — счёт открывается без денег
+    assert D(card["initialBalance"]) == D("0.00")
+    assert D(card["balance"]) == D("0.00")
+    assert D(card["debt"]) == D("0.00")
+    assert D(card["available"]) == D("100000.00")
+
+    category = _category(client, auth_headers, kind="expense")
+    _expense(client, auth_headers, card["id"], category["id"], "15000.00", today)
+
+    updated = _accounts(client, auth_headers)[card["id"]]
+    assert D(updated["initialBalance"]) == D("0.00")
+    assert D(updated["debt"]) == D("15000.00")
+    assert D(updated["balance"]) == D("-15000.00")
+    assert D(updated["available"]) == D("85000.00")
+
+    # PATCH не возвращает начальный остаток
+    patched = client.patch(
+        f"{BASE}/accounts/{card['id']}",
+        json={"initialBalance": "999.99"},
+        headers=auth_headers,
+    )
+    assert patched.status_code == 200, patched.text
+    assert D(patched.json()["initialBalance"]) == D("0.00")
+    assert D(patched.json()["balance"]) == D("-15000.00")
+
+
 def test_credit_card_transfer_from_card_is_spend_in_grace(client, auth_headers):
     today = _today()
     card = _credit_card(client, auth_headers, creditLimit="100000.00", transferLimit="30000.00")

@@ -409,6 +409,9 @@ export default function AccountsPage() {
     [activeAccounts],
   );
 
+  /** У кредита и кредитной карты нет начального остатка: счёт открывается без денег. */
+  const noInitialBalance = type === "credit" || type === "credit_card";
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const trimmed = name.trim();
@@ -434,7 +437,7 @@ export default function AccountsPage() {
       await api.createAccount({
         name: trimmed,
         type,
-        initialBalance: initialBalance || "0",
+        initialBalance: noInitialBalance ? "0" : initialBalance || "0",
         ...(type === "savings" ? interestPayload(interestValues) : {}),
         ...(type === "split" ? splitPayload(splitValues) : {}),
         ...(type === "credit_card" ? creditCardPayload(creditCardValues) : {}),
@@ -600,7 +603,9 @@ export default function AccountsPage() {
           <DialogHeader>
             <DialogTitle>Новый счёт</DialogTitle>
             <DialogDescription>
-              Название, тип и начальный остаток на момент открытия
+              {noInitialBalance
+                ? "Название, тип и условия"
+                : "Название, тип и начальный остаток на момент открытия"}
             </DialogDescription>
           </DialogHeader>
 
@@ -617,7 +622,9 @@ export default function AccountsPage() {
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div
+              className={cn("grid gap-4", noInitialBalance ? "sm:grid-cols-1" : "sm:grid-cols-2")}
+            >
               <div className="space-y-1.5">
                 <Label htmlFor="acc-type">Тип</Label>
                 <Select value={type} onValueChange={(value) => setType(value as AccountType)}>
@@ -637,16 +644,18 @@ export default function AccountsPage() {
                 </Select>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="acc-initial">Начальный остаток, ₽</Label>
-                <Input
-                  id="acc-initial"
-                  type="number"
-                  step="0.01"
-                  value={initialBalance}
-                  onChange={(e) => setInitialBalance(e.target.value)}
-                />
-              </div>
+              {!noInitialBalance && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="acc-initial">Начальный остаток, ₽</Label>
+                  <Input
+                    id="acc-initial"
+                    type="number"
+                    step="0.01"
+                    value={initialBalance}
+                    onChange={(e) => setInitialBalance(e.target.value)}
+                  />
+                </div>
+              )}
             </div>
 
             {type === "savings" && (

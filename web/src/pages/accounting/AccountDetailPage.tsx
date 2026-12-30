@@ -319,6 +319,8 @@ export default function AccountDetailPage() {
 
   // --- блок «Кредит» (только type="credit") ---
   const isCredit = account?.type === "credit";
+  /** У кредита и кредитной карты нет начального остатка — поле в форме скрываем. */
+  const noInitialBalance = formType === "credit" || formType === "credit_card";
   /** Счета-источники платежей по кредиту: активные, не сплит, не кредитка, не кредит. */
   const creditPaymentCandidates = useMemo(
     () =>
@@ -379,7 +381,7 @@ export default function AccountDetailPage() {
       await api.updateAccount(account.id, {
         name: trimmed,
         type: formType,
-        initialBalance: formInitial || "0",
+        initialBalance: noInitialBalance ? "0" : formInitial || "0",
         isArchived: formArchived,
         ...(formType === "savings" ? interestPayload(formInterest) : {}),
         ...(formType === "split" ? splitPayload(formSplit) : {}),
@@ -507,7 +509,9 @@ export default function AccountDetailPage() {
           </div>
           <p className="m-0 text-sm text-muted-foreground">
             {typeMeta.label}
-            {account ? ` · открыт с остатком ${formatMoney(account.initialBalance)} ₽` : ""}
+            {account && !isCredit && !isCreditCard
+              ? ` · открыт с остатком ${formatMoney(account.initialBalance)} ₽`
+              : ""}
           </p>
         </div>
 
@@ -1061,7 +1065,9 @@ export default function AccountDetailPage() {
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div
+              className={cn("grid gap-4", noInitialBalance ? "sm:grid-cols-1" : "sm:grid-cols-2")}
+            >
               <div className="space-y-1.5">
                 <Label htmlFor="acc-edit-type">Тип</Label>
                 <Select value={formType} onValueChange={(value) => setFormType(value as AccountType)}>
@@ -1081,16 +1087,18 @@ export default function AccountDetailPage() {
                 </Select>
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="acc-edit-initial">Начальный остаток, ₽</Label>
-                <Input
-                  id="acc-edit-initial"
-                  type="number"
-                  step="0.01"
-                  value={formInitial}
-                  onChange={(e) => setFormInitial(e.target.value)}
-                />
-              </div>
+              {!noInitialBalance && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="acc-edit-initial">Начальный остаток, ₽</Label>
+                  <Input
+                    id="acc-edit-initial"
+                    type="number"
+                    step="0.01"
+                    value={formInitial}
+                    onChange={(e) => setFormInitial(e.target.value)}
+                  />
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
