@@ -190,6 +190,37 @@ def test_balance_covers_day_d_and_excludes_next_day(db_session, auth_user):
     )
 
 
+def test_credit_disbursement_is_not_in_balance(db_session, auth_user):
+    """Выдача кредита на накопительный счёт не увеличивает базу начисления.
+
+    ``income`` с ``source='credit_disbursement'`` — не деньги пользователя
+    (ушли в банк как первый взнос), поэтому в остаток и базу процентов
+    не входит.
+    """
+    account = _account(
+        db_session, auth_user, initial_balance=Decimal("10000.00"), interest_rate=Decimal("13")
+    )
+    income = _category(db_session, auth_user, kind="income")
+    db_session.add(
+        Transaction(
+            user_id=auth_user.id,
+            account_id=account.id,
+            category_id=income.id,
+            kind="income",
+            amount=Decimal("100000.00"),
+            occurred_at=datetime(2026, 1, 25, 12, 0, 0),
+            source="credit_disbursement",
+            is_system=True,
+        )
+    )
+    db_session.commit()
+
+    assert _d(interest.balance_for_day(db_session, account, DAY)) == Decimal("10000.00")
+    # Обычный доход по-прежнему входит в остаток
+    _tx(db_session, auth_user, account, income, "500.00", datetime(2026, 1, 25, 13, 0, 0))
+    assert _d(interest.balance_for_day(db_session, account, DAY)) == Decimal("10500.00")
+
+
 def test_interest_is_capitalized_next_day(db_session, auth_user):
     """Начисление за D входит в базу для D+1 (ежедневная капитализация)."""
     _account(

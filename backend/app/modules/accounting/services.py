@@ -234,6 +234,10 @@ def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
 
     ``income`` → +, ``expense`` → −, ``transfer``: ``account_id`` (источник) → −,
     ``to_account_id`` (получатель) → +.
+
+    Выдача кредита (``source='credit_disbursement'``) баланс не меняет: деньги
+    ушли в банк как первый взнос, это не деньги пользователя (в списке операций
+    она остаётся, но в суммы и остатки не входит).
     """
     rows = (
         db.query(
@@ -241,7 +245,7 @@ def _account_balances(db: Session, user_id: int) -> dict[int, Decimal]:
             Transaction.kind,
             func.coalesce(func.sum(Transaction.amount), 0),
         )
-        .filter(Transaction.user_id == user_id)
+        .filter(Transaction.user_id == user_id, _without_loan_disbursement())
         .group_by(Transaction.account_id, Transaction.kind)
         .all()
     )
@@ -337,7 +341,8 @@ def _credit_card_entries(db: Session, user_id: int, card_ids: list[int]) -> dict
     * ``charges`` — траты под грейс: ``expense`` по карте и переводы С карты
       (``kind='transfer'``, ``account_id`` = карта);
     * ``repayments`` — погашения: переводы НА карту (``to_account_id`` = карта)
-      и ``income`` по карте;
+      и ``income`` по карте (кроме выдачи кредита: ``source='credit_disbursement'``
+      — это не погашение, деньги ушли в банк);
     * ``transfers`` — только переводы С карты (для лимита переводов);
     * ``operations`` — все операции по карте (для блока «Операции» в деталях).
     """
@@ -371,7 +376,8 @@ def _credit_card_entries(db: Session, user_id: int, card_ids: list[int]) -> dict
         target = entries.get(tx.to_account_id) if tx.to_account_id is not None else None
 
         if tx.kind == "income":
-            if source is not None:
+            # Выдача кредита — не погашение карты: деньги ушли в банк
+            if source is not None and tx.source != LOAN_DISBURSEMENT_SOURCE:
                 source["repayments"].append(entry)
         elif tx.kind == "expense":
             if source is not None:

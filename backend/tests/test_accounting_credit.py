@@ -558,9 +558,9 @@ def test_credit_account_creates_schedule_and_disbursement(client, auth_headers):
     assert disbursements[0]["categoryId"] is not None
     assert disbursements[0]["isSystem"] is True
 
-    # Деньги пришли на карту
+    # Выдача не увеличивает баланс карты: деньги ушли в банк как первый взнос
     accounts = _accounts_by_id(client, auth_headers)
-    assert _d(accounts[card["id"]]["balance"]) == Decimal("300000.00")
+    assert _d(accounts[card["id"]]["balance"]) == Decimal("200000.00")
 
     # Выдача кредита — не доход: в отчёты не попадает
     summary = client.get(f"{BASE}/reports/summary", headers=auth_headers)
@@ -967,11 +967,16 @@ def test_credit_preview_upcoming_and_detail_endpoints(client, auth_headers):
 # ============================================================
 
 
-def _income_category(client, headers):
-    """Обычная (не системная) категория дохода — например, «Зарплата»."""
-    response = client.get(f"{BASE}/categories", params={"kind": "income"}, headers=headers)
+def _category(client, headers, kind):
+    """Обычная (не системная) категория вида ``kind`` — «Зарплата» / «Продукты»."""
+    response = client.get(f"{BASE}/categories", params={"kind": kind}, headers=headers)
     assert response.status_code == 200, response.text
     return next(item for item in response.json() if not item["isSystem"] and not item["isArchived"])
+
+
+def _income_category(client, headers):
+    """Обычная (не системная) категория дохода — например, «Зарплата»."""
+    return _category(client, headers, "income")
 
 
 def test_credit_disbursement_excluded_from_income_sums(client, auth_headers):
@@ -1063,3 +1068,56 @@ def test_credit_disbursement_excluded_from_income_sums(client, auth_headers):
     )
     assert expenses.status_code == 200, expenses.text
     assert _d(expenses.json()["total"]) == _d(result["interest"])
+
+
+def test_credit_disbursement_excluded_from_balances(client, auth_headers):
+    """Выдача кредита не увеличивает баланс счёта-источника и не искажает общий баланс.
+
+    «Наличные» = 30 000 (зарплата) − 4 000 (расход) = 26 000 — без выдачи
+    (1 793 940 в примере со стенда). Счёт «Кредит» — минус долг, в списке
+    операций выдача остаётся.
+    """
+    cash = _create_account(client, auth_headers, name="Наличные", initialBalance="0.00")
+    loan = _create_credit(client, auth_headers, cash["id"])
+    salary = _category(client, auth_headers, "income")
+    groceries = _category(client, auth_headers, "expense")
+    moment = f"{date.today().isoformat()}T12:00:00"
+    for category, amount in ((salary, "30000.00"), (groceries, "4000.00")):
+        created = client.post(
+            f"{BASE}/transactions",
+            json={
+                "accountId": cash["id"],
+                "categoryId": category["id"],
+                "amount": amount,
+                "occurredAt": moment,
+            },
+            headers=auth_headers,
+        )
+        assert created.status_code == 201, created.text
+
+    accounts = _accounts_by_id(client, auth_headers)
+    # Баланс «Наличных» — только реальные движения пользователя
+    assert _d(accounts[cash["id"]]["balance"]) == Decimal("26000.00")
+    # Кредит — обязательство: баланс равен минус долгу
+    assert _d(accounts[loan["id"]]["debt"]) == Decimal(LOAN_AMOUNT)
+    assert _d(accounts[loan["id"]]["balance"]) == -Decimal(LOAN_AMOUNT)
+    # Общий баланс (сумма балансов счетов) = 26 000 − 100 000
+    total = sum((_d(account["balance"]) for account in accounts.values()), Decimal("0.00"))
+    assert total == Decimal("-74000.00")
+
+    # Выдача остаётся в списке операций, но не в суммах
+    listed = client.get(
+        f"{BASE}/transactions", params={"accountId": cash["id"]}, headers=auth_headers
+    )
+    assert listed.status_code == 200, listed.text
+    data = listed.json()
+    assert any(tx["source"] == "credit_disbursement" for tx in data["items"])
+    assert _d(data["sumIncome"]) == Decimal("30000.00")
+    assert _d(data["sumExpense"]) == Decimal("4000.00")
+
+    # Сводка: доходы/расходы/баланс — без выдачи
+    summary = client.get(f"{BASE}/reports/summary", headers=auth_headers)
+    assert summary.status_code == 200, summary.text
+    assert _d(summary.json()["income"]) == Decimal("30000.00")
+    assert _d(summary.json()["expense"]) == Decimal("4000.00")
+    assert _d(summary.json()["balance"]) == Decimal("26000.00")

@@ -79,6 +79,10 @@ def balance_at(db: Session, account: Account, moment: datetime) -> Decimal:
 
     initial + income − expense + переводы: ``account_id`` (источник) → −,
     ``to_account_id`` (получатель) → +.
+
+    Выдача кредита (``source='credit_disbursement'``) не учитывается: деньги
+    ушли в банк как первый взнос, это не деньги пользователя — в базу
+    начисления процентов они попадать не должны.
     """
     rows = (
         db.query(Transaction.kind, func.coalesce(func.sum(Transaction.amount), 0))
@@ -86,6 +90,7 @@ def balance_at(db: Session, account: Account, moment: datetime) -> Decimal:
             Transaction.user_id == account.user_id,
             Transaction.account_id == account.id,
             Transaction.occurred_at < moment,
+            services._without_loan_disbursement(),
         )
         .group_by(Transaction.kind)
         .all()
