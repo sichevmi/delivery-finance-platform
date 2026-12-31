@@ -19,7 +19,12 @@
   «Начисление % за <D> (ставка X%)». Операция редактируемая — ``is_system``
   только визуальная пометка «%»;
 * идемпотентность: если за D начисление уже есть (``source='interest'`` в
-  интервале [D 00:00, (D+1) 00:00)), счёт пропускается.
+  интервале [D 00:00, (D+1) 00:00)), счёт пропускается. Параллельные запуски
+  за один и тот же день сериализуются транзакционным advisory-локом
+  (:func:`lock_day`), а гонку «проверил → вставил» дополнительно ловит
+  уникальный частичный индекс ``ux_acc_transactions_interest_day``
+  (``(account_id, occurred_at) WHERE source='interest'``) — нарушивший его
+  счёт считается пропущенным.
 """
 
 import logging
@@ -29,7 +34,8 @@ from typing import Optional
 
 from app.modules.accounting import services
 from app.modules.accounting.models import Account, Transaction
-from sqlalchemy import func
+from sqlalchemy import func, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -41,6 +47,9 @@ ZERO = Decimal("0.00")
 
 # Тип условия по умолчанию: «был расход по счёту-условию за день».
 DEFAULT_CONDITION_TYPE = "daily_spend"
+
+# Пространство advisory-локов PostgreSQL для начисления процентов.
+INTEREST_LOCK_NAMESPACE = 0x1A2B3C4D
 
 
 def _to_decimal(value) -> Decimal:
@@ -66,6 +75,27 @@ def day_bounds(day: date) -> tuple[datetime, datetime]:
     """Границы дня D в naive UTC: [D 00:00, (D+1) 00:00)."""
     start = datetime.combine(day, time.min)
     return start, start + timedelta(days=1)
+
+
+def day_lock_key(day: date) -> int:
+    """64-битный ключ advisory-лока начисления за день D."""
+    return (INTEREST_LOCK_NAMESPACE << 32) | (day.toordinal() & 0xFFFFFFFF)
+
+
+def lock_day(db: Session, day: date) -> None:
+    """Транзакционный advisory-lock начисления за день D (только PostgreSQL).
+
+    Сериализует параллельные запуски ``accrue_daily_interest`` за один день:
+    две реплики воркера, beat + ручной пересчёт, второй контур с тем же
+    расписанием на ту же БД. Второй процесс ждёт коммита первого и затем
+    видит уже начисленные операции → ``interest_exists`` возвращает True.
+    Держится до конца транзакции (commit/rollback). На прочих диалектах
+    (SQLite в тестах) — no-op: там страхует уникальный индекс
+    ``ux_acc_transactions_interest_day``.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": day_lock_key(day)})
 
 
 def default_day(now: Optional[datetime] = None) -> date:
@@ -261,20 +291,40 @@ def accrue_daily_interest(db: Session, day: Optional[date] = None) -> dict:
     (JSON-сериализуемую): ``{"day", "accounts", "accrued", "skipped"}``.
     Один commit на весь день: при ошибке откатывается всё и повторный запуск
     пересчитает (идемпотентность по ``source='interest'``).
+
+    Защита от дублей при параллельных запусках: транзакционный advisory-lock
+    на день (:func:`lock_day`) плюс уникальный частичный индекс
+    ``ux_acc_transactions_interest_day`` — вставка идёт через savepoint, и
+    счёт, начисление по которому уже успел создать другой процесс, просто
+    пропускается.
     """
     target_day = day or default_day()
-    accounts = (
-        db.query(Account)
-        .filter(Account.type == "savings", Account.is_archived.is_(False))
-        .order_by(Account.id.asc())
-        .all()
-    )
-
     accrued = 0
     skipped = 0
     try:
+        lock_day(db, target_day)
+        accounts = (
+            db.query(Account)
+            .filter(Account.type == "savings", Account.is_archived.is_(False))
+            .order_by(Account.id.asc())
+            .all()
+        )
         for account in accounts:
-            transaction = accrue_for_account(db, account, target_day)
+            try:
+                with db.begin_nested():
+                    transaction = accrue_for_account(db, account, target_day)
+                    if transaction is not None:
+                        db.flush()
+            except IntegrityError:
+                # Гонка: параллельный процесс успел вставить начисление за этот
+                # день — дубль отсечён уникальным индексом, счёт пропускаем.
+                logger.info(
+                    "💰 Interest already accrued concurrently: account_id=%s day=%s",
+                    account.id,
+                    target_day.isoformat(),
+                )
+                skipped += 1
+                continue
             if transaction is None:
                 skipped += 1
             else:

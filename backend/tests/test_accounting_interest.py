@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from app.modules.accounting import interest
 from app.modules.accounting.models import Account, Category, Transaction
+from sqlalchemy.exc import IntegrityError
 
 DAY = date(2026, 1, 25)
 BASE = "/api/v1/accounting"
@@ -460,6 +461,62 @@ def test_idempotent_accrual(db_session, auth_user):
     assert len(_interest_tx(db_session)) == 1
 
 
+def test_interest_unique_index_blocks_duplicate(db_session, auth_user):
+    """Уникальный частичный индекс: второе начисление за тот же день невозможно."""
+    account = _account(
+        db_session, auth_user, initial_balance=Decimal("36500.00"), interest_rate=Decimal("13")
+    )
+    assert interest.accrue_daily_interest(db_session, DAY)["accrued"] == 1
+    first = _interest_tx(db_session)[0]
+
+    duplicate = Transaction(
+        user_id=auth_user.id,
+        account_id=account.id,
+        category_id=first.category_id,
+        kind="income",
+        amount=Decimal("13.00"),
+        occurred_at=first.occurred_at,
+        comment=first.comment,
+        source="interest",
+        is_system=True,
+    )
+    db_session.add(duplicate)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    assert len(_interest_tx(db_session)) == 1
+
+
+def test_concurrent_duplicate_is_skipped(db_session, auth_user, monkeypatch):
+    """Гонка: начисление за D уже вставил параллельный запуск — дубль не создаётся.
+
+    Имитируем худший сценарий (две реплики воркера / beat + ручной пересчёт):
+    проверка ``interest_exists`` (до вставки) возвращает False, но строка за D
+    в БД уже есть. Уникальный индекс отсекает вставку, счёт считается
+    пропущенным, второй строки не появляется.
+    """
+    _account(
+        db_session, auth_user, initial_balance=Decimal("36500.00"), interest_rate=Decimal("13")
+    )
+    assert interest.accrue_daily_interest(db_session, DAY)["accrued"] == 1
+
+    monkeypatch.setattr(interest, "interest_exists", lambda db, account, day: False)
+
+    result = interest.accrue_daily_interest(db_session, DAY)
+
+    assert result == {"day": "2026-01-25", "accounts": 1, "accrued": 0, "skipped": 1}
+    assert len(_interest_tx(db_session)) == 1
+
+
+def test_day_lock_key_is_stable_per_day():
+    """Ключ advisory-лока: один и тот же для дня, разный для разных дней."""
+    from datetime import date as _date
+
+    assert interest.day_lock_key(DAY) == interest.day_lock_key(_date(2026, 1, 25))
+    assert interest.day_lock_key(DAY) != interest.day_lock_key(_date(2026, 1, 26))
+
+
 def test_accrual_is_per_user(db_session, auth_user, second_user):
     _account(
         db_session,
@@ -608,3 +665,42 @@ def test_accrued_interest_is_editable_via_api(client, auth_headers, db_session, 
     # И удаляемо
     deleted = client.delete(f"{BASE}/transactions/{transaction['id']}", headers=auth_headers)
     assert deleted.status_code == 204
+
+
+def test_interest_date_collision_returns_409(client, auth_headers, db_session):
+    """Перенос начисления на день, где оно уже есть, — 409, а не 500."""
+    created = client.post(
+        f"{BASE}/accounts",
+        json={
+            "name": "Сейв",
+            "type": "savings",
+            "initialBalance": "36500.00",
+            "interestRate": "13",
+        },
+        headers=auth_headers,
+    )
+    assert created.status_code == 201, created.text
+
+    assert interest.accrue_daily_interest(db_session, date(2026, 1, 25))["accrued"] == 1
+    assert interest.accrue_daily_interest(db_session, date(2026, 1, 26))["accrued"] == 1
+
+    items = client.get(
+        f"{BASE}/transactions", params={"source": "interest"}, headers=auth_headers
+    ).json()["items"]
+    assert len(items) == 2
+    first_day = next(item for item in items if item["occurredAt"].startswith("2026-01-25"))
+
+    conflict = client.patch(
+        f"{BASE}/transactions/{first_day['id']}",
+        json={"occurredAt": "2026-01-26T00:00:00"},
+        headers=auth_headers,
+    )
+    assert conflict.status_code == 409, conflict.text
+
+    # Начисления не пострадали: по одному за каждый день
+    remaining = client.get(
+        f"{BASE}/transactions", params={"source": "interest"}, headers=auth_headers
+    ).json()["items"]
+    assert len(remaining) == 2
+    days = sorted(item["occurredAt"][:10] for item in remaining)
+    assert days == ["2026-01-25", "2026-01-26"]

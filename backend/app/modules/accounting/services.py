@@ -24,6 +24,7 @@ from app.modules.accounting.models import (
 )
 from fastapi import HTTPException
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
@@ -1636,7 +1637,19 @@ def update_transaction(
     if any(field in payload for field in _BONUS_ACCRUAL_FIELDS):
         cashback.accrue_for_transaction(db, user_id, transaction)
 
-    db.commit()
+    source = transaction.source
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if source == "interest":
+            # Уникальный индекс «одно начисление % на счёт в день»: не даём
+            # перенести начисление на день/счёт, где оно уже есть.
+            raise HTTPException(
+                status_code=409,
+                detail="Начисление процентов за этот день по счёту уже существует",
+            ) from exc
+        raise
     db.refresh(transaction)
     return schemas.TransactionOut.model_validate(transaction)
 

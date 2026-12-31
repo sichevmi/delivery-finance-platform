@@ -21,6 +21,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    text,
 )
 
 ACCOUNTING_SCHEMA = "accounting"
@@ -143,6 +144,18 @@ class Transaction(Base):
     __table_args__ = (
         Index("ix_acc_transactions_user_occurred", "user_id", "occurred_at"),
         Index("ix_acc_transactions_user_category", "user_id", "category_id"),
+        # Идемпотентность начисления процентов: одно начисление за день на счёт.
+        # ``occurred_at`` у начисления всегда D 00:00, поэтому пара
+        # (account_id, occurred_at) однозначно задаёт день; частичный индекс
+        # страхует гонку «проверил → вставил» между двумя запусками задачи.
+        Index(
+            "ux_acc_transactions_interest_day",
+            "account_id",
+            "occurred_at",
+            unique=True,
+            postgresql_where=text("source = 'interest'"),
+            sqlite_where=text("source = 'interest'"),
+        ),
         CheckConstraint(
             "mcc IS NULL OR length(mcc) = 4",
             name="ck_acc_transactions_mcc",
