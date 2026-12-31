@@ -1,0 +1,88 @@
+name: Build finance_app APK
+
+# Отдельный workflow для WebView-шелла мобильной бухгалтерии (mobile/finance_app).
+# delivery_app собирается в build-apk.yml — этот файл его не затрагивает.
+
+on:
+  push:
+    branches: [ develop, main ]
+    paths:
+      - 'mobile/finance_app/**'
+      - '.github/workflows/build-finance-apk.yml'
+  workflow_dispatch:
+    inputs:
+      web_url:
+        description: 'Адрес web-бухгалтерии (WEB_URL для --dart-define)'
+        default: 'http://195.19.20.178/'
+        required: false
+      build_type:
+        description: 'Тип сборки APK'
+        type: choice
+        options:
+          - debug
+          - release
+        default: debug
+
+concurrency:
+  group: build-finance-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-finance:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.8'
+          channel: 'stable'
+          cache: true            # кэш Flutter SDK + pub (ключ считается по pubspec.lock)
+
+      # Кэш Gradle: ~/.gradle/caches (зависимости/артефакты) и ~/.gradle/wrapper
+      # (дистрибутив Gradle 8.9). Обычный actions/cache, а не gradle/actions/setup-gradle:
+      # тот с v4 по умолчанию включает валидацию gradle-wrapper.jar, а наш wrapper
+      # (из шаблона Flutter в delivery_app) не проходит проверку официальных чексумм.
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('mobile/finance_app/android/**/*.gradle', 'mobile/finance_app/android/gradle.properties', 'mobile/finance_app/android/gradle/wrapper/gradle-wrapper.properties', 'mobile/finance_app/pubspec.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install dependencies
+        working-directory: mobile/finance_app
+        run: flutter pub get
+
+      - name: Analyze
+        working-directory: mobile/finance_app
+        run: flutter analyze
+
+      - name: Build APK
+        working-directory: mobile/finance_app
+        env:
+          WEB_URL: ${{ inputs.web_url || 'http://195.19.20.178/' }}
+          BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
+        run: |
+          flutter build apk --$BUILD_TYPE \
+            --dart-define=WEB_URL="$WEB_URL" \
+            --android-skip-build-dependency-validation
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: finance-app-${{ inputs.build_type || 'debug' }}
+          path: mobile/finance_app/build/app/outputs/flutter-apk/app-*.apk
+          retention-days: 7
+          if-no-files-found: error

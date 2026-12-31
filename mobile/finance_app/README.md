@@ -99,6 +99,39 @@ flutter build apk --debug --android-skip-build-dependency-validation
 Проверить логин: открыть APK на устройстве → экран входа FinFlow →
 зарегистрироваться/войти → должен открыться дашборд бухгалтерии.
 
+## Сборка в GitHub Actions
+
+APK для finance_app собирается workflow
+`.github/workflows/build-finance-apk.yml` (job `build-finance`) — отдельно от
+`build-apk.yml`, который собирает delivery_app.
+
+- **Автозапуск:** push в `develop` или `main` с изменениями в
+  `mobile/finance_app/**` (или в самом файле workflow).
+- **Вручную:** Actions → *Build finance_app APK* → **Run workflow**. Доступны
+  inputs:
+  - `web_url` — адрес web-бухгалтерии (по умолчанию
+    `http://195.19.20.178/`), подставляется как `--dart-define=WEB_URL=...`;
+  - `build_type` — `debug` (по умолчанию) или `release`
+    (release подписывается debug-ключом из `android/app/build.gradle`).
+- **Артефакт:** `finance-app-debug` (или `finance-app-release`) — внизу
+  страницы запуска, хранится 7 дней (согласовано с
+  `cleanup-artifacts.yml`, который чистит артефакты старше 7 дней).
+  Скачанный zip содержит `app-debug.apk` → ставится на телефон
+  (`adb install app-debug.apk` или «Установить из файла»).
+- **Что делает job:** checkout → JDK 17 (temurin) → Flutter 3.44.8 (stable,
+  с кэшем SDK/pub) → кэш Gradle (`actions/cache@v4` на `~/.gradle/caches` и
+  `~/.gradle/wrapper`) →
+  `flutter pub get` → `flutter analyze` → `flutter build apk --<build_type>
+  --dart-define=WEB_URL=... --android-skip-build-dependency-validation` →
+  upload-artifact (`if-no-files-found: error`).
+- **Concurrency:** повторный запуск на той же ветке отменяет предыдущий
+  (`build-finance-apk-<ref>`, `cancel-in-progress: true`).
+- `pubspec.lock` закоммичен (force-add, как в delivery_app) — версии
+  плагинов в CI совпадают с локальными, и корректно работает кэш pub.
+
+Локально debug-сборка весит ~140 МБ; release из workflow_dispatch — заметно
+меньше, но без отладки WebView через `chrome://inspect`.
+
 ## Известные ограничения WebView-подхода
 
 - Нет работы без сети (стенд недоступен → экран ошибки с «Повторить»).
