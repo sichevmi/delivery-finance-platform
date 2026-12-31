@@ -4,6 +4,25 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FinFlow — Домашняя бухгалтерия</title>
+    <!--
+      Анти-FOUC: применяем тему до первой отрисовки и до загрузки React.
+      Дублирует логику src/store/theme.tsx (localStorage "theme", дефолт — светлая).
+    -->
+    <script>
+      (function () {
+        try {
+          var theme = localStorage.getItem("theme");
+          var prefersDark =
+            theme === "system" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (theme === "dark" || prefersDark) {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (e) {
+          /* localStorage недоступен — остаёмся на светлой теме */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

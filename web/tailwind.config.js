@@ -1,5 +1,8 @@
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  // Тёмная тема переключается классом .dark на <html> (localStorage + prefers-color-scheme,
+  // см. src/store/theme.tsx), поэтому нужен class-режим, а не media.
+  darkMode: "class",
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {

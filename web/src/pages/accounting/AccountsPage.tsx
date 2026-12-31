@@ -623,7 +623,9 @@ export default function AccountsPage() {
                 <span
                   className={cn(
                     "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg",
-                    brand ? "bg-white ring-1 ring-border" : theme.iconTile,
+                    brand
+                      ? "bg-white ring-1 ring-border dark:bg-muted"
+                      : theme.iconTile,
                   )}
                   aria-hidden="true"
                 >

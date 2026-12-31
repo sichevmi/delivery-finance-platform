@@ -12,6 +12,7 @@ import {
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
+import ThemeToggle from "@/components/ThemeToggle";
 import { cn } from "@/lib/utils";
 import { useAuth } from "../store/auth";
 
@@ -92,6 +93,7 @@ export default function Layout() {
         </nav>
 
         <div className="mt-auto space-y-2 border-t px-3 py-4">
+          <ThemeToggle className="w-full" />
           <Button asChild className="w-full">
             <Link to="/accounting/transactions" onClick={closeMenu}>
               <Plus aria-hidden="true" />
@@ -112,7 +114,7 @@ export default function Layout() {
 
       {menuOpen && (
         <div
-          className="fixed inset-0 z-30 bg-foreground/40 lg:hidden"
+          className="fixed inset-0 z-30 bg-black/50 dark:bg-black/70 lg:hidden"
           onClick={closeMenu}
           aria-hidden="true"
         />
@@ -133,6 +135,7 @@ export default function Layout() {
             <Landmark size={16} aria-hidden="true" />
             Домфинансы
           </span>
+          <ThemeToggle compact className="ml-auto" />
         </header>
 
         <main className="mx-auto w-full max-w-[1280px] flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">

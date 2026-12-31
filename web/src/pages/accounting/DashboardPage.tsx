@@ -39,7 +39,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { chartTheme } from "@/lib/chartTheme";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/store/theme";
 import {
   eachDayIso,
   formatCompact,
@@ -105,18 +107,6 @@ function paymentsWord(count: number): string {
   return "платежей";
 }
 
-// Цвет графика расходов — hex-аналог токена --sh-expense (index.css):
-// в SVG-атрибутах fill var() поддерживается не всеми браузерами.
-const EXPENSE_COLOR = "#ef4444";
-const GRID_STROKE = "#e4e4e7";
-const AXIS_TICK = { fontSize: 11, fill: "#71717a" };
-const TOOLTIP_STYLE = {
-  borderRadius: 12,
-  border: "1px solid hsl(240 6% 90%)",
-  fontSize: 12,
-  boxShadow: "0 4px 12px rgb(0 0 0 / 0.06)",
-};
-
 /** Границы периода для запросов к отчётам (YYYY-MM-DD, UTC-даты backend). */
 function periodBounds(period: PeriodKey): { dateFrom?: string; dateTo?: string } {
   if (period === "month") return { dateFrom: monthStartIso(), dateTo: todayIso() };
@@ -165,6 +155,10 @@ function StatCard({ label, value, hint, Icon, tone }: StatCardProps) {
 }
 
 export default function DashboardPage() {
+  // Цвета recharts зависят от темы оформления (hex-зеркала токенов, см. chartTheme).
+  const { resolvedTheme } = useTheme();
+  const chart = useMemo(() => chartTheme(resolvedTheme === "dark"), [resolvedTheme]);
+
   const [period, setPeriod] = useState<PeriodKey>("month");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -408,32 +402,32 @@ export default function DashboardPage() {
                       >
                         <defs>
                           <linearGradient id="dashExpenseFill" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor={EXPENSE_COLOR} stopOpacity={0.25} />
-                            <stop offset="100%" stopColor={EXPENSE_COLOR} stopOpacity={0} />
+                            <stop offset="0%" stopColor={chart.expenseColor} stopOpacity={0.25} />
+                            <stop offset="100%" stopColor={chart.expenseColor} stopOpacity={0} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid
                           strokeDasharray="3 3"
                           vertical={false}
-                          stroke={GRID_STROKE}
+                          stroke={chart.gridStroke}
                         />
                         <XAxis
                           dataKey="date"
                           tickLine={false}
                           axisLine={false}
                           minTickGap={24}
-                          tick={AXIS_TICK}
+                          tick={chart.axisTick}
                           tickFormatter={(value) => formatDayShort(String(value))}
                         />
                         <YAxis
                           width={64}
                           tickLine={false}
                           axisLine={false}
-                          tick={AXIS_TICK}
+                          tick={chart.axisTick}
                           tickFormatter={(value) => formatCompact(Number(value))}
                         />
                         <Tooltip
-                          contentStyle={TOOLTIP_STYLE}
+                          contentStyle={chart.tooltipStyle}
                           formatter={(value) =>
                             [`${formatMoney(Number(value))} ₽`, "Расходы"] as [string, string]
                           }
@@ -443,7 +437,7 @@ export default function DashboardPage() {
                           type="monotone"
                           dataKey="amount"
                           name="expense"
-                          stroke={EXPENSE_COLOR}
+                          stroke={chart.expenseColor}
                           strokeWidth={2}
                           fill="url(#dashExpenseFill)"
                         />

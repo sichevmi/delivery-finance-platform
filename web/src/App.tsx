@@ -10,6 +10,7 @@ import AccountsPage from "./pages/accounting/AccountsPage";
 import CategoriesPage from "./pages/accounting/CategoriesPage";
 import TransactionsPage from "./pages/accounting/TransactionsPage";
 import { AuthProvider } from "./store/auth";
+import { ThemeProvider } from "./store/theme";
 
 // Дашборд и отчёты используют recharts (~400 kB), поэтому грузим их
 // отдельными чанками: основной бандл остаётся лёгким.
@@ -33,43 +34,48 @@ function PageLoader() {
  */
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<LoginPage />} />
+            <Route path="/register" element={<RegisterPage />} />
 
-          <Route element={<RequireAuth />}>
-            <Route element={<Layout />}>
-              <Route path="/accounting" element={<Navigate to="/accounting/dashboard" replace />} />
-              <Route
-                path="/accounting/dashboard"
-                element={
-                  <Suspense fallback={<PageLoader />}>
-                    <DashboardPage />
-                  </Suspense>
-                }
-              />
-              <Route path="/accounting/transactions" element={<TransactionsPage />} />
-              <Route
-                path="/accounting/reports"
-                element={
-                  <Suspense fallback={<PageLoader />}>
-                    <ReportsPage />
-                  </Suspense>
-                }
-              />
-              <Route path="/accounting/categories" element={<CategoriesPage />} />
-              <Route path="/accounting/accounts" element={<AccountsPage />} />
-              <Route path="/accounting/accounts/:id" element={<AccountDetailPage />} />
+            <Route element={<RequireAuth />}>
+              <Route element={<Layout />}>
+                <Route
+                  path="/accounting"
+                  element={<Navigate to="/accounting/dashboard" replace />}
+                />
+                <Route
+                  path="/accounting/dashboard"
+                  element={
+                    <Suspense fallback={<PageLoader />}>
+                      <DashboardPage />
+                    </Suspense>
+                  }
+                />
+                <Route path="/accounting/transactions" element={<TransactionsPage />} />
+                <Route
+                  path="/accounting/reports"
+                  element={
+                    <Suspense fallback={<PageLoader />}>
+                      <ReportsPage />
+                    </Suspense>
+                  }
+                />
+                <Route path="/accounting/categories" element={<CategoriesPage />} />
+                <Route path="/accounting/accounts" element={<AccountsPage />} />
+                <Route path="/accounting/accounts/:id" element={<AccountDetailPage />} />
+              </Route>
             </Route>
-          </Route>
 
-          <Route path="/" element={<Navigate to="/accounting/dashboard" replace />} />
-          <Route path="*" element={<Navigate to="/accounting/dashboard" replace />} />
-        </Routes>
-        <Toaster position="top-right" />
-      </BrowserRouter>
-    </AuthProvider>
+            <Route path="/" element={<Navigate to="/accounting/dashboard" replace />} />
+            <Route path="*" element={<Navigate to="/accounting/dashboard" replace />} />
+          </Routes>
+          <Toaster position="top-right" />
+        </BrowserRouter>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

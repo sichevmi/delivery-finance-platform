@@ -44,25 +44,13 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { chartTheme } from "@/lib/chartTheme";
 import { cn } from "@/lib/utils";
+import { useTheme } from "@/store/theme";
 import { formatCompact, formatMoney, monthStartIso, todayIso } from "../../utils/format";
 
-// Цвета для recharts — hex-аналоги токенов --sh-income / --sh-expense (index.css):
-// в SVG-атрибутах fill var() поддерживается не всеми браузерами.
-const INCOME_COLOR = "#22c55e";
-const EXPENSE_COLOR = "#ef4444";
-// Цвет «Прочее», если у категории цвет не задан.
-const REST_COLOR = "#94a3b8";
+/** Сколько категорий показываем в круговой диаграмме отдельно (остальные — «Прочее»). */
 const PIE_TOP_ITEMS = 5;
-
-const AXIS_TICK = { fontSize: 11, fill: "#71717a" };
-const GRID_STROKE = "#e4e4e7";
-const TOOLTIP_STYLE = {
-  borderRadius: 12,
-  border: "1px solid hsl(240 6% 90%)",
-  fontSize: 12,
-  boxShadow: "0 4px 12px rgb(0 0 0 / 0.06)",
-};
 
 interface PieDatum {
   name: string;
@@ -119,6 +107,10 @@ function EmptyState({ children }: { children: ReactNode }) {
 }
 
 export default function ReportsPage() {
+  // Цвета recharts зависят от темы оформления (hex-зеркала токенов, см. chartTheme).
+  const { resolvedTheme } = useTheme();
+  const chart = useMemo(() => chartTheme(resolvedTheme === "dark"), [resolvedTheme]);
+
   const [dateFrom, setDateFrom] = useState(monthStartIso());
   const [dateTo, setDateTo] = useState(todayIso());
   const [kind, setKind] = useState<Kind>("expense");
@@ -200,8 +192,8 @@ export default function ReportsPage() {
     if (colored.length <= PIE_TOP_ITEMS + 1) return colored;
     const top = colored.slice(0, PIE_TOP_ITEMS);
     const rest = colored.slice(PIE_TOP_ITEMS).reduce((sum, item) => sum + item.value, 0);
-    return [...top, { name: "Прочее", value: rest, color: REST_COLOR }];
-  }, [byCategory, colorOf]);
+    return [...top, { name: "Прочее", value: rest, color: chart.restColor }];
+  }, [byCategory, colorOf, chart]);
 
   const hasCategories = (byCategory?.items.length ?? 0) > 0;
 
@@ -411,7 +403,7 @@ export default function ReportsPage() {
                       ))}
                     </Pie>
                     <Tooltip
-                      contentStyle={TOOLTIP_STYLE}
+                      contentStyle={chart.tooltipStyle}
                       formatter={(value, name) =>
                         [`${formatMoney(Number(value))} ₽`, String(name)] as [string, string]
                       }
@@ -497,18 +489,18 @@ export default function ReportsPage() {
             <div className="h-[240px] w-full">
               <ResponsiveContainer width="100%" height={240}>
                 <BarChart data={monthlyData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={GRID_STROKE} />
-                  <XAxis dataKey="label" tickLine={false} axisLine={false} tick={AXIS_TICK} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={chart.gridStroke} />
+                  <XAxis dataKey="label" tickLine={false} axisLine={false} tick={chart.axisTick} />
                   <YAxis
                     width={64}
                     tickLine={false}
                     axisLine={false}
-                    tick={AXIS_TICK}
+                    tick={chart.axisTick}
                     tickFormatter={(value) => formatCompact(Number(value))}
                   />
                   <Tooltip
-                    contentStyle={TOOLTIP_STYLE}
-                    cursor={{ fill: "rgb(0 0 0 / 0.04)" }}
+                    contentStyle={chart.tooltipStyle}
+                    cursor={{ fill: chart.cursorFill }}
                     formatter={(value, name) =>
                       [
                         `${formatMoney(Number(value))} ₽`,
@@ -519,14 +511,14 @@ export default function ReportsPage() {
                   <Bar
                     dataKey="income"
                     name="income"
-                    fill={INCOME_COLOR}
+                    fill={chart.incomeColor}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={14}
                   />
                   <Bar
                     dataKey="expense"
                     name="expense"
-                    fill={EXPENSE_COLOR}
+                    fill={chart.expenseColor}
                     radius={[4, 4, 0, 0]}
                     maxBarSize={14}
                   />

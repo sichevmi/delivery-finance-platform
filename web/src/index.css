@@ -8,9 +8,15 @@
  * подсистем, если они появятся в этом же приложении).
  * Палитра со скриншотов: светло-серый фон, белые карточки,
  * почти чёрный primary, шрифт Inter.
+ *
+ * Тёмная тема включается классом .dark на <html> (см. src/store/theme.tsx) —
+ * компоненты на семантических токенах (bg-card, text-foreground, border…)
+ * перекрашиваются автоматически, светлая тема остаётся дефолтной.
  */
 @layer base {
   :root {
+    color-scheme: light;
+
     --sh-background: 220 20% 97%;
     --sh-foreground: 240 10% 8%;
     --sh-card: 0 0% 100%;
@@ -36,6 +42,47 @@
        Tailwind (bg-income/10, text-expense/80 и т.п.). В recharts — hex-аналоги. */
     --sh-income: 142 71% 45%;
     --sh-expense: 0 84% 60%;
+
+    /* Семантика для recharts-графиков (hex-зеркала — в src/lib/chartTheme.ts,
+       т.к. var() в SVG-атрибутах поддерживается не всеми браузерами). */
+    --sh-chart-grid: 240 6% 90%;
+    --sh-chart-axis: 240 4% 46%;
+  }
+
+  /*
+   * Тёмная тема: почти чёрный фон, чуть более светлые карточки/попапы,
+   * инвертированный primary (светлая кнопка + тёмный текст), приподнятые
+   * доходы/расходы для контраста на тёмном фоне.
+   */
+  .dark {
+    color-scheme: dark;
+
+    --sh-background: 240 10% 4%;
+    --sh-foreground: 0 0% 98%;
+    --sh-card: 240 8% 7%;
+    --sh-card-foreground: 0 0% 98%;
+    --sh-popover: 240 8% 8%;
+    --sh-popover-foreground: 0 0% 98%;
+    --sh-primary: 0 0% 98%;
+    --sh-primary-foreground: 240 10% 8%;
+    --sh-secondary: 240 6% 14%;
+    --sh-secondary-foreground: 0 0% 98%;
+    --sh-muted: 240 6% 14%;
+    --sh-muted-foreground: 240 5% 64%;
+    --sh-accent: 240 6% 14%;
+    --sh-accent-foreground: 0 0% 98%;
+    --sh-destructive: 0 84% 60%;
+    --sh-destructive-foreground: 0 0% 100%;
+    --sh-border: 240 6% 18%;
+    --sh-input: 240 6% 20%;
+    --sh-ring: 240 5% 84%;
+
+    /* #4ade80 / #f87171 — светлее светлых аналогов ради контраста на тёмном. */
+    --sh-income: 142 69% 58%;
+    --sh-expense: 0 91% 71%;
+
+    --sh-chart-grid: 240 6% 18%;
+    --sh-chart-axis: 240 5% 64%;
   }
 
   * {
@@ -44,6 +91,8 @@
 
   html {
     -webkit-text-size-adjust: 100%;
+    /* Фон на самом html: при overscroll/скролле не мигает белым в тёмной теме. */
+    background-color: hsl(var(--sh-background));
   }
 
   body {
