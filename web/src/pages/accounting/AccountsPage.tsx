@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import * as api from "../../api/accounting";
@@ -67,6 +67,8 @@ import {
 import type { CreditFormValues } from "../../components/CreditFields";
 import { Progress } from "@/components/ui/progress";
 import { formatDayMonth, formatMoney } from "../../utils/format";
+import { accountTheme } from "../../lib/accountTheme";
+import { bankLogoUrl, detectBankBrand } from "../../lib/bankLogos";
 
 export interface AccountTypeMeta {
   value: AccountType;
@@ -130,9 +132,10 @@ function SavingsRates({ account }: { account: Account }) {
   );
 }
 
-/** Сводка сплит-счёта: лимит / долг / доступно, прогресс использования, ближайший платёж. */
+/** Сводка сплит-счёта: прогресс использования лимита (долг / лимит), ближайший платёж. */
 function SplitSummary({ account }: { account: Account }) {
   if (account.type !== "split") return null;
+  const theme = accountTheme("split");
   const limit = Number(account.creditLimit ?? 0);
   const debt = Number(account.debt ?? 0);
   const used = limit > 0 ? Math.min(100, Math.max(0, (debt / limit) * 100)) : 0;
@@ -140,30 +143,11 @@ function SplitSummary({ account }: { account: Account }) {
 
   return (
     <div className="space-y-1.5 pt-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-        <span>
-          Лимит{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.creditLimit ?? "0")} ₽
-          </span>
-        </span>
-        <span>
-          Долг{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.debt ?? "0")} ₽
-          </span>
-        </span>
-        <span>
-          Доступно{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.available ?? "0")} ₽
-          </span>
-        </span>
-      </div>
       <Progress
         value={used}
         className="h-1.5"
-        indicatorClassName={used >= 90 ? "bg-destructive" : undefined}
+        indicatorClassName={used >= 90 ? "bg-destructive" : theme.progress}
+        aria-label={`Использовано ${used.toFixed(0)}% лимита`}
       />
       {nearest && (
         <div className="text-xs text-muted-foreground">
@@ -178,11 +162,12 @@ function SplitSummary({ account }: { account: Account }) {
 }
 
 /**
- * Сводка кредитной карты: лимит / долг / доступно, выписка 8-е и платёж 1-е,
- * грейс и лимит переводов за расчётный месяц (8–7).
+ * Сводка кредитной карты: прогресс использования лимита (долг / лимит),
+ * выписка 8-е и платёж 1-е, лимит переводов за расчётный месяц (8–7).
  */
 function CreditCardSummary({ account }: { account: Account }) {
   if (account.type !== "credit_card") return null;
+  const theme = accountTheme("credit_card");
   const limit = Number(account.creditLimit ?? 0);
   const debt = Number(account.debt ?? 0);
   const used = limit > 0 ? Math.min(100, Math.max(0, (debt / limit) * 100)) : 0;
@@ -193,52 +178,15 @@ function CreditCardSummary({ account }: { account: Account }) {
 
   return (
     <div className="space-y-1.5 pt-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-        <span>
-          Лимит{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.creditLimit ?? "0")} ₽
-          </span>
-        </span>
-        <span>
-          Долг{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.debt ?? "0")} ₽
-          </span>
-        </span>
-        <span>
-          Доступно{" "}
-          <span
-            className={cn(
-              "font-medium tabular-nums",
-              Number(account.available ?? 0) < 0 ? "text-expense" : "text-foreground",
-            )}
-          >
-            {formatMoney(account.available ?? "0")} ₽
-          </span>
-        </span>
-      </div>
       <Progress
         value={used}
         className="h-1.5"
-        indicatorClassName={used >= 90 ? "bg-destructive" : undefined}
+        indicatorClassName={used >= 90 ? "bg-destructive" : theme.progress}
+        aria-label={`Использовано ${used.toFixed(0)}% лимита`}
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
         <span>Выписка 8-е</span>
         <span>Платёж 1-е</span>
-        {account.graceDaysLeft !== null && (
-          <span>
-            Грейс:{" "}
-            <span className="font-medium tabular-nums text-foreground">
-              {account.graceDaysLeft} дн.
-            </span>
-          </span>
-        )}
-        {account.graceBurned && (
-          <Badge variant="secondary" className="bg-destructive/10 text-destructive">
-            Грейс сгорел
-          </Badge>
-        )}
       </div>
       {account.transferLimit !== null && (
         <div className="space-y-1">
@@ -266,37 +214,23 @@ function CreditCardSummary({ account }: { account: Account }) {
 }
 
 /**
- * Сводка счёта-кредита: сумма / остаток / выплачено, ставка, платёж,
- * прогресс погашения и ближайший платёж.
+ * Сводка счёта-кредита: прогресс погашения (выплачено / сумма кредита),
+ * ставка, выплаченная сумма и ближайший платёж.
  */
 function CreditSummary({ account }: { account: Account }) {
   if (account.type !== "credit") return null;
+  const theme = accountTheme("credit");
   const progress = Math.min(100, Math.max(0, account.progress ?? 0));
   const nearest = account.nearestPaymentDate;
 
   return (
     <div className="space-y-1.5 pt-2">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-        <span>
-          Сумма{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.creditLimit ?? "0")} ₽
-          </span>
-        </span>
-        <span>
-          Остаток{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.debt ?? "0")} ₽
-          </span>
-        </span>
-        <span>
-          Выплачено{" "}
-          <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.paidAmount ?? "0")} ₽
-          </span>
-        </span>
-      </div>
-      <Progress value={progress} className="h-1.5" />
+      <Progress
+        value={progress}
+        className="h-1.5"
+        indicatorClassName={theme.progress}
+        aria-label={`Погашено ${progress.toFixed(0)}% кредита`}
+      />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
         <span>
           Ставка{" "}
@@ -305,9 +239,9 @@ function CreditSummary({ account }: { account: Account }) {
           </span>
         </span>
         <span>
-          Платёж{" "}
+          Выплачено{" "}
           <span className="font-medium tabular-nums text-foreground">
-            {formatMoney(account.monthlyPayment ?? "0")} ₽
+            {formatMoney(account.paidAmount ?? "0")} ₽
           </span>
         </span>
         <span className="tabular-nums">{progress.toFixed(0)}% погашено</span>
@@ -324,19 +258,138 @@ function CreditSummary({ account }: { account: Account }) {
   );
 }
 
-/** Строка «Кэшбэк» у карты с подключённой бонусной программой: программа и баланс баллов. */
-function BonusSummary({ account }: { account: Account }) {
-  if (!account.bonusProgram) return null;
-  const label = account.bonusProgram === "yandex_pay" ? "Яндекс Пэй" : "Тинькофф";
+/** Компактный бейдж-чип карточки счёта. */
+function Chip({
+  children,
+  className,
+  title,
+}: {
+  children: ReactNode;
+  className?: string;
+  title?: string;
+}) {
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-      <span>Кэшбэк · {label}</span>
-      <span>
-        <span className="font-medium tabular-nums text-foreground">
-          {account.bonusPoints ?? 0}
-        </span>{" "}
-        баллов
-      </span>
+    <Badge
+      variant="outline"
+      title={title}
+      className={cn(
+        "h-5 gap-1 border-transparent px-2 py-0 text-[11px] font-medium tabular-nums",
+        className,
+      )}
+    >
+      {children}
+    </Badge>
+  );
+}
+
+/** Значение внутри чипа: контрастнее подписи, цифры табличные. */
+function ChipValue({ children, className }: { children: ReactNode; className?: string }) {
+  return <span className={cn("font-semibold text-foreground", className)}>{children}</span>;
+}
+
+/**
+ * Бейджи карточки счёта: тип («Кредитка», «Сплит», «Кредит», «Накопительный счёт»)
+ * и ключевые суммы — долг/лимит/грейс, доступно, остаток/платёж, бонусы.
+ */
+function AccountChips({ account }: { account: Account }) {
+  const theme = accountTheme(account.type);
+  const { label } = accountTypeMeta(account.type);
+  const chips: ReactNode[] = [];
+
+  if (account.type === "credit_card") {
+    chips.push(
+      <Chip key="debt" className={theme.chip} title="Долг по карте / кредитный лимит">
+        Долг <ChipValue>{formatMoney(account.debt ?? "0")} ₽</ChipValue>
+        <span>/ {formatMoney(account.creditLimit ?? "0")} ₽</span>
+      </Chip>,
+      <Chip key="available" className={theme.chip} title="Доступный остаток лимита">
+        Доступно{" "}
+        <ChipValue className={Number(account.available ?? 0) < 0 ? "text-expense" : undefined}>
+          {formatMoney(account.available ?? "0")} ₽
+        </ChipValue>
+      </Chip>,
+    );
+    if (account.graceBurned) {
+      chips.push(
+        <Chip key="grace" className="bg-destructive/10 text-destructive">
+          Грейс сгорел
+        </Chip>,
+      );
+    } else if (account.graceDaysLeft !== null) {
+      chips.push(
+        <Chip
+          key="grace"
+          className={theme.chip}
+          title="Дней льготного периода до даты платежа"
+        >
+          Грейс <ChipValue>{account.graceDaysLeft} дн.</ChipValue>
+        </Chip>,
+      );
+    }
+  }
+
+  if (account.type === "split") {
+    chips.push(
+      <Chip key="debt" className={theme.chip} title="Долг по сплиту / кредитный лимит">
+        Долг <ChipValue>{formatMoney(account.debt ?? "0")} ₽</ChipValue>
+        <span>/ {formatMoney(account.creditLimit ?? "0")} ₽</span>
+      </Chip>,
+      <Chip key="available" className={theme.chip} title="Доступно по сплиту">
+        Доступно <ChipValue>{formatMoney(account.available ?? "0")} ₽</ChipValue>
+      </Chip>,
+    );
+  }
+
+  if (account.type === "credit") {
+    chips.push(
+      <Chip key="debt" className={theme.chip} title="Остаток основного долга">
+        Остаток <ChipValue>{formatMoney(account.debt ?? "0")} ₽</ChipValue>
+      </Chip>,
+      <Chip key="payment" className={theme.chip} title="Ежемесячный платёж">
+        Платёж <ChipValue>{formatMoney(account.monthlyPayment ?? "0")} ₽</ChipValue>
+      </Chip>,
+    );
+  }
+
+  if (account.bonusProgram) {
+    const programLabel = account.bonusProgram === "yandex_pay" ? "Яндекс Пэй" : "Тинькофф";
+    chips.push(
+      <Chip
+        key="bonus"
+        className="border-transparent bg-income/10 text-income"
+        title={`Бонусы программы ${programLabel}`}
+      >
+        Бонусы · {programLabel} <ChipValue>{account.bonusPoints ?? 0} б.</ChipValue>
+      </Chip>,
+    );
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 pt-1.5">
+      <Badge
+        variant="outline"
+        className={cn("h-5 border-transparent px-2 py-0 text-[11px] font-medium", theme.badge)}
+      >
+        {label}
+      </Badge>
+      {chips}
+    </div>
+  );
+}
+
+/** Прогресс накопления: показывается, только если бэкенд отдал progress. */
+function SavingsProgress({ account }: { account: Account }) {
+  if (account.type !== "savings" || typeof account.progress !== "number") return null;
+  const theme = accountTheme("savings");
+  const value = Math.min(100, Math.max(0, account.progress));
+  return (
+    <div className="pt-2">
+      <Progress
+        value={value}
+        className="h-1.5"
+        indicatorClassName={theme.progress}
+        aria-label={`Накоплено ${value.toFixed(0)}%`}
+      />
     </div>
   );
 }
@@ -549,21 +602,42 @@ export default function AccountsPage() {
       ) : (
         <div className="grid gap-3 sm:grid-cols-2">
           {accounts.map((account) => {
-            const { Icon, label } = accountTypeMeta(account.type);
+            const { Icon } = accountTypeMeta(account.type);
+            const theme = accountTheme(account.type);
+            const brand = detectBankBrand(account);
             return (
               <Link
                 key={account.id}
                 to={`/accounting/accounts/${account.id}`}
                 className={cn(
-                  "group flex items-center gap-3 rounded-xl border bg-card p-4 text-card-foreground shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "group relative flex items-center gap-3 overflow-hidden rounded-xl border bg-card p-4 pl-5 text-card-foreground shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  theme.wash,
+                  theme.hoverBorder,
                   account.isArchived && "opacity-60",
                 )}
               >
                 <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground"
+                  className={cn("absolute inset-y-0 left-0 w-1", theme.accent)}
+                  aria-hidden="true"
+                />
+                <span
+                  className={cn(
+                    "flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg",
+                    brand ? "bg-white ring-1 ring-border" : theme.iconTile,
+                  )}
                   aria-hidden="true"
                 >
-                  <Icon size={20} />
+                  {brand ? (
+                    <img
+                      src={bankLogoUrl(brand.id)}
+                      alt=""
+                      title={brand.title}
+                      className="h-9 w-9"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <Icon size={20} />
+                  )}
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
@@ -577,12 +651,12 @@ export default function AccountsPage() {
                       </Badge>
                     )}
                   </div>
-                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <AccountChips account={account} />
                   <SavingsRates account={account} />
+                  <SavingsProgress account={account} />
                   <SplitSummary account={account} />
                   <CreditCardSummary account={account} />
                   <CreditSummary account={account} />
-                  <BonusSummary account={account} />
                 </div>
                 <div
                   className={cn(
