@@ -752,15 +752,16 @@ class BonusExcludedMccOut(AccountingBase):
 
 
 class BonusTransactionOut(AccountingBase):
-    """Запись истории баллов: начисление или списание."""
+    """Запись истории баллов: начисление, списание или корректировка баланса."""
 
     id: int
     bonus_account_id: int
     transaction_id: Optional[int] = None
-    type: str  # accrual | redemption
-    points: int
+    type: str  # accrual | redemption | adjustment
+    points: int  # для adjustment — знаковое (+N / −N)
     rate: Optional[Decimal] = None
     source: Optional[str] = None  # manual | import | bank_api | discount | reverse_cashback
+    comment: Optional[str] = None
     date: date
     created_at: Optional[datetime] = None
 
@@ -788,6 +789,39 @@ class BonusSpendOut(AccountingBase):
     transaction: TransactionOut
     bonus_transaction: BonusTransactionOut
     rub: Decimal  # скидка в рублях, которую дали баллы
+    points_balance: int
+
+
+class BonusAdjustIn(AccountingBase):
+    """Ручная корректировка баланса баллов (начальный баланс / правка)."""
+
+    points: int  # +N — добавить, −N — списать; 0 недопустим
+    comment: Optional[str] = Field(default=None, max_length=500)
+    # Поле названо ``record_date``, а не ``date``: имя ``date`` совпадает с типом
+    # и в теле класса перекрывает его (PEP 649 — отложенные аннотации), из-за
+    # чего аннотация резолвится в собственный атрибут класса. В JSON — ``date``.
+    record_date: Optional[date] = Field(default=None, alias="date")
+
+    @field_validator("points")
+    @classmethod
+    def _points_not_zero(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("Корректировка на 0 баллов бессмысленна")
+        return v
+
+    @field_validator("comment")
+    @classmethod
+    def _comment_clean(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
+
+
+class BonusAdjustOut(AccountingBase):
+    """Результат корректировки баланса: запись истории + новый баланс."""
+
+    bonus_transaction: BonusTransactionOut
     points_balance: int
 
 

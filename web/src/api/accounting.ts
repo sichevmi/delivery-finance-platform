@@ -780,8 +780,8 @@ export function getCreditUpcoming(accountId?: number, limit = 10): Promise<Credi
 
 /** Бонусная программа карты. */
 export type BonusProgram = "yandex_pay" | "tinkoff";
-/** Тип записи истории баллов: начисление или списание. */
-export type BonusTransactionType = "accrual" | "redemption";
+/** Тип записи истории баллов: начисление, списание или корректировка баланса. */
+export type BonusTransactionType = "accrual" | "redemption" | "adjustment";
 
 /** Бонусный счёт: параметры программы и срез текущего месяца. */
 export interface BonusAccount {
@@ -866,17 +866,22 @@ export interface BonusExcludedMcc {
   mcc: string;
 }
 
-/** Запись истории баллов: начисление или списание. */
+/** Запись истории баллов: начисление, списание или корректировка баланса. */
 export interface BonusTransaction {
   id: number;
   bonusAccountId: number;
   transactionId: number | null;
   type: BonusTransactionType;
-  /** Количество баллов (всегда положительное; знак задаёт type). */
+  /**
+   * Количество баллов: для accrual/redemption всегда положительное (знак
+   * задаёт type), для adjustment — знаковое (+N пополнить, −N списать).
+   */
   points: number;
   rate: string | null;
   /** manual | import | bank_api | discount | reverse_cashback. */
   source: string | null;
+  /** Комментарий записи (у корректировки — например, «Начальный баланс»). */
+  comment: string | null;
   date: string;
   createdAt: string | null;
 }
@@ -899,6 +904,20 @@ export interface BonusSpendResult {
   bonusTransaction: BonusTransaction;
   /** Скидка в рублях, которую дали баллы. */
   rub: string;
+  pointsBalance: number;
+}
+
+/** Ручная корректировка баланса баллов (начальный баланс / правка). */
+export interface BonusAdjustPayload {
+  /** +N — добавить, −N — списать; 0 недопустим. Лимит месяца не применяется. */
+  points: number;
+  comment?: string | null;
+  /** Дата записи (YYYY-MM-DD); по умолчанию — сегодня. */
+  date?: string | null;
+}
+
+export interface BonusAdjustResult {
+  bonusTransaction: BonusTransaction;
   pointsBalance: number;
 }
 
@@ -993,6 +1012,17 @@ export function setBonusCategories(
 /** Оплата покупки баллами: деньги + баллы (скидка). */
 export function spendBonus(accountId: number, payload: BonusSpendPayload): Promise<BonusSpendResult> {
   return apiFetch<BonusSpendResult>(`/accounting/bonus/accounts/${accountId}/spend`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Ручная корректировка баланса баллов (начальный баланс / правка). */
+export function adjustBonusBalance(
+  accountId: number,
+  payload: BonusAdjustPayload,
+): Promise<BonusAdjustResult> {
+  return apiFetch<BonusAdjustResult>(`/accounting/bonus/accounts/${accountId}/adjust`, {
     method: "POST",
     body: JSON.stringify(payload),
   });

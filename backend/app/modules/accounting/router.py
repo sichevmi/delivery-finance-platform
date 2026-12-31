@@ -526,6 +526,21 @@ def spend_bonus(
 
 
 @router.post(
+    "/bonus/accounts/{account_id}/adjust",
+    response_model=schemas.BonusAdjustOut,
+    status_code=201,
+)
+def adjust_bonus_balance(
+    account_id: int,
+    data: schemas.BonusAdjustIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Корректировка баланса баллов (начальный баланс/правка; лимит месяца не применяется)."""
+    return cashback.adjust_balance(db, current_user.id, account_id, data)
+
+
+@router.post(
     "/bonus/reverse-cashback",
     response_model=schemas.ReverseCashbackOut,
     status_code=201,

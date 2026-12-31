@@ -7,6 +7,7 @@ import type {
   BonusAccountUpdatePayload,
   BonusDetail,
   BonusProgram,
+  BonusTransaction,
   Category,
   Transaction,
 } from "../api/accounting";
@@ -42,6 +43,24 @@ const BONUS_SOURCE_LABEL: Record<string, string> = {
   reverse_cashback: "Вывод кэшбэка",
 };
 
+/** Заголовок записи истории: тип + ставка кэшбэка (если есть). */
+function historyTitle(item: BonusTransaction): string {
+  const label =
+    item.type === "accrual"
+      ? "Начисление"
+      : item.type === "adjustment"
+        ? "Корректировка"
+        : "Списание";
+  return item.rate ? `${label} · ${Number(item.rate)}%` : label;
+}
+
+/** Знак записи истории: accrual «+», redemption «−», adjustment — по знаку points. */
+function historySign(item: BonusTransaction): "+" | "−" {
+  if (item.type === "accrual") return "+";
+  if (item.type === "redemption") return "−";
+  return item.points >= 0 ? "+" : "−";
+}
+
 /** Реверсивный кэшбэк доступен только для покупок не старше 30 дней. */
 const REVERSE_MAX_AGE_DAYS = 30;
 
@@ -65,8 +84,9 @@ export interface BonusPanelProps {
 
 /**
  * Блок «Кэшбэк»: программа счёта (Яндекс Пэй / Тинькофф), баланс баллов,
- * лимиты месяца, категории со ставками, оплата баллами (скидка),
- * реверсивный кэшбэк (вывод кэшбэка деньгами) и история баллов.
+ * лимиты месяца, корректировка баланса (начальный баланс/правка),
+ * категории со ставками, оплата баллами (скидка), реверсивный кэшбэк
+ * (вывод кэшбэка деньгами) и история баллов.
  * Отдельной карточкой — пользовательские MCC-правила.
  */
 export function BonusPanel({ account, categories, transactions, onChanged }: BonusPanelProps) {
@@ -99,6 +119,10 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
   const [spendCategoryId, setSpendCategoryId] = useState("");
   const [spendMoney, setSpendMoney] = useState("0");
   const [spendPoints, setSpendPoints] = useState("");
+
+  // Корректировка баланса (начальный баланс / ручная правка)
+  const [adjustPoints, setAdjustPoints] = useState("");
+  const [adjustComment, setAdjustComment] = useState("");
 
   // MCC-правила (пользовательские)
   const [mccMap, setMccMap] = useState<api.CategoryMcc[]>([]);
@@ -312,6 +336,27 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
       toast.success(`Списано ${points} баллов — скидка ${formatMoney(result.rub)} ₽`);
       setSpendPoints("");
       setSpendMoney("0");
+    });
+  };
+
+  // --- корректировка баланса ---
+  const submitAdjust = async () => {
+    const points = Number(adjustPoints);
+    if (!Number.isInteger(points) || points === 0) {
+      toast.info("Укажите целое число баллов, отличное от нуля (+ добавить, − списать)");
+      return;
+    }
+    await run(async () => {
+      const result = await api.adjustBonusBalance(account.id, {
+        points,
+        comment: adjustComment.trim() || null,
+      });
+      const sign = points > 0 ? "+" : "−";
+      toast.success(
+        `Баланс скорректирован: ${sign}${Math.abs(points)} баллов, итого ${result.pointsBalance}`,
+      );
+      setAdjustPoints("");
+      setAdjustComment("");
     });
   };
 
@@ -616,6 +661,50 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
                 </div>
               )}
 
+              {/* Корректировка баланса баллов (начальный баланс / ручная правка) */}
+              <div className="space-y-2 border-t pt-3">
+                <div className="text-sm font-medium">Корректировка баланса</div>
+                <div className="text-xs text-muted-foreground">
+                  Начальный баланс (баллы уже есть в банке, но не в системе) или ручная правка.
+                  Лимит {detail.monthlyLimit} баллов/мес не применяется — это не начисление
+                  кэшбэка.
+                </div>
+                <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/30 p-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bonus-adjust-points">Баллов (+/−)</Label>
+                    <Input
+                      id="bonus-adjust-points"
+                      type="number"
+                      step="1"
+                      placeholder="5000"
+                      className="w-32"
+                      value={adjustPoints}
+                      onChange={(event) => setAdjustPoints(event.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bonus-adjust-comment">Комментарий</Label>
+                    <Input
+                      id="bonus-adjust-comment"
+                      maxLength={500}
+                      placeholder="Начальный баланс"
+                      className="w-56"
+                      value={adjustComment}
+                      onChange={(event) => setAdjustComment(event.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => void submitAdjust()}
+                  >
+                    Применить
+                  </Button>
+                </div>
+              </div>
+
               {/* Категории кэшбэка месяца */}
               <div className="space-y-2 border-t pt-3">
                 <div className="flex items-center justify-between gap-2">
@@ -860,26 +949,25 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
                         className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/40"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-medium">
-                            {item.type === "accrual" ? "Начисление" : "Списание"}
-                            {item.rate ? ` · ${Number(item.rate)}%` : ""}
-                          </div>
+                          <div className="truncate font-medium">{historyTitle(item)}</div>
                           <div className="truncate text-xs text-muted-foreground">
                             {formatDayMonth(item.date)}
-                            {item.source
-                              ? ` · ${BONUS_SOURCE_LABEL[item.source] ?? item.source}`
-                              : ""}
+                            {item.type === "adjustment"
+                              ? ` · ${item.comment ?? "Ручная корректировка"}`
+                              : item.source
+                                ? ` · ${BONUS_SOURCE_LABEL[item.source] ?? item.source}`
+                                : ""}
                           </div>
                         </div>
                         <span
                           className={
-                            item.type === "accrual"
+                            historySign(item) === "+"
                               ? "shrink-0 font-medium tabular-nums text-income"
                               : "shrink-0 font-medium tabular-nums text-expense"
                           }
                         >
-                          {item.type === "accrual" ? "+" : "−"}
-                          {item.points} баллов
+                          {historySign(item)}
+                          {Math.abs(item.points)} баллов
                         </span>
                       </div>
                     ))}

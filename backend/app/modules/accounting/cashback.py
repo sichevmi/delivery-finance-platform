@@ -17,7 +17,10 @@
 * лимит начисления — ``monthly_limit`` баллов за календарный месяц:
   начисляется только остаток лимита (частичное начисление);
 * при изменении операции начисление пересчитывается (прежние баллы
-  возвращаются на баланс), при удалении — отменяется.
+  возвращаются на баланс), при удалении — отменяется;
+* ручная корректировка баланса (``type='adjustment'``, ``source='manual'``,
+  знаковое ``points``) — не кэшбэк: месячный лимит на неё не распространяется
+  и начислением месяца она не считается (``month_accrued`` — только ``accrual``).
 """
 
 from datetime import date, datetime, time
@@ -42,6 +45,7 @@ from sqlalchemy.orm import Session
 
 ACCRUAL = "accrual"
 REDEMPTION = "redemption"
+ADJUSTMENT = "adjustment"
 
 # Операции, на которые кэшбэк не начисляется: покупка, оплаченная баллами.
 NO_ACCRUAL_SOURCES = ("bonus_spend",)
@@ -52,6 +56,7 @@ REDEEM_TX_SOURCE = "bonus_redemption"  # вывод кэшбэка деньга�
 # Источники записей истории баллов (``BonusTransaction.source``).
 DISCOUNT_SOURCE = "discount"  # списание баллов как скидка
 REVERSE_SOURCE = "reverse_cashback"  # вывод кэшбэка деньгами
+ADJUST_SOURCE = "manual"  # ручная корректировка баланса
 
 # Типы счетов, к которым можно привязать бонусную программу.
 BONUS_ACCOUNT_TYPES = ("card", "credit_card")
@@ -712,6 +717,52 @@ def spend_bonus(db: Session, user_id: int, data: schemas.BonusSpendIn) -> schema
         transaction=schemas.TransactionOut.model_validate(transaction),
         bonus_transaction=schemas.BonusTransactionOut.model_validate(record),
         rub=rub,
+        points_balance=int(bonus_account.points_balance or 0),
+    )
+
+
+# ============================================================
+# КОРРЕКТИРОВКА БАЛАНСА: adjustment
+# ============================================================
+
+
+def adjust_balance(
+    db: Session, user_id: int, account_id: int, data: schemas.BonusAdjustIn
+) -> schemas.BonusAdjustOut:
+    """Ручная корректировка баланса баллов (начальный баланс, правка).
+
+    Создаёт запись истории ``type='adjustment'`` со знаковым ``points``
+    (+N — пополнить, −N — списать) и сдвигает ``points_balance`` на ту же
+    величину. Это не начисление кэшбэка: месячный лимит (``monthly_limit``)
+    не применяется и в начисленном за месяц не учитывается. Баланс в минус
+    не уходит — при нехватке баллов 400.
+    """
+    bonus_account = _get_bonus_or_404(db, user_id, account_id)
+    balance = int(bonus_account.points_balance or 0)
+    new_balance = balance + data.points
+    if new_balance < 0:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Недостаточно баллов: доступно {balance}",
+        )
+    record = BonusTransaction(
+        user_id=user_id,
+        bonus_account_id=bonus_account.id,
+        transaction_id=None,
+        type=ADJUSTMENT,
+        points=data.points,
+        rate=None,
+        source=ADJUST_SOURCE,
+        comment=data.comment,
+        date=data.record_date or _today(),
+    )
+    db.add(record)
+    bonus_account.points_balance = new_balance
+    db.commit()
+    db.refresh(record)
+    db.refresh(bonus_account)
+    return schemas.BonusAdjustOut(
+        bonus_transaction=schemas.BonusTransactionOut.model_validate(record),
         points_balance=int(bonus_account.points_balance or 0),
     )
 

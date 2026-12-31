@@ -1607,3 +1607,260 @@ def test_bonus_base_rate_crud_and_unique_row(client, auth_headers, db_session):
         headers=auth_headers,
     )
     assert bad.status_code == 422
+
+
+# ============================================================
+# ЧАСТЬ 7. КОРРЕКТИРОВКА БАЛАНСА (adjustment)
+# ============================================================
+
+
+def _adjust(client, headers, account_id, points, comment=None, day=None):
+    """POST корректировки баланса баллов."""
+    payload = {"points": points}
+    if comment is not None:
+        payload["comment"] = comment
+    if day is not None:
+        payload["date"] = day
+    return client.post(f"{BASE}/bonus/accounts/{account_id}/adjust", json=payload, headers=headers)
+
+
+def _adjustments(db_session, bonus_account_id):
+    """Записи корректировки баланса (после expire_all — свежие данные из БД)."""
+    db_session.expire_all()
+    return (
+        db_session.query(BonusTransaction)
+        .filter(
+            BonusTransaction.bonus_account_id == bonus_account_id,
+            BonusTransaction.type == "adjustment",
+        )
+        .all()
+    )
+
+
+def test_bonus_adjust_positive_and_negative(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    today = _today()
+    old_day = (today - timedelta(days=60)).isoformat()
+
+    # +N: начальный баланс (баллы уже есть в банке)
+    created = _adjust(
+        client, auth_headers, account["id"], 5000, "Начальный баланс", today.isoformat()
+    )
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["pointsBalance"] == 5000
+    record = body["bonusTransaction"]
+    assert record["type"] == "adjustment"
+    assert record["points"] == 5000
+    assert record["source"] == "manual"
+    assert record["comment"] == "Начальный баланс"
+    assert record["rate"] is None
+    assert record["transactionId"] is None
+    assert record["date"] == today.isoformat()
+    assert _points(db_session, program.id) == 5000
+
+    # −N: списание части баллов
+    down = _adjust(client, auth_headers, account["id"], -1200, "Списание")
+    assert down.status_code == 201, down.text
+    assert down.json()["pointsBalance"] == 3800
+    assert _points(db_session, program.id) == 3800
+
+    # −N больше баланса — 400, баланс и история не меняются
+    too_much = _adjust(client, auth_headers, account["id"], -999999)
+    assert too_much.status_code == 400
+    assert "Недостаточно баллов" in too_much.json()["detail"]
+    assert _points(db_session, program.id) == 3800
+    assert len(_adjustments(db_session, program.id)) == 2
+
+    # 0 баллов — отклоняется валидацией
+    assert _adjust(client, auth_headers, account["id"], 0).status_code == 422
+
+    # Дата корректировки задаётся вручную; комментарий обрезается по краям
+    dated = _adjust(client, auth_headers, account["id"], 100, "  Правка  ", old_day)
+    assert dated.status_code == 201, dated.text
+    assert dated.json()["pointsBalance"] == 3900
+    assert dated.json()["bonusTransaction"]["comment"] == "Правка"
+    assert dated.json()["bonusTransaction"]["date"] == old_day
+
+    # Деталь программы: баланс совпадает, корректировки видны в истории,
+    # начислением месяца они не считаются
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers).json()
+    assert detail["pointsBalance"] == 3900
+    assert detail["accruedThisMonth"] == 0
+    assert detail["limitLeft"] == detail["monthlyLimit"]
+
+    history = detail["history"]
+    assert len(history) == 3
+    by_comment = {row["comment"]: row for row in history}
+    assert by_comment["Начальный баланс"]["type"] == "adjustment"
+    assert by_comment["Начальный баланс"]["points"] == 5000
+    assert by_comment["Начальный баланс"]["source"] == "manual"
+    assert by_comment["Списание"]["points"] == -1200
+    assert by_comment["Правка"]["points"] == 100
+    assert by_comment["Правка"]["date"] == old_day
+    # Свежее — сверху: давняя корректировка идёт последней
+    assert history[-1]["comment"] == "Правка"
+
+
+def test_bonus_adjust_ignores_monthly_limit(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    cafe = _api_category(client, auth_headers, "Кафе")
+    program = _bonus_account(db_session, auth_user.id, account["id"], monthly_limit=30)
+    _bonus_rate(db_session, program.id, cafe["id"], 5, **_current_month())
+
+    adjusted = _adjust(client, auth_headers, account["id"], 5000, "Начальный баланс")
+    assert adjusted.status_code == 201, adjusted.text
+    assert adjusted.json()["pointsBalance"] == 5000
+
+    # Корректировка не съедает лимит начисления месяца
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers).json()
+    assert detail["accruedThisMonth"] == 0
+    assert detail["limitLeft"] == 30
+
+    # Кэшбэк за покупку по-прежнему ограничен лимитом 30 баллов
+    purchase = _api_transaction(
+        client, auth_headers, account["id"], cafe["id"], "1000", _today_at()
+    )
+    accruals = _accruals(db_session, purchase["id"])
+    assert len(accruals) == 1
+    assert accruals[0].points == 30  # 5% от 1000 = 50, но лимит 30
+    assert _points(db_session, program.id) == 5030
+
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers).json()
+    assert detail["accruedThisMonth"] == 30
+    assert detail["limitLeft"] == 0
+    assert detail["pointsBalance"] == 5030
+
+
+def test_bonus_adjust_survives_accrual_recalc_and_delete(
+    client, auth_headers, auth_user, db_session
+):
+    account = _api_account(client, auth_headers)
+    cafe = _api_category(client, auth_headers, "Кафе")
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    _bonus_rate(db_session, program.id, cafe["id"], 10, **_current_month())
+
+    purchase = _api_transaction(client, auth_headers, account["id"], cafe["id"], "500", _today_at())
+    assert _points(db_session, program.id) == 50  # начисление 10% от 500
+
+    adjusted = _adjust(client, auth_headers, account["id"], 100, "Начальный баланс")
+    assert adjusted.status_code == 201, adjusted.text
+    assert adjusted.json()["pointsBalance"] == 150
+
+    # Пересчёт начисления при изменении покупки корректировку не трогает
+    changed = client.patch(
+        f"{BASE}/transactions/{purchase['id']}",
+        json={"amount": "1000"},
+        headers=auth_headers,
+    )
+    assert changed.status_code == 200, changed.text
+    assert _points(db_session, program.id) == 200  # 100 (adjust) + 100 (10% от 1000)
+
+    # Удаление покупки снимает только начисление, корректировка остаётся
+    deleted = client.delete(f"{BASE}/transactions/{purchase['id']}", headers=auth_headers)
+    assert deleted.status_code == 204, deleted.text
+    assert _points(db_session, program.id) == 100
+    assert len(_adjustments(db_session, program.id)) == 1
+
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers).json()
+    assert detail["pointsBalance"] == 100
+    assert [row["type"] for row in detail["history"]] == ["adjustment"]
+    assert detail["history"][0]["comment"] == "Начальный баланс"
+
+
+def test_bonus_adjust_enables_spend(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    cafe = _api_category(client, auth_headers, "Кафе")
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+
+    adjusted = _adjust(client, auth_headers, account["id"], 100, "Начальный баланс")
+    assert adjusted.status_code == 201, adjusted.text
+
+    # Скорректированные баллы сразу доступны для оплаты покупки
+    spend = client.post(
+        f"{BASE}/bonus/accounts/{account['id']}/spend",
+        json={
+            "accountId": account["id"],
+            "categoryId": cafe["id"],
+            "money": "100",
+            "points": 40,
+            "occurredAt": _today_at(12),
+        },
+        headers=auth_headers,
+    )
+    assert spend.status_code == 201, spend.text
+    assert spend.json()["pointsBalance"] == 60
+    assert _points(db_session, program.id) == 60
+
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers).json()
+    assert detail["pointsBalance"] == 60
+    assert sorted(row["type"] for row in detail["history"]) == ["adjustment", "redemption"]
+
+
+def test_bonus_adjust_requires_program_and_isolation(
+    client, auth_headers, second_user_headers, auth_user, db_session
+):
+    account = _api_account(client, auth_headers)
+
+    # Без программы — 404
+    no_program = _adjust(client, auth_headers, account["id"], 100)
+    assert no_program.status_code == 404
+    assert "Бонусная программа не найдена" in no_program.json()["detail"]
+
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    assert _adjust(client, auth_headers, account["id"], 100).status_code == 201
+
+    # Чужой счёт — 404, баланс владельца не меняется
+    foreign = _adjust(client, second_user_headers, account["id"], 500)
+    assert foreign.status_code == 404
+    assert _points(db_session, program.id) == 100
+
+
+def test_bonus_transaction_adjustment_check(db_session, auth_user):
+    """CHECK-и: отрицательные баллы — только у adjustment, типы ограничены."""
+    account = _account(db_session, auth_user.id)
+    bonus = _bonus_account(db_session, auth_user.id, account.id)
+
+    adjustment = BonusTransaction(
+        user_id=auth_user.id,
+        bonus_account_id=bonus.id,
+        type="adjustment",
+        points=-100,
+        source="manual",
+        comment="Списание",
+        date=date(2026, 12, 15),
+    )
+    db_session.add(adjustment)
+    db_session.commit()
+    db_session.refresh(adjustment)
+    assert adjustment.points == -100
+    assert adjustment.comment == "Списание"
+
+    # Списание (redemption) с отрицательными баллами — нарушение CHECK
+    bad_points = BonusTransaction(
+        user_id=auth_user.id,
+        bonus_account_id=bonus.id,
+        type="redemption",
+        points=-5,
+        source="discount",
+        date=date(2026, 12, 16),
+    )
+    db_session.add(bad_points)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # Неизвестный тип — нарушение CHECK
+    bad_type = BonusTransaction(
+        user_id=auth_user.id,
+        bonus_account_id=bonus.id,
+        type="unknown",
+        points=5,
+        source="manual",
+        date=date(2026, 12, 16),
+    )
+    db_session.add(bad_type)
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()

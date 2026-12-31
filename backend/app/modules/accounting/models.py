@@ -456,14 +456,18 @@ class BonusExcludedMcc(Base):
 
 
 class BonusTransaction(Base):
-    """История движения баллов: начисление (``accrual``) или списание (``redemption``).
+    """История движения баллов: начисление (``accrual``), списание (``redemption``)
+    или ручная корректировка баланса (``adjustment``).
 
     ``transaction_id`` — операция, к которой относится запись: для начисления —
     расход; для скидки — расход ``source='bonus_spend'``; для реверсивного
     кэшбэка — покупка (доход ``source='bonus_redemption'`` создаётся отдельной
-    операцией и в записи не хранится). ``points`` — количество баллов (>= 0),
+    операцией и в записи не хранится); для корректировки — ``NULL``.
+    ``points`` — количество баллов: для начисления/списания всегда >= 0 (знак
+    задаёт ``type``), для корректировки — знаковое (+N пополнить, −N списать).
     ``rate`` — ставка кэшбэка в процентах (начисление / реверсивный кэшбэк),
-    ``date`` — дата операции (по ней считаются лимиты месяца).
+    ``date`` — дата операции (по ней считаются лимиты месяца),
+    ``comment`` — комментарий (например, «Начальный баланс» у корректировки).
     """
 
     __tablename__ = "acc_bonus_transactions"
@@ -477,8 +481,14 @@ class BonusTransaction(Base):
             "type",
             name="uq_acc_bonus_transactions_tx_type",
         ),
-        CheckConstraint("type IN ('accrual', 'redemption')", name="ck_acc_bonus_transactions_type"),
-        CheckConstraint("points >= 0", name="ck_acc_bonus_transactions_points"),
+        CheckConstraint(
+            "type IN ('accrual', 'redemption', 'adjustment')",
+            name="ck_acc_bonus_transactions_type",
+        ),
+        CheckConstraint(
+            "points >= 0 OR type = 'adjustment'",
+            name="ck_acc_bonus_transactions_points",
+        ),
         {"schema": ACCOUNTING_SCHEMA},
     )
 
@@ -494,10 +504,11 @@ class BonusTransaction(Base):
         ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_transactions.id", ondelete="SET NULL"),
         nullable=True,
     )
-    type = Column(String(10), nullable=False)  # accrual | redemption
+    type = Column(String(10), nullable=False)  # accrual | redemption | adjustment
     points = Column(Integer, nullable=False, default=0)
     rate = Column(Numeric(5, 2), nullable=True)
     # manual | import | bank_api (начисление) | discount | reverse_cashback (списание)
     source = Column(String(20), nullable=True)
+    comment = Column(String(500), nullable=True)
     date = Column(Date, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
