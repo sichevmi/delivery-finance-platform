@@ -42,6 +42,7 @@ endif
         migrate migrate-create db-shell \
         test test-cov \
         apk-debug apk-release apk-dev apk-test run-dev run-test \
+        apk-finance-debug apk-finance-release \
         deploy build preflight \
         deploy-test test-logs test-restart test-rebuild test-upgrade-deps \
         web-deps web-build web-deploy web-nginx \
@@ -76,6 +77,8 @@ help:
 	@echo "  apk-test          - Build release APK for test server"
 	@echo "  run-dev           - Run app with local backend"
 	@echo "  run-test          - Run app with test backend"
+	@echo "  apk-finance-debug - Build finance_app (mobile accounting) debug APK"
+	@echo "  apk-finance-release - Build finance_app (mobile accounting) release APK"
 	@echo ""
 	@echo "  build             - Build local images"
 	@echo "  deploy            - Full pipeline: preflight + build + test + deploy-test"
@@ -200,6 +203,30 @@ apk-dev:
 	@echo "📱 Сборка APK для локального бэкенда (localhost)..."
 	cd mobile/delivery_app && flutter build apk --release
 	@echo "APK готов: mobile/delivery_app/build/app/outputs/flutter-apk/app-release.apk"
+
+# ------------------------------
+# Мобильная бухгалтерия: finance_app (WebView-шелл над web/)
+# ------------------------------
+# Тот же WebView-шелл, что собирается в CI (.github/workflows/build-finance-apk.yml).
+# По умолчанию APK открывает web-бухгалтерию с тестового стенда
+# (WEB_URL=http://195.19.20.178/); свой адрес — через WEB_URL=... :
+#   make apk-finance-release WEB_URL=http://192.168.1.10:5173/
+# Флаг --android-skip-build-dependency-validation нужен, если Flutter SDK новее,
+# чем AGP/Kotlin в mobile/finance_app/android/settings.gradle (как в CI).
+
+apk-finance-debug:
+	@echo "📱 Сборка finance_app (бухгалтерия) debug APK..."
+	cd mobile/finance_app && flutter build apk --debug \
+		--dart-define=WEB_URL="$(or $(WEB_URL),http://195.19.20.178/)" \
+		--android-skip-build-dependency-validation
+	@echo "APK готов: mobile/finance_app/build/app/outputs/flutter-apk/app-debug.apk"
+
+apk-finance-release:
+	@echo "📱 Сборка finance_app (бухгалтерия) release APK..."
+	cd mobile/finance_app && flutter build apk --release \
+		--dart-define=WEB_URL="$(or $(WEB_URL),http://195.19.20.178/)" \
+		--android-skip-build-dependency-validation
+	@echo "APK готов: mobile/finance_app/build/app/outputs/flutter-apk/app-release.apk"
 
 # ------------------------------
 # Тестовый стенд (finflow.ru)

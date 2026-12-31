@@ -86,3 +86,29 @@ jobs:
           path: mobile/finance_app/build/app/outputs/flutter-apk/app-*.apk
           retention-days: 7
           if-no-files-found: error
+
+      # Короткая сводка на странице запуска: что собрали, куда смотреть,
+      # где лежит APK. if: always() — чтобы при падении сборки в summary было
+      # видно, с какими параметрами её запускали.
+      - name: Job summary
+        if: always()
+        shell: bash
+        working-directory: mobile/finance_app
+        env:
+          WEB_URL: ${{ inputs.web_url || 'http://195.19.20.178/' }}
+          BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
+        run: |
+          apk="$(ls build/app/outputs/flutter-apk/app-*.apk 2>/dev/null | head -n 1)"
+          {
+            echo "### FinFlow Бухгалтерия (finance_app)"
+            echo ""
+            echo "- Коммит: \`${GITHUB_SHA::7}\` (ветка \`${GITHUB_REF_NAME}\`)"
+            echo "- WEB_URL: \`${WEB_URL}\`"
+            echo "- Тип сборки: \`${BUILD_TYPE}\`"
+            echo "- Артефакт: \`finance-app-${BUILD_TYPE}\` (хранится 7 дней)"
+            if [ -n "$apk" ]; then
+              echo "- APK: \`$(basename "$apk")\` — $(du -h "$apk" | cut -f1)"
+            else
+              echo "- APK: не найден (сборка не дошла до шага Build APK)"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
