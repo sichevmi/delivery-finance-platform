@@ -361,10 +361,17 @@ class BonusAccount(Base):
 
 
 class BonusCategory(Base):
-    """Выбранная категория кэшбэка на календарный месяц со ставкой в процентах.
+    """Ставка кэшбэка на календарный месяц: категория или «Все покупки».
 
     Уникальность — одна ставка на категорию в рамках бонусного счёта и
     месяца (``month`` 1..12, ``year``). ``rate`` — процент кэшбэка (> 0).
+
+    ``category_id IS NULL`` — базовая ставка «Все покупки» месяца (fallback
+    для категорий без своей ставки; не суммируется со ставкой категории).
+    Обычный ``UniqueConstraint`` в PostgreSQL не ловит дубли NULL-строк
+    (NULL-значения считаются различными), поэтому «одна базовая ставка на
+    месяц» дополнительно держит частичный уникальный индекс
+    ``ux_acc_bonus_categories_base``.
     """
 
     __tablename__ = "acc_bonus_categories"
@@ -376,6 +383,16 @@ class BonusCategory(Base):
             "month",
             "year",
             name="uq_acc_bonus_categories_period",
+        ),
+        # Одна базовая ставка («Все покупки», category_id IS NULL) на месяц.
+        Index(
+            "ux_acc_bonus_categories_base",
+            "bonus_account_id",
+            "month",
+            "year",
+            unique=True,
+            postgresql_where=text("category_id IS NULL"),
+            sqlite_where=text("category_id IS NULL"),
         ),
         CheckConstraint("rate > 0", name="ck_acc_bonus_categories_rate"),
         CheckConstraint("month >= 1 AND month <= 12", name="ck_acc_bonus_categories_month"),
@@ -389,8 +406,9 @@ class BonusCategory(Base):
         ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_bonus_accounts.id", ondelete="CASCADE"),
         nullable=False,
     )
+    # NULL — базовая ставка «Все покупки» месяца (fallback, не суммируется).
     category_id = Column(
-        Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_categories.id"), nullable=False
+        Integer, ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_categories.id"), nullable=True
     )
     rate = Column(Numeric(5, 2), nullable=False)  # процент кэшбэка
     month = Column(Integer, nullable=False)  # 1..12

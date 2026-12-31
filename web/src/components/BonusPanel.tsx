@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { formatDayMonth, formatMoney, nowLocalInput } from "../utils/format";
+import { buildCategoryTree, collectCategoryDescendants } from "../utils/categoryTree";
 
 /** Подписи бонусных программ. */
 const PROGRAM_LABEL: Record<BonusProgram, string> = {
@@ -91,6 +92,8 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
   const [catDraft, setCatDraft] = useState<{ categoryId: number; rate: string }[]>([]);
   const [newCatId, setNewCatId] = useState("");
   const [newCatRate, setNewCatRate] = useState("");
+  /** Базовая ставка «Все покупки» месяца, % (пустая строка — не задана). */
+  const [baseRate, setBaseRate] = useState("");
 
   // Оплата баллами
   const [spendCategoryId, setSpendCategoryId] = useState("");
@@ -120,6 +123,7 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
           rate: String(Number(item.rate)),
         })),
       );
+      setBaseRate(data.baseRate != null ? String(Number(data.baseRate)) : "");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось загрузить данные кэшбэка");
     } finally {
@@ -161,6 +165,27 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
 
   const categoryName = (id: number): string =>
     categories.find((item) => item.id === id)?.name ?? `#${id}`;
+
+  /** Дерево категорий — для индикатора «наследуется» у ставок родителей. */
+  const categoryTree = useMemo(() => buildCategoryTree(categories), [categories]);
+
+  /**
+   * Потомки без своей ставки для каждой категории из черновика: они получат
+   * ставку этого родителя (наследование вниз по дереву категорий).
+   */
+  const inheritedByCategory = useMemo(() => {
+    const own = new Set(catDraft.map((item) => item.categoryId));
+    const result = new Map<number, string[]>();
+    catDraft.forEach((item) => {
+      const descendants = [...collectCategoryDescendants(categoryTree, item.categoryId)]
+        .filter((id) => id !== item.categoryId && !own.has(id))
+        .map((id) => categoryTree.byId.get(id)?.name)
+        .filter((name): name is string => Boolean(name))
+        .sort((a, b) => a.localeCompare(b, "ru"));
+      if (descendants.length > 0) result.set(item.categoryId, descendants);
+    });
+    return result;
+  }, [catDraft, categoryTree]);
 
   const connect = async () => {
     setBusy(true);
@@ -246,11 +271,20 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
 
   const saveCategories = async () => {
     if (!detail) return;
+    const base = baseRate.trim().replace(",", ".");
+    const baseInvalid =
+      base !== "" &&
+      (!Number.isFinite(Number(base)) || Number(base) <= 0 || Number(base) > 100);
+    if (baseInvalid) {
+      toast.info("Ставка «Все покупки» — число больше 0 и не больше 100");
+      return;
+    }
     await run(async () => {
       await api.setBonusCategories(account.id, {
         month: detail.month,
         year: detail.year,
         categories: catDraft,
+        baseRate: base === "" ? null : base,
       });
       toast.success("Категории кэшбэка сохранены");
     });
@@ -592,9 +626,32 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
                     Ставка — % от суммы покупки в категории
                   </div>
                 </div>
+                {/* Базовая ставка «Все покупки»: fallback для категорий без своей ставки */}
+                <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/30 p-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bonus-base-rate">Все покупки, %</Label>
+                    <Input
+                      id="bonus-base-rate"
+                      type="number"
+                      step="0.5"
+                      min="0.5"
+                      max="100"
+                      className="w-28"
+                      value={baseRate}
+                      onChange={(event) => setBaseRate(event.target.value)}
+                    />
+                  </div>
+                  <div className="flex-1 text-xs text-muted-foreground">
+                    Все покупки — базовая ставка (fallback), не суммируется: своя ставка
+                    категории и ставка родителя приоритетнее; исключения MCC — 0%. Пустое
+                    поле — без базовой ставки. Ставка наследуется вниз по дереву категорий.
+                  </div>
+                </div>
                 {catDraft.length === 0 ? (
                   <div className="rounded-md border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-                    Категории на месяц не выбраны — кэшбэк начисляться не будет.
+                    {baseRate.trim() === ""
+                      ? "Категории на месяц не выбраны — кэшбэк начисляться не будет."
+                      : "Категорий нет — кэшбэк по всем покупкам пойдёт по ставке «Все покупки»."}
                   </div>
                 ) : (
                   <div className="space-y-1">
@@ -603,8 +660,18 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
                         key={item.categoryId}
                         className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-sm hover:bg-muted/40"
                       >
-                        <div className="min-w-0 truncate font-medium">
-                          {categoryName(item.categoryId)}
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">
+                            {categoryName(item.categoryId)}
+                          </div>
+                          {inheritedByCategory.has(item.categoryId) && (
+                            <Badge
+                              variant="secondary"
+                              className="mt-0.5 max-w-full truncate font-normal"
+                            >
+                              наследуется: {inheritedByCategory.get(item.categoryId)?.join(", ")}
+                            </Badge>
+                          )}
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           <span className="font-medium tabular-nums">{item.rate}%</span>

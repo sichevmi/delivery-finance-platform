@@ -271,6 +271,97 @@ def test_find_rate():
     assert b.find_rate({}, 7) is None
 
 
+def test_rate_chain_walks_parents_and_guards_cycles():
+    # 1 — «Транспорт», 10 — «Такси» (ребёнок), 11 — «Метро» (внук), 12 — корень
+    parents = {10: 1, 11: 10, 12: None}
+    assert b.rate_chain(11, parents) == [11, 10, 1]
+    assert b.rate_chain(12, parents) == [12]
+    assert b.rate_chain(None, parents) == []
+    assert b.rate_chain(11, None) == [11]
+    # цикл в данных не зацикливает обход дерева
+    assert b.rate_chain(1, {1: 2, 2: 1}) == [1, 2]
+
+
+def test_resolve_rate_own_over_parent_over_base():
+    parents = {10: 1, 11: 10}  # 10 — ребёнок «Транспорта», 11 — внук
+    parent_only = {1: D("2")}  # ставка только у родителя
+
+    # ставка родителя наследуется вниз по цепочке (и не суммируется: 2, а не 2+1.5)
+    assert b.resolve_rate(parent_only, 10, parents, D("1.5")) == (
+        D("2"),
+        1,
+        b.RATE_INHERITED,
+    )
+    assert b.resolve_rate(parent_only, 11, parents, D("1.5")) == (
+        D("2"),
+        1,
+        b.RATE_INHERITED,
+    )
+
+    # своя ставка категории приоритетнее родительской и «Все покупки»
+    both = {1: D("2"), 10: D("5")}
+    assert b.resolve_rate(both, 10, parents, D("1.5")) == (D("5"), 10, b.RATE_OWN)
+    # ближайший предок важнее дальнего; суммы ставок нет (5, а не 5+2)
+    assert b.resolve_rate(both, 11, parents, D("1.5")) == (D("5"), 10, b.RATE_INHERITED)
+
+    # «Все покупки» — только fallback, когда ни своей, ни у предков ставки нет
+    assert b.resolve_rate(both, 20, parents, D("1.5")) == (D("1.5"), None, b.RATE_BASE)
+    assert b.resolve_rate(both, 20, parents) == (None, None, b.RATE_NONE)
+    # операция без категории: «Все покупки» работает, без неё — 0%
+    assert b.resolve_rate(both, None, parents, D("1.5")) == (D("1.5"), None, b.RATE_BASE)
+    assert b.resolve_rate({}, None, None, None) == (None, None, b.RATE_NONE)
+
+
+def test_resolve_rate_inherits_only_downwards():
+    parents = {10: 1, 11: 10}
+    rates = {10: D("5")}  # ставка только у ребёнка «Такси»
+
+    # ставка потомка не поднимается к родителю: у «Транспорта» только fallback
+    assert b.resolve_rate(rates, 1, parents, D("1")) == (D("1"), None, b.RATE_BASE)
+    assert b.resolve_rate(rates, 1, parents) == (None, None, b.RATE_NONE)
+    # сам потомок и его дети ставку получают
+    assert b.resolve_rate(rates, 10, parents) == (D("5"), 10, b.RATE_OWN)
+    assert b.resolve_rate(rates, 11, parents) == (D("5"), 10, b.RATE_INHERITED)
+
+
+def test_resolve_transaction_rate_excluded_mcc_wins():
+    common = {
+        "mcc_to_category": {"5411": 1},
+        "excluded_mcc": ["6011"],
+        "rates": {1: D("2")},
+        "parents": {10: 1},
+        "base_rate": D("1.5"),
+    }
+
+    # MCC из маппинга → категория маппинга, её ставка приоритетнее категории операции
+    assert b.resolve_transaction_rate("5411", 10, **common) == (D("2"), 1, b.RATE_OWN)
+    # неизвестный MCC → категория операции, наследует ставку предка
+    assert b.resolve_transaction_rate("9999", 10, **common) == (
+        D("2"),
+        1,
+        b.RATE_INHERITED,
+    )
+    # исключённый MCC — 0% несмотря на категорию, предков и «Все покупки»
+    assert b.resolve_transaction_rate("6011", 1, **common) == (
+        None,
+        None,
+        b.RATE_EXCLUDED,
+    )
+    assert b.resolve_transaction_rate("6011", None, **common) == (
+        None,
+        None,
+        b.RATE_EXCLUDED,
+    )
+
+    # категория без своей ставки и без предков со ставкой → «Все покупки»
+    no_tree = {**common, "parents": {}, "rates": {"999": D("7")}}
+    assert b.resolve_transaction_rate("5411", 10, **no_tree) == (
+        D("1.5"),
+        None,
+        b.RATE_BASE,
+    )
+
+
 def test_points_to_rub_and_discount_total():
     assert b.points_to_rub(500) == D("500.00")
     assert b.points_to_rub(0) == D("0.00")
@@ -330,8 +421,11 @@ def _api_account(client, headers, name="Карта"):
     return response.json()
 
 
-def _api_category(client, headers, name, kind="expense"):
-    response = client.post(f"{BASE}/categories", json={"name": name, "kind": kind}, headers=headers)
+def _api_category(client, headers, name, kind="expense", parent_id=None):
+    payload = {"name": name, "kind": kind}
+    if parent_id is not None:
+        payload["parentId"] = parent_id
+    response = client.post(f"{BASE}/categories", json=payload, headers=headers)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -1256,3 +1350,260 @@ def test_mcc_mapping_isolation(client, auth_headers, second_user_headers):
         client.delete(f"{BASE}/bonus/excluded-mcc/6011", headers=second_user_headers).status_code
         == 404
     )
+
+
+# ============================================================
+# ЧАСТЬ 5. НАСЛЕДОВАНИЕ СТАВОК И «ВСЕ ПОКУПКИ» (fallback)
+# ============================================================
+
+
+def test_accrual_inherits_parent_rate_down_the_tree(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    transport = _api_category(client, auth_headers, "Транспорт")
+    taxi = _api_category(client, auth_headers, "Такси", parent_id=transport["id"])
+    metro = _api_category(client, auth_headers, "Метро", parent_id=taxi["id"])
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    _bonus_rate(db_session, program.id, transport["id"], 2)  # только родитель, 2%
+
+    # Ребёнок без своей ставки наследует ставку родителя: 2% от 1000 = 20 баллов
+    taxi_tx = _api_transaction(
+        client, auth_headers, account["id"], taxi["id"], "1000", "2026-12-10T12:00:00"
+    )
+    taxi_accruals = _accruals(db_session, taxi_tx["id"])
+    assert [r.points for r in taxi_accruals] == [20]
+    assert D(str(taxi_accruals[0].rate)) == D("2")
+
+    # Внук наследует ставку по цепочке предков
+    metro_tx = _api_transaction(
+        client, auth_headers, account["id"], metro["id"], "1000", "2026-12-11T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, metro_tx["id"])] == [20]
+
+    # Своя ставка ребёнка приоритетнее родительской и не суммируется (5%, не 5+2)
+    _bonus_rate(db_session, program.id, taxi["id"], 5)
+    own_tx = _api_transaction(
+        client, auth_headers, account["id"], taxi["id"], "1000", "2026-12-12T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, own_tx["id"])] == [50]
+
+    # Внук без своей ставки берёт ставку ближайшего предка («Такси», 5%)
+    metro_own_tx = _api_transaction(
+        client, auth_headers, account["id"], metro["id"], "1000", "2026-12-13T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, metro_own_tx["id"])] == [50]
+
+    assert _points(db_session, program.id) == 20 + 20 + 50 + 50
+
+
+def test_accrual_child_rate_does_not_leak_upwards(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    transport = _api_category(client, auth_headers, "Транспорт")
+    taxi = _api_category(client, auth_headers, "Такси", parent_id=transport["id"])
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    _bonus_rate(db_session, program.id, taxi["id"], 5)  # ставка только у потомка
+
+    # Ставка потомка не поднимается к родителю — у «Транспорта» начисления нет
+    parent_tx = _api_transaction(
+        client, auth_headers, account["id"], transport["id"], "1000", "2026-12-10T12:00:00"
+    )
+    assert _accruals(db_session, parent_tx["id"]) == []
+
+    # Сам потомок ставку получает
+    child_tx = _api_transaction(
+        client, auth_headers, account["id"], taxi["id"], "1000", "2026-12-11T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, child_tx["id"])] == [50]
+    assert _points(db_session, program.id) == 50
+
+
+def test_accrual_base_rate_all_purchases_fallback(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    clothes = _api_category(client, auth_headers, "Одежда")
+    transport = _api_category(client, auth_headers, "Транспорт")
+    taxi = _api_category(client, auth_headers, "Такси", parent_id=transport["id"])
+    other = _api_category(client, auth_headers, "Прочее")
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    _bonus_rate(db_session, program.id, None, 2)  # «Все покупки» 2%, категорий нет
+
+    # Любая покупка без своей ставки получает «Все покупки»: 2% от 1000 = 20
+    fallback = _api_transaction(
+        client, auth_headers, account["id"], other["id"], "1000", "2026-12-10T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, fallback["id"])] == [20]
+
+    # Своя ставка категории приоритетнее «Все покупки» и не суммируется (5%, не 5+2)
+    _bonus_rate(db_session, program.id, clothes["id"], 5)
+    own = _api_transaction(
+        client, auth_headers, account["id"], clothes["id"], "1000", "2026-12-11T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, own["id"])] == [50]
+
+    # Ставка родителя тоже приоритетнее «Все покупки»: 3% от 1000 = 30
+    _bonus_rate(db_session, program.id, transport["id"], 3)
+    inherited = _api_transaction(
+        client, auth_headers, account["id"], taxi["id"], "1000", "2026-12-12T12:00:00"
+    )
+    assert [r.points for r in _accruals(db_session, inherited["id"])] == [30]
+
+    assert _points(db_session, program.id) == 20 + 50 + 30
+
+
+def test_accrual_excluded_mcc_beats_base_rate_and_tree(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    transport = _api_category(client, auth_headers, "Транспорт")
+    taxi = _api_category(client, auth_headers, "Такси", parent_id=transport["id"])
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    _bonus_rate(db_session, program.id, transport["id"], 2)  # ставка родителя
+    _bonus_rate(db_session, program.id, None, 1)  # «Все покупки»
+    db_session.add(BonusExcludedMcc(user_id=auth_user.id, mcc="6011"))
+    db_session.commit()
+
+    # Исключённый MCC — 0% несмотря на ставку родителя и «Все покупки»
+    excluded = _api_transaction(
+        client,
+        auth_headers,
+        account["id"],
+        taxi["id"],
+        "1000",
+        "2026-12-10T12:00:00",
+        mcc="6011",
+    )
+    assert _accruals(db_session, excluded["id"]) == []
+    assert _points(db_session, program.id) == 0
+
+    # Без исключённого MCC та же покупка получает ставку родителя (2% = 20)
+    normal = _api_transaction(
+        client,
+        auth_headers,
+        account["id"],
+        taxi["id"],
+        "1000",
+        "2026-12-11T12:00:00",
+        mcc="5411",
+    )
+    assert [r.points for r in _accruals(db_session, normal["id"])] == [20]
+    assert _points(db_session, program.id) == 20
+
+
+def test_accrual_inherited_rate_via_mcc_mapping(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    transport = _api_category(client, auth_headers, "Транспорт")
+    taxi = _api_category(client, auth_headers, "Такси", parent_id=transport["id"])
+    groceries = _api_category(client, auth_headers, "Супермаркеты")
+    program = _bonus_account(db_session, auth_user.id, account["id"])
+    _bonus_rate(db_session, program.id, transport["id"], 2)  # ставка только у родителя
+    db_session.add(CategoryMcc(user_id=auth_user.id, category_id=taxi["id"], mcc="4121"))
+    db_session.commit()
+
+    # MCC «4121» ведёт в «Такси», которая наследует 2% «Транспорта»
+    tx = _api_transaction(
+        client,
+        auth_headers,
+        account["id"],
+        groceries["id"],
+        "1000",
+        "2026-12-10T12:00:00",
+        mcc="4121",
+    )
+    assert [r.points for r in _accruals(db_session, tx["id"])] == [20]
+    assert _points(db_session, program.id) == 20
+
+
+def test_accrual_monthly_limit_with_base_rate(client, auth_headers, auth_user, db_session):
+    account = _api_account(client, auth_headers)
+    other = _api_category(client, auth_headers, "Прочее")
+    program = _bonus_account(db_session, auth_user.id, account["id"])  # лимит 10 000
+    _bonus_rate(db_session, program.id, None, 2)  # «Все покупки» 2%
+
+    # 2% от 1 000 000 = 20 000 баллов, но лимит месяца 10 000 — частичное начисление
+    first = _api_transaction(
+        client, auth_headers, account["id"], other["id"], "1000000", "2026-12-10T12:00:00"
+    )
+    first_accruals = _accruals(db_session, first["id"])
+    assert [r.points for r in first_accruals] == [10000]
+    assert D(str(first_accruals[0].rate)) == D("2")
+
+    # Лимит исчерпан — следующая покупка начисления не даёт
+    second = _api_transaction(
+        client, auth_headers, account["id"], other["id"], "1000", "2026-12-11T12:00:00"
+    )
+    assert _accruals(db_session, second["id"]) == []
+    assert _points(db_session, program.id) == 10000
+
+    # В другом месяце базовая ставка не действует — начисления нет
+    other_month = _api_transaction(
+        client, auth_headers, account["id"], other["id"], "1000", "2026-11-30T12:00:00"
+    )
+    assert _accruals(db_session, other_month["id"]) == []
+
+
+def test_bonus_base_rate_crud_and_unique_row(client, auth_headers, db_session):
+    account = _api_account(client, auth_headers)
+    cafe = _api_category(client, auth_headers, "Кафе")
+    month = _current_month()
+    created = client.post(
+        f"{BASE}/bonus/accounts", json={"accountId": account["id"]}, headers=auth_headers
+    )
+    assert created.status_code == 201, created.text
+    bonus_account_id = created.json()["id"]
+
+    put = client.put(
+        f"{BASE}/bonus/accounts/{account['id']}/categories",
+        json={
+            **month,
+            "categories": [{"categoryId": cafe["id"], "rate": "5"}],
+            "baseRate": "2",
+        },
+        headers=auth_headers,
+    )
+    assert put.status_code == 200, put.text
+    # «Все покупки» в список категорий не попадает — она отдельным полем baseRate
+    assert [row["categoryId"] for row in put.json()] == [cafe["id"]]
+
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers)
+    assert detail.status_code == 200
+    assert D(str(detail.json()["baseRate"])) == D("2")
+
+    # В БД «Все покупки» — строка с category_id IS NULL
+    db_session.expire_all()
+    base_rows = (
+        db_session.query(BonusCategory)
+        .filter(
+            BonusCategory.bonus_account_id == bonus_account_id,
+            BonusCategory.category_id.is_(None),
+        )
+        .all()
+    )
+    assert [D(str(row.rate)) for row in base_rows] == [D("2")]
+
+    # Вторая базовая ставка на тот же месяц запрещена частичным уникальным индексом
+    db_session.add(
+        BonusCategory(
+            bonus_account_id=bonus_account_id,
+            category_id=None,
+            rate=3,
+            month=month["month"],
+            year=month["year"],
+        )
+    )
+    with pytest.raises(IntegrityError):
+        db_session.commit()
+    db_session.rollback()
+
+    # PUT без baseRate снимает «Все покупки»
+    cleared = client.put(
+        f"{BASE}/bonus/accounts/{account['id']}/categories",
+        json={**month, "categories": [{"categoryId": cafe["id"], "rate": "5"}]},
+        headers=auth_headers,
+    )
+    assert cleared.status_code == 200, cleared.text
+    detail = client.get(f"{BASE}/bonus/accounts/{account['id']}", headers=auth_headers).json()
+    assert detail["baseRate"] is None
+
+    # baseRate = 0 отклоняется валидацией
+    bad = client.put(
+        f"{BASE}/bonus/accounts/{account['id']}/categories",
+        json={**month, "categories": [], "baseRate": "0"},
+        headers=auth_headers,
+    )
+    assert bad.status_code == 422

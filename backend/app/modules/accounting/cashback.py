@@ -10,6 +10,10 @@
   привязана бонусная программа (``acc_bonus_accounts``);
 * покупка, оплаченная баллами (``source='bonus_spend'``), кэшбэк не даёт;
 * категория и ставка определяются гибридно (``bonus.resolve_category``);
+* ставка наследуется вниз по дереву категорий: своя → ставка ближайшего
+  предка (``Category.parent_id``) → базовая ставка «Все покупки» месяца
+  (``acc_bonus_categories.category_id IS NULL``) → 0% (``bonus.resolve_rate``);
+  ставки не суммируются; исключённый MCC — 0% несмотря ни на что;
 * лимит начисления — ``monthly_limit`` баллов за календарный месяц:
   начисляется только остаток лимита (частичное начисление);
 * при изменении операции начисление пересчитывается (прежние баллы
@@ -113,8 +117,14 @@ def month_accrued(db: Session, bonus_account_id: int, day: date) -> int:
     return int(total or 0)
 
 
-def _month_rates(db: Session, bonus_account_id: int, day: date) -> dict[int, Decimal]:
-    """Ставки кэшбэка месяца: ``{category_id: rate}``."""
+def _month_rates(
+    db: Session, bonus_account_id: int, day: date
+) -> tuple[dict[int, Decimal], Optional[Decimal]]:
+    """Ставки кэшбэка месяца: ``({category_id: rate}, базовая «Все покупки»)``.
+
+    Строка с ``category_id IS NULL`` — базовая ставка «Все покупки» месяца
+    (fallback для категорий без своей ставки); в словарь категорий не входит.
+    """
     rows = (
         db.query(BonusCategory)
         .filter(
@@ -124,7 +134,38 @@ def _month_rates(db: Session, bonus_account_id: int, day: date) -> dict[int, Dec
         )
         .all()
     )
-    return {row.category_id: row.rate for row in rows}
+    rates: dict[int, Decimal] = {}
+    base_rate: Optional[Decimal] = None
+    for row in rows:
+        if row.category_id is None:
+            base_rate = row.rate
+        else:
+            rates[row.category_id] = row.rate
+    return rates, base_rate
+
+
+def _base_rate(db: Session, bonus_account_id: int, month: int, year: int) -> Optional[Decimal]:
+    """Базовая ставка «Все покупки» месяца (``category_id IS NULL``) или ``None``."""
+    row = (
+        db.query(BonusCategory)
+        .filter(
+            BonusCategory.bonus_account_id == bonus_account_id,
+            BonusCategory.category_id.is_(None),
+            BonusCategory.month == month,
+            BonusCategory.year == year,
+        )
+        .first()
+    )
+    return row.rate if row is not None else None
+
+
+def _category_parents(db: Session, user_id: int) -> dict[int, Optional[int]]:
+    """Дерево категорий пользователя: ``{category_id: parent_id}``.
+
+    Нужно для наследования ставки вниз по дереву (``bonus.rate_chain``).
+    """
+    rows = db.query(Category.id, Category.parent_id).filter(Category.user_id == user_id).all()
+    return {category_id: parent_id for category_id, parent_id in rows}
 
 
 def _mcc_map(db: Session, user_id: int) -> dict[str, int]:
@@ -186,13 +227,16 @@ def accrue_for_transaction(
         return None
 
     day = transaction.occurred_at.date()
-    category_id, _reason = rules.resolve_category(
+    rates, base_rate = _month_rates(db, bonus_account.id, day)
+    rate, _source, _reason = rules.resolve_transaction_rate(
         transaction.mcc,
         transaction.category_id,
         _mcc_map(db, user_id),
         _excluded_mcc(db, user_id),
+        rates,
+        _category_parents(db, user_id),
+        base_rate,
     )
-    rate = rules.find_rate(_month_rates(db, bonus_account.id, day), category_id)
     points = rules.compute_points(transaction.amount, rate)
     if points <= 0:
         return None
@@ -426,7 +470,11 @@ def list_bonus_categories(
 def set_bonus_categories(
     db: Session, user_id: int, account_id: int, data: schemas.BonusCategoriesSetIn
 ) -> list[schemas.BonusCategoryOut]:
-    """Задаёт категории кэшбэка на месяц (полностью заменяет прежние)."""
+    """Задаёт категории кэшбэка на месяц (полностью заменяет прежние).
+
+    ``data.base_rate`` — базовая ставка «Все покупки» месяца
+    (``category_id IS NULL``): ``None`` — снять базовую ставку.
+    """
     bonus_account = _get_bonus_or_404(db, user_id, account_id)
     seen: set[int] = set()
     for item in data.categories:
@@ -445,6 +493,16 @@ def set_bonus_categories(
                 bonus_account_id=bonus_account.id,
                 category_id=item.category_id,
                 rate=item.rate,
+                month=data.month,
+                year=data.year,
+            )
+        )
+    if data.base_rate is not None:
+        db.add(
+            BonusCategory(
+                bonus_account_id=bonus_account.id,
+                category_id=None,
+                rate=data.base_rate,
                 month=data.month,
                 year=data.year,
             )
@@ -588,6 +646,7 @@ def bonus_detail(
         redeemed_rub_this_month=redeemed,
         reverse_limit_left=rules.reverse_left(redeemed, rules.REVERSE_LIMIT),
         categories=_categories_out(db, bonus_account.id, today.month, today.year),
+        base_rate=_base_rate(db, bonus_account.id, today.month, today.year),
         history=[schemas.BonusTransactionOut.model_validate(row) for row in history],
     )
 

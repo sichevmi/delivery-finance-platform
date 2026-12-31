@@ -680,11 +680,18 @@ class BonusCategoryIn(AccountingBase):
 
 
 class BonusCategoriesSetIn(AccountingBase):
-    """Набор категорий кэшбэка на календарный месяц (заменяет прежний)."""
+    """Набор категорий кэшбэка на календарный месяц (заменяет прежний).
+
+    ``base_rate`` — базовая ставка «Все покупки» месяца (``category_id IS NULL``
+    в ``acc_bonus_categories``): fallback для категорий без своей ставки, не
+    суммируется со ставкой категории. ``None`` (или поле не передано) — снять
+    базовую ставку месяца.
+    """
 
     month: int = Field(ge=1, le=12)
     year: int = Field(ge=2000, le=2100)
     categories: list[BonusCategoryIn] = Field(default_factory=list)
+    base_rate: Optional[Decimal] = Field(default=None, gt=0, le=Decimal("100"))
 
 
 class BonusCategoryOut(AccountingBase):
@@ -818,4 +825,5 @@ class BonusDetailOut(AccountingBase):
     redeemed_rub_this_month: Decimal = Field(default=Decimal("0.00"))
     reverse_limit_left: Decimal = Field(default=Decimal("10000.00"))
     categories: list[BonusCategoryOut] = Field(default_factory=list)
+    base_rate: Optional[Decimal] = None  # «Все покупки» месяца (category_id IS NULL)
     history: list[BonusTransactionOut] = Field(default_factory=list)

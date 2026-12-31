@@ -816,7 +816,11 @@ export interface BonusAccountUpdatePayload {
   level?: string | null;
 }
 
-/** Категория кэшбэка месяца со ставкой, % от суммы покупки. */
+/**
+ * Категория кэшбэка месяца со ставкой, % от суммы покупки.
+ * Ставка наследуется вниз по дереву категорий (родитель → потомки); «Все
+ * покупки» приходят отдельным полем `BonusDetail.baseRate`.
+ */
 export interface BonusCategory {
   id: number;
   categoryId: number;
@@ -837,6 +841,11 @@ export interface BonusCategoriesPayload {
   month: number;
   year: number;
   categories: BonusCategoryInput[];
+  /**
+   * Базовая ставка «Все покупки», % (fallback для категорий без своей ставки;
+   * не суммируется со ставкой категории). `null` — снять базовую ставку.
+   */
+  baseRate?: string | null;
 }
 
 /** Связка «MCC → категория» (гибридное определение категории кэшбэка). */
@@ -925,6 +934,8 @@ export interface BonusDetail {
   redeemedRubThisMonth: string;
   reverseLimitLeft: string;
   categories: BonusCategory[];
+  /** Базовая ставка «Все покупки» месяца, % (null — не задана). */
+  baseRate: string | null;
   history: BonusTransaction[];
 }
 

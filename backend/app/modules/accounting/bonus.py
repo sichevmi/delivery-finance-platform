@@ -7,10 +7,15 @@
 
 * категория кэшбэка определяется гибридно: по MCC (``acc_category_mcc``) —
   приоритет; если MCC в списке исключений (``acc_bonus_excluded_mcc``) —
-  кэшбэка нет совсем; если MCC неизвестен или не задан — fallback на
-  категорию самой операции;
+  кэшбэка нет совсем (ни ставка категории, ни «Все покупки»); если MCC
+  неизвестен или не задан — fallback на категорию самой операции;
 * ставка берётся из выбранных категорий кэшбэка на календарный месяц
   (``acc_bonus_categories``: одна ставка на категорию в месяц);
+* ставка наследуется вниз по дереву категорий: своя ставка категории →
+  ставка ближайшего предка (``parent_id``) → базовая ставка «Все покупки»
+  месяца (``category_id IS NULL``) → 0%. Наследование только вниз (ставка
+  потомка не поднимается к родителю), ставки не суммируются — берётся
+  первая найденная;
 * начисление: ``floor(amount * rate / 100)`` баллов (дробная часть
   отбрасывается);
 * лимит начисления — ``monthly_limit`` баллов за календарный месяц (10 000 по
@@ -44,8 +49,18 @@ REASON_MCC_EXCLUDED = "mcc_excluded"  # MCC в списке исключений
 REASON_FALLBACK_CATEGORY = "fallback_category"  # ставка — по категории операции
 REASON_NO_CATEGORY = "no_category"  # ни MCC, ни категории — кэшбэка нет
 
+# Источники итоговой ставки (``resolve_rate`` / ``resolve_transaction_rate``).
+RATE_OWN = "own"  # своя ставка категории
+RATE_INHERITED = "inherited"  # ставка предка (наследование вниз по дереву)
+RATE_BASE = "base_rate"  # базовая ставка «Все покупки» (category_id IS NULL)
+RATE_EXCLUDED = "excluded"  # MCC в списке исключений — 0% несмотря ни на что
+RATE_NONE = "none"  # ставки нет — 0%
+
 HUNDRED = Decimal("100")
 ZERO = Decimal("0.00")
+
+# Предохранитель от циклов в дереве категорий (глубина подъёма по parent_id).
+MAX_TREE_DEPTH = 16
 
 __all__ = [
     "YANDEX_PAY",
@@ -59,10 +74,19 @@ __all__ = [
     "REASON_MCC_EXCLUDED",
     "REASON_FALLBACK_CATEGORY",
     "REASON_NO_CATEGORY",
+    "RATE_OWN",
+    "RATE_INHERITED",
+    "RATE_BASE",
+    "RATE_EXCLUDED",
+    "RATE_NONE",
+    "MAX_TREE_DEPTH",
     "normalize_mcc",
     "month_bounds",
     "resolve_category",
     "find_rate",
+    "rate_chain",
+    "resolve_rate",
+    "resolve_transaction_rate",
     "compute_points",
     "apply_monthly_limit",
     "points_to_rub",
@@ -142,6 +166,80 @@ def find_rate(
     if rate is None:
         return None
     return _to_decimal(rate)
+
+
+def rate_chain(
+    category_id: Optional[int],
+    parents: Optional[Mapping[int, Optional[int]]] = None,
+) -> list[int]:
+    """Цепочка категорий вверх по дереву: ``[сама, родитель, ..., корень]``.
+
+    ``parents`` — ``{category_id: parent_id}``. Повторно встреченная категория
+    (цикл в данных) не добавляется, глубина ограничена ``MAX_TREE_DEPTH``.
+    Для ``category_id is None`` цепочка пустая.
+    """
+    if category_id is None:
+        return []
+    chain: list[int] = [category_id]
+    seen = {category_id}
+    current = category_id
+    while parents and len(chain) <= MAX_TREE_DEPTH:
+        parent = parents.get(current)
+        if parent is None or parent in seen:
+            break
+        chain.append(parent)
+        seen.add(parent)
+        current = parent
+    return chain
+
+
+def resolve_rate(
+    rates: Mapping[int, Union[Decimal, int, str]],
+    category_id: Optional[int],
+    parents: Optional[Mapping[int, Optional[int]]] = None,
+    base_rate: Optional[Union[Decimal, int, str]] = None,
+) -> Tuple[Optional[Decimal], Optional[int], str]:
+    """Итоговая ставка кэшбэка (%) и источник: ``(ставка, категория, причина)``.
+
+    Приоритет: своя ставка категории (``RATE_OWN``) → ставка ближайшего предка
+    (``RATE_INHERITED``, наследование только вниз по дереву) → базовая ставка
+    «Все покупки» месяца (``RATE_BASE``, ``category_id IS NULL``) → ставки нет
+    (``RATE_NONE``). Ставки не суммируются — возвращается первая найденная;
+    вторым элементом идёт категория-источник ставки (``None`` для базовой).
+    """
+    own = find_rate(rates, category_id)
+    if own is not None:
+        return own, category_id, RATE_OWN
+    if category_id is not None:
+        for ancestor in rate_chain(category_id, parents)[1:]:
+            inherited = find_rate(rates, ancestor)
+            if inherited is not None:
+                return inherited, ancestor, RATE_INHERITED
+    if base_rate is not None:
+        return _to_decimal(base_rate), None, RATE_BASE
+    return None, None, RATE_NONE
+
+
+def resolve_transaction_rate(
+    mcc: Optional[str],
+    category_id: Optional[int],
+    mcc_to_category: Mapping[str, int],
+    excluded_mcc: Sequence[str],
+    rates: Mapping[int, Union[Decimal, int, str]],
+    parents: Optional[Mapping[int, Optional[int]]] = None,
+    base_rate: Optional[Union[Decimal, int, str]] = None,
+) -> Tuple[Optional[Decimal], Optional[int], str]:
+    """Ставка по операции целиком: MCC-исключения → категория → ставка.
+
+    Исключённый MCC даёт 0% (``RATE_EXCLUDED``) независимо от ставок
+    категории, её предков и «Все покупки». В остальном — ``resolve_category``
+    (MCC-маппинг приоритетнее категории операции), затем ``resolve_rate``.
+    Возвращает ``(ставка, категория-источник, причина)``.
+    """
+    resolved_category, reason = resolve_category(mcc, category_id, mcc_to_category, excluded_mcc)
+    if reason == REASON_MCC_EXCLUDED:
+        return None, None, RATE_EXCLUDED
+    return resolve_rate(rates, resolved_category, parents, base_rate)
 
 
 # ============================================================
