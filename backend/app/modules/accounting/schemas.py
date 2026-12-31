@@ -15,6 +15,8 @@ AccountType = Literal["cash", "card", "savings", "split", "credit_card", "credit
 Kind = Literal["income", "expense"]
 # Вид операции: у перевода нет категории, есть счёт-получатель.
 TransactionKind = Literal["income", "expense", "transfer"]
+# Детализация отчёта по категориям: плоско или агрегат по поддереву.
+CategoryReportLevel = Literal["all", "parent"]
 ConditionType = Literal["daily_spend"]
 InterestPayout = Literal["daily"]
 TransactionSource = Literal[

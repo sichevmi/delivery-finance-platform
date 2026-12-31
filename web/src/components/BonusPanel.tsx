@@ -11,6 +11,7 @@ import type {
   Transaction,
 } from "../api/accounting";
 import { ApiError } from "../api/client";
+import { CategoryTreeSelect } from "./CategoryTreeSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -625,24 +626,20 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
                 <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/30 p-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="bonus-new-category">Категория</Label>
-                    <Select value={newCatId} onValueChange={setNewCatId}>
-                      <SelectTrigger
-                        id="bonus-new-category"
-                        aria-label="Категория кэшбэка"
-                        className="w-56"
-                      >
-                        <SelectValue placeholder="Выберите категорию" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {categories
-                          .filter((item) => !catDraft.some((draft) => draft.categoryId === item.id))
-                          .map((item) => (
-                            <SelectItem key={item.id} value={String(item.id)}>
-                              {item.name}
-                            </SelectItem>
-                          ))}
-                      </SelectContent>
-                    </Select>
+                    <CategoryTreeSelect
+                      id="bonus-new-category"
+                      categories={categories.filter(
+                        (item) => !catDraft.some((draft) => draft.categoryId === item.id),
+                      )}
+                      kind="expense"
+                      value={newCatId ? Number(newCatId) : null}
+                      onChange={(categoryId) =>
+                        setNewCatId(categoryId != null ? String(categoryId) : "")
+                      }
+                      placeholder="Выберите категорию"
+                      ariaLabel="Категория кэшбэка"
+                      className="w-56"
+                    />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="bonus-new-rate">Ставка, %</Label>
@@ -682,22 +679,18 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
                 <div className="flex flex-wrap items-end gap-2 rounded-lg border bg-muted/30 p-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="bonus-spend-category">Категория покупки</Label>
-                    <Select value={spendCategoryId} onValueChange={setSpendCategoryId}>
-                      <SelectTrigger
-                        id="bonus-spend-category"
-                        aria-label="Категория покупки за баллы"
-                        className="w-56"
-                      >
-                        <SelectValue placeholder="Выберите категорию" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {categories.map((item) => (
-                          <SelectItem key={item.id} value={String(item.id)}>
-                            {item.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <CategoryTreeSelect
+                      id="bonus-spend-category"
+                      categories={categories}
+                      kind="expense"
+                      value={spendCategoryId ? Number(spendCategoryId) : null}
+                      onChange={(categoryId) =>
+                        setSpendCategoryId(categoryId != null ? String(categoryId) : "")
+                      }
+                      placeholder="Выберите категорию"
+                      ariaLabel="Категория покупки за баллы"
+                      className="w-56"
+                    />
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="bonus-spend-money">Деньгами, ₽</Label>
@@ -894,22 +887,18 @@ export function BonusPanel({ account, categories, transactions, onChanged }: Bon
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="bonus-mcc-category">Категория</Label>
-                <Select value={newMccCategory} onValueChange={setNewMccCategory}>
-                  <SelectTrigger
-                    id="bonus-mcc-category"
-                    aria-label="Категория для MCC"
-                    className="w-56"
-                  >
-                    <SelectValue placeholder="Выберите категорию" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {categories.map((item) => (
-                      <SelectItem key={item.id} value={String(item.id)}>
-                        {item.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <CategoryTreeSelect
+                  id="bonus-mcc-category"
+                  categories={categories}
+                  kind="expense"
+                  value={newMccCategory ? Number(newMccCategory) : null}
+                  onChange={(categoryId) =>
+                    setNewMccCategory(categoryId != null ? String(categoryId) : "")
+                  }
+                  placeholder="Выберите категорию"
+                  ariaLabel="Категория для MCC"
+                  className="w-56"
+                />
               </div>
               <Button type="button" size="sm" variant="outline" onClick={() => void addMcc()}>
                 Сохранить правило

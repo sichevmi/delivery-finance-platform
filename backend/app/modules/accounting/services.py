@@ -1691,26 +1691,118 @@ def report_summary(
     )
 
 
+def _user_category_index(
+    db: Session, user_id: int
+) -> tuple[dict[int, Optional[int]], dict[int, str]]:
+    """Индекс категорий пользователя (включая архивные): parent_id и имя по id."""
+    rows = (
+        db.query(Category.id, Category.name, Category.parent_id)
+        .filter(Category.user_id == user_id)
+        .all()
+    )
+    parents: dict[int, Optional[int]] = {}
+    names: dict[int, str] = {}
+    for category_id, name, parent_id in rows:
+        cid = int(category_id)
+        names[cid] = name
+        parents[cid] = int(parent_id) if parent_id is not None else None
+    return parents, names
+
+
+def _subtree_category_ids(parents: dict[int, Optional[int]], root_id: int) -> set[int]:
+    """``root_id`` и все его потомки (обход в ширину, защита от циклов)."""
+    children: dict[int, list[int]] = {}
+    for category_id, parent_id in parents.items():
+        if parent_id is not None:
+            children.setdefault(parent_id, []).append(category_id)
+    result = {root_id}
+    stack = [root_id]
+    while stack:
+        current = stack.pop()
+        for child_id in children.get(current, []):
+            if child_id not in result:
+                result.add(child_id)
+                stack.append(child_id)
+    return result
+
+
+def _scope_root(parents: dict[int, Optional[int]], scope: set[int], category_id: int) -> int:
+    """Корень ``category_id`` внутри ``scope`` (подъём по parent_id, защита от циклов)."""
+    current = category_id
+    visited = {current}
+    while True:
+        parent_id = parents.get(current)
+        if parent_id is None or parent_id not in scope or parent_id in visited:
+            return current
+        visited.add(parent_id)
+        current = parent_id
+
+
 def report_by_category(
     db: Session,
     user_id: int,
     kind: str,
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
+    level: str = "all",
+    root_id: Optional[int] = None,
+    include_children: bool = True,
 ) -> schemas.CategoryReportOut:
+    """Отчёт по категориям за период.
+
+    ``level``:
+      * ``all`` — плоско: суммы операций по каждой категории;
+      * ``parent`` — суммы по поддереву, свёрнутые в корневые категории
+        (сумма родителя = свои операции + операции всех потомков).
+
+    ``root_id`` — ограничить отчёт поддеревом категории (она сама и её потомки).
+    ``include_children=False`` — исключить потомков из выборки: вместе с ``root_id``
+    остаётся только сама категория, без него — только корневые категории.
+    """
+    parents, names = _user_category_index(db, user_id)
+    if root_id is not None:
+        root = _get_category_or_404(db, user_id, root_id)
+        scope = _subtree_category_ids(parents, root.id)
+        if not include_children:
+            scope = {int(root.id)}
+    else:
+        scope = set(parents)
+        if not include_children:
+            # Только корневые категории: без родителя или с «потерянным» родителем.
+            scope = {
+                category_id
+                for category_id, parent_id in parents.items()
+                if parent_id is None or parent_id not in parents
+            }
+
     conditions = _transactions_filters(user_id, date_from, date_to, kind=kind)
     rows = (
         db.query(
             Transaction.category_id,
-            Category.name,
             func.coalesce(func.sum(Transaction.amount), 0),
         )
         .join(Category, Transaction.category_id == Category.id)
         .filter(*conditions, Transaction.kind != "transfer", _without_non_income_sources())
-        .group_by(Transaction.category_id, Category.name)
+        .group_by(Transaction.category_id)
         .all()
     )
-    raw = [(category_id, name, _quantize(_to_decimal(total))) for category_id, name, total in rows]
+    own_sums = {
+        int(category_id): _quantize(_to_decimal(total))
+        for category_id, total in rows
+        if int(category_id) in scope
+    }
+
+    sums: dict[int, Decimal] = {}
+    if level == "parent":
+        for category_id, amount in own_sums.items():
+            bucket = _scope_root(parents, scope, category_id)
+            sums[bucket] = sums.get(bucket, ZERO) + amount
+    else:
+        sums = own_sums
+
+    raw = [
+        (category_id, names.get(category_id, ""), amount) for category_id, amount in sums.items()
+    ]
     raw.sort(key=lambda item: item[2], reverse=True)
     total = ZERO
     for _, _, amount in raw:

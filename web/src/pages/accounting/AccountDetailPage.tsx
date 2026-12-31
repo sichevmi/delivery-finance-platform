@@ -25,6 +25,7 @@ import type {
 } from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
+import { CategoryTreeSelect } from "../../components/CategoryTreeSelect";
 import {
   EMPTY_INTEREST_VALUES,
   InterestFields,
@@ -1219,26 +1220,15 @@ export default function AccountDetailPage() {
           <form onSubmit={handleTxSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <Label htmlFor="acc-tx-category">Категория</Label>
-              <Select value={txCategoryId} onValueChange={setTxCategoryId}>
-                <SelectTrigger id="acc-tx-category">
-                  <SelectValue placeholder="Выберите категорию" />
-                </SelectTrigger>
-                <SelectContent>
-                  {categoryList.map((category) => (
-                    <SelectItem key={category.id} value={String(category.id)}>
-                      <span className="flex items-center gap-2">
-                        <CategoryIcon
-                          icon={category.icon}
-                          color={category.color}
-                          kind={category.kind}
-                          size="sm"
-                        />
-                        {category.name}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <CategoryTreeSelect
+                id="acc-tx-category"
+                categories={categoryList}
+                value={txCategoryId ? Number(txCategoryId) : null}
+                onChange={(categoryId) =>
+                  setTxCategoryId(categoryId != null ? String(categoryId) : "")
+                }
+                placeholder="Выберите категорию"
+              />
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

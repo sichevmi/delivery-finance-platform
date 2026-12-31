@@ -207,11 +207,21 @@ def get_report_by_category(
     kind: schemas.Kind = Query(default="expense"),
     dateFrom: Optional[date] = Query(default=None),
     dateTo: Optional[date] = Query(default=None),
+    level: schemas.CategoryReportLevel = Query(default="all"),
+    rootId: Optional[int] = Query(default=None, ge=1),
+    includeChildren: bool = Query(default=True),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     return services.report_by_category(
-        db, current_user.id, kind=kind, date_from=dateFrom, date_to=dateTo
+        db,
+        current_user.id,
+        kind=kind,
+        date_from=dateFrom,
+        date_to=dateTo,
+        level=level,
+        root_id=rootId,
+        include_children=includeChildren,
     )
 
 

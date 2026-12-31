@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import * as api from "../api/accounting";
 import type { Account, Category, SplitFrequency, SplitPreview } from "../api/accounting";
 import { ApiError } from "../api/client";
-import { CategoryIcon } from "./CategoryIcon";
+import { CategoryTreeSelect } from "./CategoryTreeSelect";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -194,26 +194,15 @@ export function SplitPurchaseDialog({
 
             <div className="space-y-1.5">
               <Label htmlFor="split-purchase-category">Категория</Label>
-              <Select value={categoryId} onValueChange={setCategoryId}>
-                <SelectTrigger id="split-purchase-category" aria-label="Категория покупки">
-                  <SelectValue placeholder="Выберите категорию" />
-                </SelectTrigger>
-                <SelectContent>
-                  {categories.map((category) => (
-                    <SelectItem key={category.id} value={String(category.id)}>
-                      <span className="flex items-center gap-2">
-                        <CategoryIcon
-                          icon={category.icon}
-                          color={category.color}
-                          kind={category.kind}
-                          size="sm"
-                        />
-                        {category.name}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <CategoryTreeSelect
+                id="split-purchase-category"
+                categories={categories}
+                kind="expense"
+                value={categoryId ? Number(categoryId) : null}
+                onChange={(nextId) => setCategoryId(nextId != null ? String(nextId) : "")}
+                placeholder="Выберите категорию"
+                ariaLabel="Категория покупки"
+              />
             </div>
           </div>
 

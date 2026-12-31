@@ -579,6 +579,174 @@ def test_report_by_category_shares(client, auth_headers):
     assert data["items"][1]["share"] == 25.0
 
 
+def _create_category(client, headers, name, kind="expense", parent_id=None):
+    payload = {"name": name, "kind": kind}
+    if parent_id is not None:
+        payload["parentId"] = parent_id
+    response = client.post(f"{BASE}/categories", json=payload, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _seed_category_tree(client, headers):
+    """Дерево расходов: Еда → Кафе → Кофейни, Поездки → Такси.
+
+    Свои операции: Еда 25, Кафе 100, Кофейни 50, Такси 200 (итого 375).
+    """
+    account = _create_account(client, headers)
+    food = _create_category(client, headers, "Еда")
+    cafe = _create_category(client, headers, "Кафе", parent_id=food["id"])
+    coffee = _create_category(client, headers, "Кофейни", parent_id=cafe["id"])
+    transport = _create_category(client, headers, "Поездки")
+    taxi = _create_category(client, headers, "Такси", parent_id=transport["id"])
+    for category, amount in (
+        (food, "25.00"),
+        (cafe, "100.00"),
+        (coffee, "50.00"),
+        (taxi, "200.00"),
+    ):
+        _create_transaction(
+            client, headers, account["id"], category["id"], amount, "2026-01-10T12:00:00"
+        )
+    return {
+        "food": food,
+        "cafe": cafe,
+        "coffee": coffee,
+        "transport": transport,
+        "taxi": taxi,
+    }
+
+
+def _report(client, headers, **params):
+    response = client.get(f"{BASE}/reports/by-category", params=params, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_report_by_category_level_parent(client, auth_headers):
+    tree = _seed_category_tree(client, auth_headers)
+
+    # По умолчанию (level=all) — плоско, суммы по своим операциям
+    flat = _report(client, auth_headers, kind="expense")
+    assert [item["name"] for item in flat["items"]] == ["Такси", "Кафе", "Кофейни", "Еда"]
+    assert [_d(item["amount"]) for item in flat["items"]] == [
+        Decimal("200.00"),
+        Decimal("100.00"),
+        Decimal("50.00"),
+        Decimal("25.00"),
+    ]
+    assert _d(flat["total"]) == Decimal("375.00")
+
+    # level=parent — агрегат по поддереву в корневые категории
+    grouped = _report(client, auth_headers, kind="expense", level="parent")
+    assert _d(grouped["total"]) == Decimal("375.00")
+    assert [item["name"] for item in grouped["items"]] == ["Поездки", "Еда"]
+    assert [_d(item["amount"]) for item in grouped["items"]] == [
+        Decimal("200.00"),
+        Decimal("175.00"),
+    ]
+    assert [item["share"] for item in grouped["items"]] == [53.33, 46.67]
+    # Сумма родителя = свои операции (25) + дети (100 + 50)
+    assert grouped["items"][1]["categoryId"] == tree["food"]["id"]
+    assert _d(grouped["items"][1]["amount"]) == Decimal("175.00")
+    # Общий итог не зависит от детализации
+    assert _d(grouped["total"]) == _d(flat["total"])
+    assert grouped["kind"] == "expense"
+
+    # includeChildren=false без rootId — только корневые категории (свои операции)
+    roots = _report(client, auth_headers, kind="expense", level="parent", includeChildren=False)
+    assert [item["name"] for item in roots["items"]] == ["Еда"]
+    assert _d(roots["items"][0]["amount"]) == Decimal("25.00")
+    assert _d(roots["total"]) == Decimal("25.00")
+
+    # level=all + includeChildren=false — плоский список корней
+    flat_roots = _report(client, auth_headers, kind="expense", includeChildren=False)
+    assert [item["name"] for item in flat_roots["items"]] == ["Еда"]
+    assert _d(flat_roots["total"]) == Decimal("25.00")
+
+
+def test_report_by_category_root_subtree(client, auth_headers):
+    tree = _seed_category_tree(client, auth_headers)
+    food_id = tree["food"]["id"]
+
+    # rootId — только поддерево выбранной категории (сама + потомки)
+    subtree = _report(client, auth_headers, kind="expense", rootId=food_id)
+    assert [item["name"] for item in subtree["items"]] == ["Кафе", "Кофейни", "Еда"]
+    assert [_d(item["amount"]) for item in subtree["items"]] == [
+        Decimal("100.00"),
+        Decimal("50.00"),
+        Decimal("25.00"),
+    ]
+    assert _d(subtree["total"]) == Decimal("175.00")
+    assert "Поездки" not in {item["name"] for item in subtree["items"]}
+
+    # rootId + level=parent — одна строка: корень с суммой всего поддерева
+    rolled = _report(client, auth_headers, kind="expense", rootId=food_id, level="parent")
+    assert len(rolled["items"]) == 1
+    assert [item["name"] for item in rolled["items"]] == ["Еда"]
+    assert rolled["items"][0]["categoryId"] == food_id
+    assert _d(rolled["items"][0]["amount"]) == Decimal("175.00")
+    assert rolled["items"][0]["share"] == 100.0
+    assert _d(rolled["total"]) == Decimal("175.00")
+
+    # rootId + includeChildren=false — только операции самой категории
+    only_root = _report(client, auth_headers, kind="expense", rootId=food_id, includeChildren=False)
+    assert [item["name"] for item in only_root["items"]] == ["Еда"]
+    assert _d(only_root["items"][0]["amount"]) == Decimal("25.00")
+    assert _d(only_root["total"]) == Decimal("25.00")
+
+    only_root_grouped = _report(
+        client, auth_headers, kind="expense", rootId=food_id, level="parent", includeChildren=False
+    )
+    assert [item["name"] for item in only_root_grouped["items"]] == ["Еда"]
+    assert _d(only_root_grouped["total"]) == Decimal("25.00")
+
+    # Лист как корень — отчёт по нему самому
+    leaf = _report(client, auth_headers, kind="expense", rootId=tree["taxi"]["id"])
+    assert [item["name"] for item in leaf["items"]] == ["Такси"]
+    assert _d(leaf["total"]) == Decimal("200.00")
+
+    # Вид отчёта не совпадает с видом категории — пусто
+    mismatch = _report(client, auth_headers, kind="income", rootId=food_id)
+    assert mismatch["items"] == []
+    assert _d(mismatch["total"]) == Decimal("0.00")
+
+
+def test_report_by_category_root_validation(client, auth_headers, second_user_headers):
+    tree = _seed_category_tree(client, auth_headers)
+    food_id = tree["food"]["id"]
+
+    # Чужая категория — 404
+    foreign = client.get(
+        f"{BASE}/reports/by-category",
+        params={"kind": "expense", "rootId": food_id},
+        headers=second_user_headers,
+    )
+    assert foreign.status_code == 404
+
+    # Несуществующая категория — 404
+    missing = client.get(
+        f"{BASE}/reports/by-category",
+        params={"kind": "expense", "rootId": 999999},
+        headers=auth_headers,
+    )
+    assert missing.status_code == 404
+
+    # Некорректные параметры — 422
+    invalid_level = client.get(
+        f"{BASE}/reports/by-category",
+        params={"kind": "expense", "level": "children"},
+        headers=auth_headers,
+    )
+    assert invalid_level.status_code == 422
+    invalid_root = client.get(
+        f"{BASE}/reports/by-category",
+        params={"kind": "expense", "rootId": 0},
+        headers=auth_headers,
+    )
+    assert invalid_root.status_code == 422
+
+
 def test_report_monthly(client, auth_headers):
     _seed_report_data(client, auth_headers)
 

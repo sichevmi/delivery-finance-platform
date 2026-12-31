@@ -21,6 +21,7 @@ import type {
 } from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CategoryIcon } from "../../components/CategoryIcon";
+import { CategoryTreeSelect } from "../../components/CategoryTreeSelect";
 import { LockedActionButton } from "../../components/LockedActionButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -515,30 +516,17 @@ export default function TransactionsPage() {
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-normal text-muted-foreground">Категория</Label>
-              <Select
-                value={filters.categoryId}
-                onValueChange={(value) => setFilter({ categoryId: value })}
-              >
-                <SelectTrigger aria-label="Категория">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL}>Все</SelectItem>
-                  {categories.map((category) => (
-                    <SelectItem key={category.id} value={String(category.id)}>
-                      <span className="flex items-center gap-2">
-                        <CategoryIcon
-                          icon={category.icon}
-                          color={category.color}
-                          kind={category.kind}
-                          size="sm"
-                        />
-                        {category.name}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <CategoryTreeSelect
+                categories={categories}
+                value={filters.categoryId === ALL ? null : Number(filters.categoryId)}
+                onChange={(categoryId) =>
+                  setFilter({ categoryId: categoryId != null ? String(categoryId) : ALL })
+                }
+                allowClear
+                clearLabel="Все"
+                placeholder="Все"
+                ariaLabel="Категория"
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-xs font-normal text-muted-foreground">Счёт</Label>
@@ -845,30 +833,17 @@ export default function TransactionsPage() {
             {formKind !== "transfer" && (
             <div className="space-y-1.5">
               <Label htmlFor="tx-category">Категория</Label>
-              <Select
-                value={formCategoryId}
-                onValueChange={setFormCategoryId}
+              <CategoryTreeSelect
+                id="tx-category"
+                categories={formCategories}
+                kind={formKind}
+                value={formCategoryId ? Number(formCategoryId) : null}
+                onChange={(categoryId) =>
+                  setFormCategoryId(categoryId != null ? String(categoryId) : "")
+                }
                 disabled={formCategories.length === 0}
-              >
-                <SelectTrigger id="tx-category">
-                  <SelectValue placeholder="Выберите категорию" />
-                </SelectTrigger>
-                <SelectContent>
-                  {formCategories.map((category) => (
-                    <SelectItem key={category.id} value={String(category.id)}>
-                      <span className="flex items-center gap-2">
-                        <CategoryIcon
-                          icon={category.icon}
-                          color={category.color}
-                          kind={category.kind}
-                          size="sm"
-                        />
-                        {category.name}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                placeholder="Выберите категорию"
+              />
             </div>
             )}
 

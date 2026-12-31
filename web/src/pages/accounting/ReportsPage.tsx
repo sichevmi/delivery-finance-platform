@@ -13,9 +13,16 @@ import {
   YAxis,
 } from "recharts";
 import * as api from "../../api/accounting";
-import type { CategoryReport, Kind, MonthlyReport, ReportSummary } from "../../api/accounting";
+import type {
+  CategoryReport,
+  CategoryReportLevel,
+  Kind,
+  MonthlyReport,
+  ReportSummary,
+} from "../../api/accounting";
 import { ApiError } from "../../api/client";
 import { CATEGORY_COLORS, CategoryIcon } from "../../components/CategoryIcon";
+import { CategoryTreeSelect } from "../../components/CategoryTreeSelect";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -28,6 +35,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -114,6 +122,9 @@ export default function ReportsPage() {
   const [dateFrom, setDateFrom] = useState(monthStartIso());
   const [dateTo, setDateTo] = useState(todayIso());
   const [kind, setKind] = useState<Kind>("expense");
+  const [level, setLevel] = useState<CategoryReportLevel>("all");
+  const [rootCategoryId, setRootCategoryId] = useState<number | null>(null);
+  const [includeChildren, setIncludeChildren] = useState(true);
   const [year, setYear] = useState(() => new Date().getFullYear());
 
   const [summary, setSummary] = useState<ReportSummary | null>(null);
@@ -133,7 +144,11 @@ export default function ReportsPage() {
       const to = dateTo || undefined;
       const [summaryData, byCategoryData, monthlyData, categoriesData] = await Promise.all([
         api.getReportSummary(from, to),
-        api.getReportByCategory(kind, from, to),
+        api.getReportByCategory(kind, from, to, {
+          level,
+          rootId: rootCategoryId,
+          includeChildren,
+        }),
         api.getReportMonthly(year),
         api.getCategories(undefined, true),
       ]);
@@ -146,7 +161,7 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [dateFrom, dateTo, kind, year]);
+  }, [dateFrom, dateTo, kind, year, level, rootCategoryId, includeChildren]);
 
   useEffect(() => {
     void load();
@@ -190,6 +205,14 @@ export default function ReportsPage() {
 
   const hasCategories = (byCategory?.items.length ?? 0) > 0;
 
+  // Подпись выбранного среза: ветка корневой категории, детализация и учёт подкатегорий.
+  const rootCategory = rootCategoryId != null ? (categoryMap.get(rootCategoryId) ?? null) : null;
+  const scopeParts: string[] = [];
+  if (rootCategory) scopeParts.push(`ветка «${rootCategory.name}»`);
+  if (level === "parent") scopeParts.push("агрегация в родительские категории");
+  if (!includeChildren) scopeParts.push("без подкатегорий");
+  const scopeNote = scopeParts.join(" · ");
+
   return (
     <div className="space-y-6">
       <header className="space-y-1">
@@ -225,7 +248,14 @@ export default function ReportsPage() {
           </div>
           <div className="space-y-1.5">
             <Label className="text-xs text-muted-foreground">Разрез по категориям</Label>
-            <Select value={kind} onValueChange={(value) => setKind(value as Kind)}>
+            <Select
+              value={kind}
+              onValueChange={(value) => {
+                setKind(value as Kind);
+                // Корневая категория относится к прежнему виду — сбрасываем выбор.
+                setRootCategoryId(null);
+              }}
+            >
               <SelectTrigger aria-label="Разрез по категориям">
                 <SelectValue />
               </SelectTrigger>
@@ -247,6 +277,53 @@ export default function ReportsPage() {
               value={year}
               onChange={(e) => setYear(Number(e.target.value) || new Date().getFullYear())}
             />
+          </div>
+          <div className="col-span-full grid gap-4 border-t pt-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Детализация</Label>
+              <Select
+                value={level}
+                onValueChange={(value) => setLevel(value as CategoryReportLevel)}
+              >
+                <SelectTrigger aria-label="Детализация по категориям">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Все категории</SelectItem>
+                  <SelectItem value="parent">Только родительские</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="report-root" className="text-xs text-muted-foreground">
+                Корневая категория
+              </Label>
+              <CategoryTreeSelect
+                id="report-root"
+                categories={categoryCatalog}
+                kind={kind}
+                includeArchived
+                value={rootCategoryId}
+                onChange={setRootCategoryId}
+                allowClear
+                clearLabel="Все категории"
+                placeholder="Все категории"
+                ariaLabel="Корневая категория отчёта"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label className="text-xs text-muted-foreground">Подкатегории</Label>
+              <div className="flex h-9 items-center gap-2">
+                <Switch
+                  id="report-children"
+                  checked={includeChildren}
+                  onCheckedChange={setIncludeChildren}
+                />
+                <Label htmlFor="report-children" className="font-normal text-muted-foreground">
+                  Учитывать подкатегории
+                </Label>
+              </div>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -300,6 +377,7 @@ export default function ReportsPage() {
             {hasCategories && byCategory
               ? `Всего ${formatMoney(byCategory.total)} ₽ за период`
               : "Структура за выбранный период"}
+            {scopeNote ? ` · ${scopeNote}` : ""}
           </CardDescription>
         </CardHeader>
         <CardContent>

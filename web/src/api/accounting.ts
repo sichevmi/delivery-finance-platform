@@ -252,6 +252,18 @@ export interface CategoryReport {
   items: CategoryReportItem[];
 }
 
+/** Детализация отчёта: плоско по категориям или агрегат по поддереву в родителей. */
+export type CategoryReportLevel = "all" | "parent";
+
+export interface CategoryReportOptions {
+  /** Детализация: `all` — плоско, `parent` — агрегат по поддереву (по умолчанию `all`). */
+  level?: CategoryReportLevel;
+  /** Корневая категория: отчёт только по её поддереву. */
+  rootId?: number | null;
+  /** Учитывать подкатегории (по умолчанию true). */
+  includeChildren?: boolean;
+}
+
 export interface MonthlyPoint {
   month: number;
   label: string;
@@ -489,9 +501,18 @@ export function getReportByCategory(
   kind: Kind,
   dateFrom?: string,
   dateTo?: string,
+  options: CategoryReportOptions = {},
 ): Promise<CategoryReport> {
+  const { level, rootId, includeChildren } = options;
   return apiFetch<CategoryReport>(
-    `/accounting/reports/by-category${buildQuery({ kind, dateFrom, dateTo })}`,
+    `/accounting/reports/by-category${buildQuery({
+      kind,
+      dateFrom,
+      dateTo,
+      level,
+      rootId: rootId ?? undefined,
+      includeChildren,
+    })}`,
   );
 }
 
