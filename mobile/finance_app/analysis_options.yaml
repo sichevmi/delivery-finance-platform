@@ -1,0 +1,8 @@
+# Конфигурация анализатора Dart/Flutter.
+# Включён набор рекомендованных правил flutter_lints (как в delivery_app).
+include: package:flutter_lints/flutter.yaml
+
+linter:
+  rules:
+    # Печать в консоль допустима только для отладочных логов WebView.
+    avoid_print: false

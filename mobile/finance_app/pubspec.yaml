@@ -1,0 +1,35 @@
+name: finance_app
+description: FinFlow — мобильная бухгалтерия (WebView-шелл над web/)
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # WebView-шелл: нативный WebView, навигация, JS-каналы.
+  webview_flutter: ^4.8.0
+  # Нужен напрямую: AndroidWebViewController.enableDebugging для отладки WebView.
+  webview_flutter_android: ^3.16.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+
+flutter:
+  uses-material-design: true
+
+  # Фоллбэк-режим (--dart-define=USE_LOCAL_ASSETS=true): статика web-бухгалтерии
+  # внутри APK. Чтобы включить, нужно:
+  #   1) в web/vite.config.ts задать base: "./" (иначе ассеты просятся из /assets/);
+  #   2) собрать web (npm run build) и скопировать web/dist -> assets/web/;
+  #   3) раскомментировать блок ниже.
+  # Учтите: при загрузке из assets страница живёт на file:///android_asset/...,
+  # localStorage в Android WebView на таком origin ненадёжен (там хранятся токены),
+  # а VITE_API_BASE_URL должен быть абсолютным (например http://195.19.20.178/api/v1).
+  # assets:
+  #   - assets/web/
