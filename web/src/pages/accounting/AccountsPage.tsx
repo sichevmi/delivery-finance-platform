@@ -299,12 +299,19 @@ function AccountChips({ account }: { account: Account }) {
   if (account.type === "credit_card") {
     chips.push(
       <Chip key="debt" className={theme.chip} title="Долг по карте / кредитный лимит">
-        Долг <ChipValue>{formatMoney(account.debt ?? "0")} ₽</ChipValue>
+        Долг{" "}
+        <ChipValue className="dark:text-expense">
+          {formatMoney(account.debt ?? "0")} ₽
+        </ChipValue>
         <span>/ {formatMoney(account.creditLimit ?? "0")} ₽</span>
       </Chip>,
       <Chip key="available" className={theme.chip} title="Доступный остаток лимита">
         Доступно{" "}
-        <ChipValue className={Number(account.available ?? 0) < 0 ? "text-expense" : undefined}>
+        <ChipValue
+          className={
+            Number(account.available ?? 0) < 0 ? "text-expense" : "dark:text-income"
+          }
+        >
           {formatMoney(account.available ?? "0")} ₽
         </ChipValue>
       </Chip>,
@@ -322,7 +329,8 @@ function AccountChips({ account }: { account: Account }) {
           className={theme.chip}
           title="Дней льготного периода до даты платежа"
         >
-          Грейс <ChipValue>{account.graceDaysLeft} дн.</ChipValue>
+          Грейс{" "}
+          <ChipValue className="dark:text-amber-400">{account.graceDaysLeft} дн.</ChipValue>
         </Chip>,
       );
     }
@@ -331,11 +339,17 @@ function AccountChips({ account }: { account: Account }) {
   if (account.type === "split") {
     chips.push(
       <Chip key="debt" className={theme.chip} title="Долг по сплиту / кредитный лимит">
-        Долг <ChipValue>{formatMoney(account.debt ?? "0")} ₽</ChipValue>
+        Долг{" "}
+        <ChipValue className="dark:text-expense">
+          {formatMoney(account.debt ?? "0")} ₽
+        </ChipValue>
         <span>/ {formatMoney(account.creditLimit ?? "0")} ₽</span>
       </Chip>,
       <Chip key="available" className={theme.chip} title="Доступно по сплиту">
-        Доступно <ChipValue>{formatMoney(account.available ?? "0")} ₽</ChipValue>
+        Доступно{" "}
+        <ChipValue className="dark:text-income">
+          {formatMoney(account.available ?? "0")} ₽
+        </ChipValue>
       </Chip>,
     );
   }
@@ -343,7 +357,10 @@ function AccountChips({ account }: { account: Account }) {
   if (account.type === "credit") {
     chips.push(
       <Chip key="debt" className={theme.chip} title="Остаток основного долга">
-        Остаток <ChipValue>{formatMoney(account.debt ?? "0")} ₽</ChipValue>
+        Остаток{" "}
+        <ChipValue className="dark:text-expense">
+          {formatMoney(account.debt ?? "0")} ₽
+        </ChipValue>
       </Chip>,
       <Chip key="payment" className={theme.chip} title="Ежемесячный платёж">
         Платёж <ChipValue>{formatMoney(account.monthlyPayment ?? "0")} ₽</ChipValue>
