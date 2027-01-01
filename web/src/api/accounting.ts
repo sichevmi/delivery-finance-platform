@@ -376,6 +376,8 @@ export interface SplitPurchase {
 
 export interface SplitPayPayload {
   paymentIds: number[];
+  /** Фактическая сумма платежа; не задана — плановая сумма выбранных строк. */
+  amount?: string | null;
   fromAccountId?: number | null;
   paidDate?: string | null;
   comment?: string | null;
@@ -392,6 +394,8 @@ export interface SplitPrepayPayload {
 export interface SplitPayResult {
   transactionId: number | null;
   amount: string;
+  /** Отклонение фактического платежа от плана (ушло в хвост графика). */
+  deviation: string;
   purchase: SplitPurchase;
 }
 

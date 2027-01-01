@@ -54,6 +54,8 @@ interface PayTarget {
   paymentIds: number[];
   amount: string;
   dueDate: string;
+  /** Остаток по покупке: больше него внести нельзя. */
+  remaining: string | null;
 }
 
 /**
@@ -246,6 +248,9 @@ export function SplitAccountPanel({
                 const canPay = Boolean(
                   detail && detail.purchaseIds.size === 1 && detail.ids.length > 0,
                 );
+                const payPurchase = detail
+                  ? purchases.find((purchase) => detail.purchaseIds.has(purchase.id))
+                  : undefined;
                 return (
                   <div
                     key={item.date}
@@ -272,6 +277,7 @@ export function SplitAccountPanel({
                               paymentIds: detail.ids,
                               amount: item.amount,
                               dueDate: item.date,
+                              remaining: payPurchase?.remainingAmount ?? null,
                             })
                           }
                         >
@@ -424,6 +430,7 @@ export function SplitAccountPanel({
                                       paymentIds: [payment.id],
                                       amount: payment.amount,
                                       dueDate: payment.dueDate,
+                                      remaining: purchase.remainingAmount,
                                     })
                                   }
                                 >
@@ -472,6 +479,7 @@ export function SplitAccountPanel({
         account={account}
         paymentIds={payTarget?.paymentIds ?? []}
         amount={payTarget?.amount ?? "0"}
+        remaining={payTarget?.remaining ?? null}
         dueDate={payTarget?.dueDate ?? null}
         sourceAccounts={sourceAccounts}
         onPaid={refresh}

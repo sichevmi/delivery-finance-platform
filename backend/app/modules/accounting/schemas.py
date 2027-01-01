@@ -434,7 +434,11 @@ class SplitPurchaseOut(AccountingBase):
 
 
 class SplitPayIn(AccountingBase):
+    """Оплата строк графика сплита (плановый или досрочный платёж по строкам)."""
+
     payment_ids: list[int] = Field(min_length=1)
+    # фактическая сумма платежа; None — сумма выбранных строк графика
+    amount: Optional[Decimal] = Field(default=None, gt=0)
     from_account_id: Optional[int] = None
     paid_date: Optional[date] = None
     comment: Optional[str] = Field(default=None, max_length=500)
@@ -454,6 +458,8 @@ class SplitPayOut(AccountingBase):
 
     transaction_id: int
     amount: Decimal
+    # отклонение фактического платежа от плана (ушло в хвост графика)
+    deviation: Decimal = Field(default=Decimal("0.00"))
     purchase: SplitPurchaseOut
 
 

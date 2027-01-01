@@ -86,8 +86,10 @@ export interface SplitPayDialogProps {
   account: Account;
   /** Строки графика к оплате (одна покупка). */
   paymentIds: number[];
-  /** Сумма к оплате (для отображения). */
+  /** Сумма к оплате по графику — подставляется в поле «Сумма платежа». */
   amount: string;
+  /** Остаток по покупке: больше него внести нельзя. */
+  remaining?: string | null;
   /** Дата платежа по графику (для подсказки о досрочности). */
   dueDate?: string | null;
   sourceAccounts: Account[];
@@ -96,7 +98,8 @@ export interface SplitPayDialogProps {
 
 /**
  * Диалог платежа по строкам графика: создаёт перевод «счёт-источник → сплит-счёт»
- * и помечает строки оплаченными (даты графика не меняются).
+ * и помечает строки оплаченными (даты графика не меняются). Можно ввести сумму
+ * больше или меньше графика — отклонение уходит в хвост графика (как в кредите).
  */
 export function SplitPayDialog({
   open,
@@ -104,6 +107,7 @@ export function SplitPayDialog({
   account,
   paymentIds,
   amount,
+  remaining,
   dueDate,
   sourceAccounts,
   onPaid,
@@ -111,6 +115,7 @@ export function SplitPayDialog({
   const [fromAccountId, setFromAccountId] = useState("");
   const [paidDate, setPaidDate] = useState(todayIso());
   const [comment, setComment] = useState("");
+  const [payAmount, setPayAmount] = useState(amount);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -119,11 +124,30 @@ export function SplitPayDialog({
     setFromAccountId(defaultSourceId(account, sourceAccounts));
     setPaidDate(todayIso());
     setComment("");
+    setPayAmount(amount);
     setError(null);
-  }, [open, account, sourceAccounts]);
+  }, [open, account, amount, sourceAccounts]);
 
   const early = dueDate ? paidDate !== "" && paidDate < dueDate.slice(0, 10) : false;
-  const canSubmit = paymentIds.length > 0 && fromAccountId !== "" && paidDate !== "";
+  const plan = Number(amount);
+  const fact = payAmount.trim() !== "" ? Number(payAmount) : Number.NaN;
+  const factFilled = Number.isFinite(fact) && fact > 0;
+  const deviation = factFilled ? fact - plan : 0;
+  const overRemaining = factFilled && remaining != null && fact > Number(remaining);
+  const deviationLabel =
+    deviation === 0
+      ? "0 ₽"
+      : `${deviation > 0 ? "+" : "−"}${formatMoney(Math.abs(deviation))} ₽`;
+  const deviationHint =
+    deviation > 0
+      ? "Переплата уменьшит будущие платежи с конца графика"
+      : "Недоплата увеличит последний платёж графика";
+  const canSubmit =
+    paymentIds.length > 0 &&
+    fromAccountId !== "" &&
+    paidDate !== "" &&
+    factFilled &&
+    !overRemaining;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -131,13 +155,22 @@ export function SplitPayDialog({
     setSaving(true);
     setError(null);
     try {
-      await api.paySplitPayments({
+      const result = await api.paySplitPayments({
         paymentIds,
+        amount: payAmount.trim(),
         fromAccountId: Number(fromAccountId),
         paidDate,
         comment: comment.trim() ? comment.trim() : null,
       });
-      toast.success(early ? "Платёж оплачен досрочно" : "Платёж оплачен");
+      const paidMessage = early ? "Платёж оплачен досрочно" : "Платёж оплачен";
+      const deviationValue = Number(result.deviation ?? "0");
+      const deviationNote =
+        deviationValue === 0
+          ? ""
+          : ` · ${deviationValue > 0 ? "переплата" : "недоплата"} ${formatMoney(
+              Math.abs(deviationValue),
+            )} ₽ — ${deviationValue > 0 ? "в счёт будущих платежей" : "в последний платёж"}`;
+      toast.success(`${paidMessage}${deviationNote}`);
       onOpenChange(false);
       await onPaid();
     } catch (err) {
@@ -159,6 +192,70 @@ export function SplitPayDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="split-pay-amount">Сумма платежа, ₽</Label>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-xs"
+                onClick={() => setPayAmount(amount)}
+              >
+                По графику
+              </Button>
+            </div>
+            <Input
+              id="split-pay-amount"
+              required
+              type="number"
+              step="0.01"
+              min="0.01"
+              value={payAmount}
+              onChange={(e) => setPayAmount(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">
+              {remaining != null
+                ? `Можно внести больше графика — остаток по покупке ${formatMoney(remaining)} ₽`
+                : "Можно внести больше графика — переплата уйдёт в будущие платежи"}
+            </p>
+            {overRemaining && (
+              <p className="text-xs text-destructive">
+                Сумма больше остатка по покупке — максимум {formatMoney(remaining ?? "0")} ₽
+              </p>
+            )}
+          </div>
+
+          {factFilled && (
+            <div className="space-y-1 rounded-lg border bg-muted/30 px-4 py-3 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">План</span>
+                <span className="tabular-nums">{formatMoney(amount)} ₽</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Факт</span>
+                <span className="font-medium tabular-nums">{formatMoney(fact)} ₽</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Отклонение</span>
+                <span
+                  className={
+                    deviation === 0
+                      ? "font-medium tabular-nums"
+                      : deviation > 0
+                        ? "font-medium tabular-nums text-income"
+                        : "font-medium tabular-nums text-expense"
+                  }
+                >
+                  {deviationLabel}
+                </span>
+              </div>
+              {deviation !== 0 && (
+                <div className="text-xs text-muted-foreground">{deviationHint}</div>
+              )}
+            </div>
+          )}
+
           <SourceAccountField
             id="split-pay-source"
             value={fromAccountId}
@@ -200,7 +297,9 @@ export function SplitPayDialog({
               Отмена
             </Button>
             <Button type="submit" disabled={saving || !canSubmit}>
-              {saving ? "Оплачиваем…" : `Оплатить ${formatMoney(amount)} ₽`}
+              {saving
+                ? "Оплачиваем…"
+                : `Оплатить ${formatMoney(factFilled ? fact : amount)} ₽`}
             </Button>
           </DialogFooter>
         </form>

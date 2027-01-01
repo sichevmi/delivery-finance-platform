@@ -93,6 +93,46 @@ def test_redistribute_keeps_total_and_puts_tail_last():
     assert amounts == [Decimal("333.33"), Decimal("333.33"), Decimal("333.34")]
 
 
+def test_allocate_paid_amounts_overpay_goes_to_last_row():
+    assert split.allocate_paid_amounts([Decimal("2000.00")], Decimal("2500.00")) == [
+        Decimal("2500.00")
+    ]
+    assert split.allocate_paid_amounts(
+        [Decimal("2000.00"), Decimal("2000.00")], Decimal("3500.00")
+    ) == [Decimal("2000.00"), Decimal("1500.00")]
+
+
+def test_allocate_paid_amounts_underpay_takes_from_last_row():
+    assert split.allocate_paid_amounts(
+        [Decimal("2000.00"), Decimal("2000.00")], Decimal("3000.00")
+    ) == [Decimal("2000.00"), Decimal("1000.00")]
+    # Суммы не хватает даже на копейку в каждой строке
+    with pytest.raises(ValueError):
+        split.allocate_paid_amounts([Decimal("2000.00")], Decimal("0.00"))
+
+
+def test_apply_amount_delta_moves_tail():
+    rows = [Decimal("2000.00"), Decimal("2000.00"), Decimal("2000.00")]
+    # Переплата гасит последние строки каскадом
+    assert split.apply_amount_delta(rows, Decimal("2500.00")) == [
+        Decimal("2000.00"),
+        Decimal("1500.00"),
+        Decimal("0.00"),
+    ]
+    # Недоплата увеличивает последнюю строку
+    assert split.apply_amount_delta(rows, Decimal("-500.00")) == [
+        Decimal("2000.00"),
+        Decimal("2000.00"),
+        Decimal("2500.00"),
+    ]
+    assert split.apply_amount_delta(rows, Decimal("0.00")) == rows
+    # Переплата больше остатка и недоплата без pending-строк — ошибки
+    with pytest.raises(ValueError):
+        split.apply_amount_delta(rows, Decimal("7000.00"))
+    with pytest.raises(ValueError):
+        split.apply_amount_delta([], Decimal("-1.00"))
+
+
 def test_validate_params_rejects_bad_term_and_frequency():
     with pytest.raises(ValueError):
         split.validate_params(3, "monthly")
@@ -263,13 +303,15 @@ def test_split_preview_endpoint(client, auth_headers):
     assert len(data["schedule"]) == 4
 
 
-def _pay(client, headers, payment_ids, from_account_id=None, paid_date=None):
-    """Оплата строк графика через API (плановый платёж или раньше срока)."""
+def _pay(client, headers, payment_ids, from_account_id=None, paid_date=None, amount=None):
+    """Оплата строк графика через API (плановый платёж, раньше срока или с отклонением)."""
     payload = {"paymentIds": payment_ids}
     if from_account_id is not None:
         payload["fromAccountId"] = from_account_id
     if paid_date is not None:
         payload["paidDate"] = paid_date.isoformat()
+    if amount is not None:
+        payload["amount"] = str(amount)
     return client.post(f"{BASE}/split/payments/pay", json=payload, headers=headers)
 
 
@@ -534,6 +576,170 @@ def test_pay_all_payments_closes_purchase(client, auth_headers):
     # Закрытая покупка не принимает платежи
     response = _pay(client, auth_headers, [payment_ids[0]])
     assert response.status_code == 400
+
+
+# ============================================================
+# ФАКТИЧЕСКАЯ СУММА ПЛАТЕЖА (ОТКЛОНЕНИЕ ОТ ГРАФИКА)
+# ============================================================
+
+
+def test_pay_overpayment_reduces_tail(client, auth_headers):
+    card = _create_card(client, auth_headers)
+    account = _create_split_account(
+        client, auth_headers, credit_limit="10000.00", paymentAccountId=card["id"]
+    )
+    category = _expense_category(client, auth_headers)
+    purchase = _create_purchase(
+        client, auth_headers, account["id"], category["id"], amount="8000.00", term_months=4
+    )
+    before = purchase["payments"]
+    first = before[0]
+    overpay = Decimal("500.00")
+    actual = _d(first["amount"]) + overpay
+
+    response = _pay(client, auth_headers, [first["id"]], amount=actual)
+    assert response.status_code == 200, response.text
+    data = response.json()
+
+    # Отклонение — в ответе, перевод на фактическую сумму
+    assert _d(data["deviation"]) == overpay
+    assert _d(data["amount"]) == actual
+    transfer = _transactions(client, auth_headers, kind="transfer")["items"][0]
+    assert _d(transfer["amount"]) == actual
+
+    updated = data["purchase"]
+    payments = updated["payments"]
+    # Число строк и даты графика не изменились
+    assert [p["dueDate"] for p in payments] == [p["dueDate"] for p in before]
+    # Оплаченная строка хранит факт, хвост графика уменьшился на переплату
+    assert payments[0]["status"] == "paid"
+    assert _d(payments[0]["amount"]) == actual
+    assert [_d(p["amount"]) for p in payments[1:]] == [
+        Decimal("2000.00"),
+        Decimal("2000.00"),
+        Decimal("2000.00") - overpay,
+    ]
+    assert _d(updated["paidAmount"]) == actual
+    assert _d(updated["remainingAmount"]) == Decimal("8000.00") - actual
+    assert updated["paymentsPaid"] == 1
+    assert updated["status"] == "active"
+
+    # Долг сплит-счёта уменьшился на фактический платёж
+    accounts = _accounts_by_id(client, auth_headers)
+    remaining_debt = Decimal("8000.00") - actual
+    assert _d(accounts[account["id"]]["debt"]) == remaining_debt
+    assert _d(accounts[account["id"]]["available"]) == Decimal("10000.00") - remaining_debt
+
+
+def test_pay_overpayment_covering_rest_closes_purchase(client, auth_headers):
+    card = _create_card(client, auth_headers)
+    account = _create_split_account(
+        client, auth_headers, credit_limit="10000.00", paymentAccountId=card["id"]
+    )
+    category = _expense_category(client, auth_headers)
+    purchase = _create_purchase(
+        client, auth_headers, account["id"], category["id"], amount="8000.00", term_months=4
+    )
+    first = purchase["payments"][0]
+
+    # Платим первую строку суммой всего остатка по покупке
+    response = _pay(client, auth_headers, [first["id"]], amount=Decimal("8000.00"))
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert _d(data["deviation"]) == Decimal("6000.00")
+    updated = data["purchase"]
+    assert updated["status"] == "closed"
+    assert updated["paymentsPaid"] == 1
+    assert updated["paymentsTotal"] == 1
+    assert _d(updated["paidAmount"]) == Decimal("8000.00")
+    assert _d(updated["remainingAmount"]) == Decimal("0.00")
+    assert updated["progress"] == 100.0
+    assert _d(_accounts_by_id(client, auth_headers)[account["id"]]["debt"]) == Decimal("0.00")
+
+
+def test_pay_overpayment_more_than_remaining_is_rejected(client, auth_headers):
+    card = _create_card(client, auth_headers)
+    account = _create_split_account(client, auth_headers, paymentAccountId=card["id"])
+    category = _expense_category(client, auth_headers)
+    purchase = _create_purchase(
+        client, auth_headers, account["id"], category["id"], amount="8000.00", term_months=4
+    )
+
+    response = _pay(client, auth_headers, [purchase["payments"][0]["id"]], amount="8000.01")
+    assert response.status_code == 400, response.text
+
+    # Ничего не изменилось: строка не оплачена, график прежний, переводов нет
+    after = client.get(f"{BASE}/split/purchases", headers=auth_headers).json()[0]
+    assert after["paymentsPaid"] == 0
+    assert [_d(p["amount"]) for p in after["payments"]] == [Decimal("2000.00")] * 4
+    assert _transactions(client, auth_headers, kind="transfer")["items"] == []
+
+
+def test_pay_underpayment_increases_tail(client, auth_headers):
+    card = _create_card(client, auth_headers)
+    account = _create_split_account(client, auth_headers, paymentAccountId=card["id"])
+    category = _expense_category(client, auth_headers)
+    purchase = _create_purchase(
+        client, auth_headers, account["id"], category["id"], amount="8000.00", term_months=4
+    )
+    first = purchase["payments"][0]
+    actual = Decimal("1500.00")
+
+    response = _pay(client, auth_headers, [first["id"]], amount=actual)
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert _d(data["deviation"]) == Decimal("-500.00")
+    assert _d(data["amount"]) == actual
+
+    updated = data["purchase"]
+    payments = updated["payments"]
+    # Оплаченная строка — факт, последняя pending-строка выросла на недоплату
+    assert _d(payments[0]["amount"]) == actual
+    assert [_d(p["amount"]) for p in payments[1:]] == [
+        Decimal("2000.00"),
+        Decimal("2000.00"),
+        Decimal("2500.00"),
+    ]
+    assert _d(updated["paidAmount"]) == actual
+    assert _d(updated["remainingAmount"]) == Decimal("8000.00") - actual
+    # Сумма строк покупки не изменилась
+    total = sum((_d(p["amount"]) for p in payments), Decimal("0.00"))
+    assert total == Decimal("8000.00")
+
+
+def test_pay_underpayment_without_pending_is_rejected(client, auth_headers):
+    card = _create_card(client, auth_headers)
+    account = _create_split_account(client, auth_headers, paymentAccountId=card["id"])
+    category = _expense_category(client, auth_headers)
+    purchase = _create_purchase(
+        client, auth_headers, account["id"], category["id"], amount="8000.00", term_months=4
+    )
+    payment_ids = [p["id"] for p in purchase["payments"]]
+
+    # Все строки разом, суммой меньше графика → сдвигать некуда — 400
+    response = _pay(client, auth_headers, payment_ids, amount="7000.00")
+    assert response.status_code == 400, response.text
+    after = client.get(f"{BASE}/split/purchases", headers=auth_headers).json()[0]
+    assert after["paymentsPaid"] == 0
+    assert _transactions(client, auth_headers, kind="transfer")["items"] == []
+
+
+def test_pay_without_amount_keeps_plan(client, auth_headers):
+    card = _create_card(client, auth_headers)
+    account = _create_split_account(client, auth_headers, paymentAccountId=card["id"])
+    category = _expense_category(client, auth_headers)
+    purchase = _create_purchase(
+        client, auth_headers, account["id"], category["id"], amount="8000.00", term_months=4
+    )
+    first = purchase["payments"][0]
+
+    response = _pay(client, auth_headers, [first["id"]])
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert _d(data["deviation"]) == Decimal("0.00")
+    assert _d(data["amount"]) == Decimal("2000.00")
+    updated = data["purchase"]
+    assert [_d(p["amount"]) for p in updated["payments"]] == [Decimal("2000.00")] * 4
 
 
 def test_pay_payments_from_different_purchases_is_rejected(

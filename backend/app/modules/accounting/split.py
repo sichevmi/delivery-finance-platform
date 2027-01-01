@@ -19,7 +19,7 @@
 import calendar
 from datetime import date, datetime, time
 from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
-from typing import Optional
+from typing import Optional, Sequence
 from uuid import uuid4
 
 from app.modules.accounting import schemas, services
@@ -134,6 +134,73 @@ def build_schedule(
 def redistribute(new_total: Decimal, count: int) -> list[Decimal]:
     """Пересчёт будущих платежей под новый остаток (даты сохраняются)."""
     return split_amount(new_total, count)
+
+
+# ============================================================
+# ФАКТИЧЕСКАЯ СУММА ПЛАТЕЖА (ОТКЛОНЕНИЕ ОТ ГРАФИКА)
+# ============================================================
+
+
+def allocate_paid_amounts(planned: Sequence[Decimal], actual: Decimal) -> list[Decimal]:
+    """Раскладывает фактическую сумму платежа по выбранным строкам графика.
+
+    Первые строки получают плановые суммы, последняя — остаток (переплата
+    уходит в неё целиком). При недоплате уменьшение идёт с последней строки
+    назад, но не ниже копейки (``amount = 0`` у оплаченной строки не нужен).
+    Суммы не хватило на все строки → ``ValueError``.
+    """
+    result = [_money(value) for value in planned]
+    if not result:
+        return result
+    rest = _money(_money(actual) - sum(result, ZERO))
+    if rest >= ZERO:
+        result[-1] = _money(result[-1] + rest)
+        return result
+    cut = _money(-rest)
+    for index in range(len(result) - 1, -1, -1):
+        if cut <= ZERO:
+            break
+        room = _money(result[index] - PENNY)
+        if room <= ZERO:
+            continue
+        take = cut if cut < room else room
+        result[index] = _money(result[index] - take)
+        cut = _money(cut - take)
+    if cut > ZERO:
+        raise ValueError("Сумма платежа слишком мала для выбранных платежей")
+    return result
+
+
+def apply_amount_delta(pending_amounts: Sequence[Decimal], deviation: Decimal) -> list[Decimal]:
+    """Сдвиг сумм неоплаченных строк графика на отклонение факта от плана.
+
+    ``deviation > 0`` (переплата) — уменьшаем суммы с последней строки
+    каскадом; обнулившиеся строки возвращаются как ``0`` (сервис их удаляет).
+    ``deviation < 0`` (недоплата) — увеличиваем последнюю строку. Переплата
+    больше остатка → ``ValueError``; недоплата без pending-строк →
+    ``ValueError``. Даты и количество оставшихся строк не меняются.
+    """
+    result = [_money(value) for value in pending_amounts]
+    delta = _money(deviation)
+    if delta == ZERO:
+        return result
+    if delta < ZERO:
+        if not result:
+            raise ValueError("Недоплата по последнему платежу графика невозможна")
+        result[-1] = _money(result[-1] - delta)
+        return result
+    rest = delta
+    for index in range(len(result) - 1, -1, -1):
+        if rest <= ZERO:
+            break
+        amount = result[index]
+        cut = rest if rest < amount else amount
+        result[index] = _money(amount - cut)
+        rest = _money(rest - cut)
+    if rest > ZERO:
+        left = sum((_money(value) for value in pending_amounts), ZERO)
+        raise ValueError(f"Сумма больше остатка по покупке: осталось {_money(left)}")
+    return result
 
 
 def validate_params(term_months: int, frequency: str) -> None:
@@ -614,12 +681,42 @@ def _plan_credit_next(pending: list[SplitPayment], amount: Decimal) -> list[Spli
     )
 
 
+def _shift_pending_amounts(
+    db: Session, purchase: SplitPurchase, paid_ids: Sequence[int], deviation: Decimal
+) -> None:
+    """Сдвигает суммы неоплаченных строк покупки на отклонение факта от плана.
+
+    Переплата уменьшает суммы с конца графика (обнулившиеся строки удаляются),
+    недоплата увеличивает последнюю pending-строку. Даты графика не меняются.
+    """
+    deviation = _money(deviation)
+    if deviation == ZERO:
+        return
+    paid = set(paid_ids)
+    pending = [payment for payment in _pending_payments(db, purchase.id) if payment.id not in paid]
+    try:
+        adjusted = apply_amount_delta([_money(payment.amount) for payment in pending], deviation)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    for payment, new_amount in zip(pending, adjusted):
+        if new_amount <= ZERO:
+            db.delete(payment)
+            continue
+        payment.amount = new_amount
+    db.flush()
+
+
 def pay_payments(db: Session, user_id: int, data: schemas.SplitPayIn) -> schemas.SplitPayOut:
     """Оплата строк графика (плановый или досрочный платёж по строке).
 
     Создаёт один transfer-перевод со счёта-источника на сплит-счёт на сумму
     платежей; строки становятся ``paid`` (``paid_date`` = дата оплаты, даты
     графика не меняются → при ``paid_date < due_date`` это ``paidKind='early'``).
+
+    ``amount`` — фактическая сумма платежа (``None`` — сумма выбранных строк).
+    Отклонение факта от плана уходит в хвост графика: переплата уменьшает
+    суммы неоплаченных строк с конца, недоплата — увеличивает последнюю из
+    них. Даты графика не меняются, оплаченная строка хранит факт.
     """
     payment_ids = list(dict.fromkeys(data.payment_ids))
     rows = (
@@ -649,16 +746,28 @@ def pay_payments(db: Session, user_id: int, data: schemas.SplitPayIn) -> schemas
     for row in rows:
         total = total + _money(row.amount)
     total = _money(total)
+    actual = total if data.amount is None else _money(data.amount)
+    if actual <= ZERO:
+        raise HTTPException(status_code=400, detail="Сумма платежа должна быть больше нуля")
+    deviation = _money(actual - total)
+    try:
+        paid_amounts = allocate_paid_amounts([_money(row.amount) for row in rows], actual)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    # Отклонение факта от плана сдвигает хвост графика (до создания перевода)
+    _shift_pending_amounts(db, purchase, payment_ids, deviation)
 
     transfer = _create_payment_transfer(
         db,
         user_id,
         source,
         split_account,
-        total,
+        actual,
         paid_date,
         data.comment or f"Платёж по сплиту #{purchase.id}",
     )
+    for row, paid_amount in zip(rows, paid_amounts):
+        row.amount = paid_amount
     _mark_paid(rows, paid_date, transfer.id)
     _refresh_purchase_after_payments(db, purchase)
     db.commit()
@@ -667,7 +776,8 @@ def pay_payments(db: Session, user_id: int, data: schemas.SplitPayIn) -> schemas
     payments = _payments_by_purchase(db, [purchase.id]).get(purchase.id, [])
     return schemas.SplitPayOut(
         transaction_id=transfer.id,
-        amount=total,
+        amount=actual,
+        deviation=deviation,
         purchase=_purchase_out(purchase, payments, _today()),
     )
 
