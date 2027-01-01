@@ -241,6 +241,21 @@ export default function TransactionsPage() {
     [categories, formKind],
   );
 
+  /**
+   * Выбранная карта с включённым авто-пополнением (для подсказки в форме):
+   * при нехватке средств недостающее переведётся с её счёта-источника.
+   */
+  const formFundingCard = useMemo(() => {
+    if (formKind === "income") return undefined;
+    const selected = accounts.find((account) => String(account.id) === formAccountId);
+    if (!selected || selected.type !== "card" || !selected.fundingEnabled) return undefined;
+    return selected;
+  }, [accounts, formAccountId, formKind]);
+  const formFundingSourceName = formFundingCard?.fundingAccountId
+    ? (accounts.find((account) => account.id === formFundingCard.fundingAccountId)?.name ??
+      `#${formFundingCard.fundingAccountId}`)
+    : null;
+
   // Переводы бывают только между обычными счетами (сплит и кредит — через свои разделы)
   const transferAccounts = useMemo(
     () => accounts.filter((account) => account.type !== "split" && account.type !== "credit"),
@@ -682,6 +697,15 @@ export default function TransactionsPage() {
                                     %
                                   </Badge>
                                 )}
+                                {transaction.source === "auto_topup" && (
+                                  <Badge
+                                    variant="secondary"
+                                    className="bg-primary/10 text-primary"
+                                    title="Авто-пополнение карты с накопительного счёта"
+                                  >
+                                    Авто-пополнение
+                                  </Badge>
+                                )}
                                 {locked && (
                                   <Badge
                                     variant="secondary"
@@ -883,6 +907,13 @@ export default function TransactionsPage() {
                 />
               </div>
             </div>
+
+            {formFundingCard && formFundingSourceName && (
+              <p className="m-0 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                Авто-пополнение: при нехватке средств на карте «{formFundingCard.name}»
+                недостающее переведётся со счёта «{formFundingSourceName}»
+              </p>
+            )}
 
             {formKind === "transfer" && (
               <div className="space-y-1.5">

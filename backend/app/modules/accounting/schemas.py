@@ -30,6 +30,7 @@ TransactionSource = Literal[
     "credit_interest",
     "bonus_spend",
     "bonus_redemption",
+    "auto_topup",
 ]
 SplitFrequency = Literal["monthly", "biweekly"]
 SplitStrategy = Literal["recalc", "credit_next"]
@@ -84,6 +85,10 @@ class AccountCreate(AccountingBase):
     # --- сплит (type='split') ---
     credit_limit: Optional[Decimal] = Field(default=None, gt=0)
     payment_account_id: Optional[int] = None
+    # --- авто-пополнение карты (type='card'): счёт-источник, флаг, месячный лимит ---
+    funding_account_id: Optional[int] = None
+    funding_enabled: bool = False
+    funding_limit: Optional[Decimal] = Field(default=None, gt=0)
     # --- кредитная карта (type='credit_card') ---
     statement_day: Optional[int] = None  # день выписки (фикс 8, иное — 400)
     payment_day: Optional[int] = None  # день платежа (фикс 1, иное — 400)
@@ -118,6 +123,10 @@ class AccountUpdate(AccountingBase):
     # --- сплит: явный null в PATCH очищает значение ---
     credit_limit: Optional[Decimal] = Field(default=None, gt=0)
     payment_account_id: Optional[int] = None
+    # --- авто-пополнение карты: явный null в PATCH очищает источник/лимит ---
+    funding_account_id: Optional[int] = None
+    funding_enabled: Optional[bool] = None
+    funding_limit: Optional[Decimal] = Field(default=None, gt=0)
     # --- кредитная карта: явный null в PATCH очищает transfer_limit ---
     statement_day: Optional[int] = None
     payment_day: Optional[int] = None
@@ -156,6 +165,10 @@ class AccountOut(AccountingBase):
     available: Optional[Decimal] = None  # credit_limit - debt
     nearest_payment_date: Optional[date] = None
     nearest_payment_amount: Optional[Decimal] = None
+    # --- авто-пополнение карты (type='card') ---
+    funding_account_id: Optional[int] = None  # счёт-источник (savings)
+    funding_enabled: bool = False  # авто-пополнение включено
+    funding_limit: Optional[Decimal] = None  # лимит за календарный месяц (NULL — без лимита)
     # --- кредитная карта (type='credit_card'): условия льготного периода ---
     statement_day: Optional[int] = None  # день выписки (8)
     payment_day: Optional[int] = None  # день платежа (1)

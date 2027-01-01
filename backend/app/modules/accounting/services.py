@@ -544,6 +544,9 @@ def _account_out(
         condition_amount=_to_decimal_opt(account.condition_amount),
         credit_limit=credit_limit,
         payment_account_id=account.payment_account_id,
+        funding_account_id=account.funding_account_id,
+        funding_enabled=bool(account.funding_enabled),
+        funding_limit=_to_decimal_opt(account.funding_limit),
         debt=debt,
         available=available,
         nearest_payment_date=nearest_date,
@@ -719,6 +722,102 @@ def _reset_loan_terms(account: Account) -> None:
     account.first_payment_date = None
 
 
+def _validate_funding_account(
+    db: Session,
+    user_id: int,
+    funding_account_id: Optional[int],
+    funding_enabled: bool = False,
+    self_id: Optional[int] = None,
+) -> None:
+    """Проверяет счёт-источник авто-пополнения карты.
+
+    Требования: авто-пополнение включается только вместе со счётом-источником;
+    источник существует у пользователя, не в архиве, не сам счёт, имеет тип
+    ``savings`` и не образует цикл ссылок ``funding_account_id``.
+    """
+    if funding_enabled and funding_account_id is None:
+        raise HTTPException(
+            status_code=400, detail="Укажите счёт-источник для авто-пополнения карты"
+        )
+    if funding_account_id is None:
+        return
+    if self_id is not None and funding_account_id == self_id:
+        raise HTTPException(
+            status_code=400, detail="Счёт-источник не может совпадать с самим счётом"
+        )
+    account = (
+        db.query(Account)
+        .filter(Account.id == funding_account_id, Account.user_id == user_id)
+        .first()
+    )
+    if account is None:
+        raise HTTPException(status_code=404, detail="Счёт-источник авто-пополнения не найден")
+    if account.is_archived:
+        raise HTTPException(
+            status_code=400, detail="Счёт-источник авто-пополнения в архиве — выберите другой счёт"
+        )
+    if account.type != "savings":
+        raise HTTPException(
+            status_code=400,
+            detail="Счёт-источник авто-пополнения должен быть накопительным счётом",
+        )
+    _ensure_no_funding_cycle(db, user_id, self_id, funding_account_id)
+
+
+def _ensure_no_funding_cycle(
+    db: Session, user_id: int, self_id: Optional[int], funding_account_id: int
+) -> None:
+    """Защита от циклов: карта → счёт-источник → ... → снова карта."""
+    if self_id is None:
+        return
+    seen = {funding_account_id}
+    current = funding_account_id
+    while current is not None:
+        next_id = (
+            db.query(Account.funding_account_id)
+            .filter(Account.id == current, Account.user_id == user_id)
+            .scalar()
+        )
+        if next_id is None or next_id in seen:
+            return
+        if next_id == self_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Авто-пополнение образует цикл — выберите другой счёт-источник",
+            )
+        seen.add(next_id)
+        current = next_id
+
+
+def _reject_funding_fields(
+    funding_account_id: Optional[int],
+    funding_enabled: Optional[bool],
+    funding_limit: Optional[Decimal],
+) -> None:
+    """Авто-пополнение доступно только для счёта «Карта»."""
+    if funding_account_id is not None or funding_enabled or funding_limit is not None:
+        raise HTTPException(
+            status_code=400, detail="Авто-пополнение доступно только для счёта «Карта»"
+        )
+
+
+def _reset_funding_fields(account: Account) -> None:
+    """Сбрасывает авто-пополнение при смене типа счёта."""
+    account.funding_account_id = None
+    account.funding_enabled = False
+    account.funding_limit = None
+
+
+def _clear_funding_refs(db: Session, user_id: int, account_id: int) -> None:
+    """Снимает ссылки авто-пополнения с карт, пополнявшихся с этого счёта."""
+    db.query(Account).filter(
+        Account.user_id == user_id, Account.funding_account_id == account_id
+    ).update(
+        {Account.funding_account_id: None, Account.funding_enabled: False},
+        synchronize_session=False,
+    )
+
+
 def list_accounts(
     db: Session, user_id: int, include_archived: bool = False
 ) -> list[schemas.AccountOut]:
@@ -749,6 +848,12 @@ def list_accounts(
 
 def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> schemas.AccountOut:
     _validate_condition_account(db, user_id, data.condition_account_id)
+    if data.type == "card":
+        _validate_funding_account(
+            db, user_id, data.funding_account_id, funding_enabled=data.funding_enabled
+        )
+    else:
+        _reject_funding_fields(data.funding_account_id, data.funding_enabled, data.funding_limit)
     has_credit_terms = any(getattr(data, field) is not None for field in _CREDIT_CARD_TERM_FIELDS)
     has_loan_terms = any(getattr(data, field) is not None for field in _LOAN_TERM_FIELDS)
     if data.type == "split":
@@ -797,6 +902,7 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
     is_split = data.type == "split"
     is_credit = data.type == "credit_card"
     is_loan = data.type == "credit"
+    is_card = data.type == "card"
     account = Account(
         user_id=user_id,
         name=data.name,
@@ -817,6 +923,9 @@ def create_account(db: Session, user_id: int, data: schemas.AccountCreate) -> sc
             _to_decimal_opt(data.credit_limit) if is_split or is_credit or is_loan else None
         ),
         payment_account_id=(data.payment_account_id if is_split or is_credit or is_loan else None),
+        funding_account_id=data.funding_account_id if is_card else None,
+        funding_enabled=bool(data.funding_enabled) if is_card else False,
+        funding_limit=_to_decimal_opt(data.funding_limit) if is_card else None,
         statement_day=cc.STATEMENT_DAY if is_credit else None,
         payment_day=cc.PAYMENT_DAY if is_credit else None,
         grace_period_days=(
@@ -885,6 +994,9 @@ def update_account(
         else account.payment_account_id
     )
     has_credit_terms = any(payload.get(field) is not None for field in _CREDIT_CARD_TERM_FIELDS)
+    if new_type != original_type and original_type == "savings":
+        # Накопительный счёт перестал быть источником авто-пополнения карт
+        _clear_funding_refs(db, user_id, account.id)
     if new_type != original_type and original_type == "credit":
         # Кредит с графиком платежей нельзя превратить в счёт другого типа
         from app.modules.accounting import credit as credit_module
@@ -974,6 +1086,44 @@ def update_account(
         if conditions_changed:
             # Условия поменялись до первой оплаты — график пересобирается
             credit_module.reschedule(db, account)
+    elif new_type == "card":
+        if has_credit_terms:
+            raise HTTPException(
+                status_code=400,
+                detail="Условия кредитной карты доступны только для типа «Кредитная карта»",
+            )
+        if any(payload.get(field) is not None for field in _LOAN_TERM_FIELDS):
+            raise HTTPException(
+                status_code=400,
+                detail="Срок, тип платежей и дата первого платежа доступны "
+                "только для счёта «Кредит»",
+            )
+        account.credit_limit = None
+        account.payment_account_id = None
+        _reset_credit_card_terms(account)
+        _reset_loan_terms(account)
+        # --- авто-пополнение карты: источник, флаг и месячный лимит ---
+        funding_account_id = (
+            payload["funding_account_id"]
+            if "funding_account_id" in payload
+            else account.funding_account_id
+        )
+        funding_enabled = (
+            bool(payload["funding_enabled"])
+            if payload.get("funding_enabled") is not None
+            else bool(account.funding_enabled)
+        )
+        _validate_funding_account(
+            db,
+            user_id,
+            funding_account_id,
+            funding_enabled=funding_enabled,
+            self_id=account.id,
+        )
+        account.funding_account_id = funding_account_id
+        account.funding_enabled = funding_enabled
+        if "funding_limit" in payload:
+            account.funding_limit = _to_decimal_opt(payload["funding_limit"])
     else:
         if account.type in ("split", "credit_card", "credit") and credit_limit is not None:
             raise HTTPException(
@@ -996,10 +1146,16 @@ def update_account(
                 detail="Срок, тип платежей и дата первого платежа доступны "
                 "только для счёта «Кредит»",
             )
+        _reject_funding_fields(
+            payload.get("funding_account_id"),
+            payload.get("funding_enabled"),
+            payload.get("funding_limit"),
+        )
         account.credit_limit = None
         account.payment_account_id = None
         _reset_credit_card_terms(account)
         _reset_loan_terms(account)
+        _reset_funding_fields(account)
 
     # Кредит и кредитная карта открываются без денег — начальный остаток не используется
     if account.type in _NO_INITIAL_BALANCE_TYPES:
@@ -1071,6 +1227,8 @@ def delete_account(db: Session, user_id: int, account_id: int) -> None:
     db.query(Account).filter(
         Account.user_id == user_id, Account.payment_account_id == account_id
     ).update({Account.payment_account_id: None}, synchronize_session=False)
+    # ...и ссылки «счёт-источник авто-пополнения карты».
+    _clear_funding_refs(db, user_id, account_id)
     db.delete(account)
     db.commit()
 
@@ -1408,6 +1566,9 @@ BONUS_REDEMPTION_SOURCE = "bonus_redemption"
 
 # Источники, не являющиеся доходом/расходом пользователя в суммах и отчётах.
 NON_INCOME_SOURCES = (LOAN_DISBURSEMENT_SOURCE, BONUS_REDEMPTION_SOURCE)
+# Авто-пополнение карты — перевод между своими счетами: в доходы/расходы не
+# входит по ``kind='transfer'``, но меняет балансы обоих счетов.
+AUTO_TOPUP_SOURCE = "auto_topup"
 # Источники, не меняющие реальный баланс счёта (выдача кредита ушла в банк).
 NON_BALANCE_SOURCES = (LOAN_DISBURSEMENT_SOURCE,)
 
@@ -1525,17 +1686,123 @@ def list_transactions(
 _BONUS_ACCRUAL_FIELDS = ("amount", "category_id", "account_id", "mcc", "occurred_at")
 
 
+def _month_bounds(moment: datetime) -> tuple[datetime, datetime]:
+    """Границы календарного месяца ``moment``: ``[начало, начало следующего)``."""
+    start = datetime(moment.year, moment.month, 1)
+    if moment.month == 12:
+        return start, datetime(moment.year + 1, 1, 1)
+    return start, datetime(moment.year, moment.month + 1, 1)
+
+
+def _auto_topup_spent(db: Session, user_id: int, card_id: int, occurred_at: datetime) -> Decimal:
+    """Сумма авто-пополнений карты за календарный месяц ``occurred_at``."""
+    start, end = _month_bounds(occurred_at)
+    total = (
+        db.query(func.coalesce(func.sum(Transaction.amount), 0))
+        .filter(
+            Transaction.user_id == user_id,
+            Transaction.kind == "transfer",
+            Transaction.source == AUTO_TOPUP_SOURCE,
+            Transaction.to_account_id == card_id,
+            Transaction.occurred_at >= start,
+            Transaction.occurred_at < end,
+        )
+        .scalar()
+    )
+    return _quantize(_to_decimal(total))
+
+
+def _auto_topup(
+    db: Session,
+    user_id: int,
+    card: Account,
+    amount: Decimal,
+    occurred_at: datetime,
+) -> Optional[Decimal]:
+    """Авто-пополнение карты при нехватке средств на списание ``amount``.
+
+    Недостающая до нуля сумма переводится со счёта-источника
+    (``funding_account_id``) одной строкой ``kind='transfer'`` с
+    ``source='auto_topup'`` и ``is_system=True``. Вызывается до создания
+    основной операции, чтобы баланс карты ещё не учитывал списание, и без
+    собственного ``commit`` — пополнение и операция сохраняются атомарно.
+
+    Возвращает сумму пополнения или ``None``, если оно не потребовалось.
+    """
+    if card.type != "card" or not card.funding_enabled or card.funding_account_id is None:
+        return None
+    deltas = _account_balances(db, user_id)
+    balance = _account_balance(card, deltas.get(card.id, ZERO))
+    if balance >= amount:
+        return None
+    need = _quantize(amount - balance)
+    source = (
+        db.query(Account)
+        .filter(Account.id == card.funding_account_id, Account.user_id == user_id)
+        .first()
+    )
+    if source is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Счёт-источник авто-пополнения не найден — выберите другой счёт",
+        )
+    if source.is_archived:
+        raise HTTPException(
+            status_code=400,
+            detail="Счёт-источник авто-пополнения в архиве — выберите другой счёт",
+        )
+    limit = _to_decimal_opt(card.funding_limit)
+    if limit is not None:
+        spent = _auto_topup_spent(db, user_id, card.id, occurred_at)
+        if spent + need > limit:
+            left = max(limit - spent, ZERO)
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Превышен лимит авто-пополнения за месяц: нужно {need} ₽, "
+                    f"осталось {_quantize(left)} ₽ из {_quantize(limit)} ₽"
+                ),
+            )
+    source_balance = _account_balance(source, deltas.get(source.id, ZERO))
+    if source_balance < need:
+        raise HTTPException(
+            status_code=400, detail="Недостаточно средств на карте и на счёте-источнике"
+        )
+    db.add(
+        Transaction(
+            user_id=user_id,
+            account_id=source.id,
+            to_account_id=card.id,
+            category_id=None,
+            kind="transfer",
+            amount=need,
+            occurred_at=occurred_at,
+            comment=f"Авто-пополнение с «{source.name}»",
+            source=AUTO_TOPUP_SOURCE,
+            is_system=True,
+            transfer_group_id=str(uuid4()),
+        )
+    )
+    db.flush()
+    return need
+
+
 def create_transaction(
     db: Session, user_id: int, data: schemas.TransactionCreate
 ) -> schemas.TransactionOut:
-    _, category = _validate_transaction_refs(db, user_id, data.account_id, data.category_id)
+    account, category = _validate_transaction_refs(db, user_id, data.account_id, data.category_id)
+    amount = _to_decimal(data.amount)
+    occurred_at = _normalize_dt(data.occurred_at)
+    # Нехватка средств на карте при расходе → авто-пополнение с накопительного счёта
+    if category.kind == "expense":
+        _auto_topup(db, user_id, account, amount, occurred_at)
     transaction = Transaction(
         user_id=user_id,
         account_id=data.account_id,
         category_id=data.category_id,
         kind=category.kind,
-        amount=_to_decimal(data.amount),
-        occurred_at=_normalize_dt(data.occurred_at),
+        amount=amount,
+        occurred_at=occurred_at,
         comment=data.comment,
         source="manual",
         is_system=False,
@@ -1557,14 +1824,18 @@ def create_transfer(
     from_account, to_account = _validate_transfer_refs(
         db, user_id, data.from_account_id, data.to_account_id
     )
+    amount = _to_decimal(data.amount)
+    occurred_at = _normalize_dt(data.occurred_at)
+    # Перевод с карты при нехватке средств → авто-пополнение с накопительного счёта
+    _auto_topup(db, user_id, from_account, amount, occurred_at)
     transaction = Transaction(
         user_id=user_id,
         account_id=from_account.id,
         to_account_id=to_account.id,
         category_id=None,
         kind="transfer",
-        amount=_to_decimal(data.amount),
-        occurred_at=_normalize_dt(data.occurred_at),
+        amount=amount,
+        occurred_at=occurred_at,
         comment=data.comment,
         source="manual",
         is_system=False,

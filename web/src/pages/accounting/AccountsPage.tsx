@@ -59,6 +59,12 @@ import {
 } from "../../components/CreditCardFields";
 import type { CreditCardFormValues } from "../../components/CreditCardFields";
 import {
+  EMPTY_FUNDING_VALUES,
+  fundingPayload,
+  FundingFields,
+} from "../../components/FundingFields";
+import type { FundingFormValues } from "../../components/FundingFields";
+import {
   CreditFields,
   EMPTY_CREDIT_VALUES,
   creditPayload,
@@ -291,7 +297,7 @@ function ChipValue({ children, className }: { children: ReactNode; className?: s
  * Бейджи карточки счёта: тип («Кредитка», «Сплит», «Кредит», «Накопительный счёт»)
  * и ключевые суммы — долг/лимит/грейс, доступно, остаток/платёж, бонусы.
  */
-function AccountChips({ account }: { account: Account }) {
+function AccountChips({ account, accounts }: { account: Account; accounts: Account[] }) {
   const theme = accountTheme(account.type);
   const { label } = accountTypeMeta(account.type);
   const chips: ReactNode[] = [];
@@ -368,6 +374,26 @@ function AccountChips({ account }: { account: Account }) {
     );
   }
 
+  if (account.type === "card" && account.fundingAccountId !== null) {
+    const sourceName =
+      accounts.find((item) => item.id === account.fundingAccountId)?.name ??
+      `#${account.fundingAccountId}`;
+    const fundingTitle = account.fundingEnabled
+      ? `Авто-пополнение: при нехватке средств перевод с «${sourceName}»`
+      : "Авто-пополнение выключено";
+    chips.push(
+      <Chip
+        key="funding"
+        className={
+          account.fundingEnabled ? "border-transparent bg-primary/10 text-primary" : theme.chip
+        }
+        title={fundingTitle}
+      >
+        Авто-пополнение <ChipValue>{account.fundingEnabled ? sourceName : "выкл"}</ChipValue>
+      </Chip>,
+    );
+  }
+
   if (account.bonusProgram) {
     const programLabel = account.bonusProgram === "yandex_pay" ? "Яндекс Пэй" : "Тинькофф";
     chips.push(
@@ -429,6 +455,7 @@ export default function AccountsPage() {
     EMPTY_CREDIT_CARD_VALUES,
   );
   const [creditValues, setCreditValues] = useState<CreditFormValues>(EMPTY_CREDIT_VALUES);
+  const [fundingValues, setFundingValues] = useState<FundingFormValues>(EMPTY_FUNDING_VALUES);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -466,6 +493,7 @@ export default function AccountsPage() {
     setSplitValues(EMPTY_SPLIT_VALUES);
     setCreditCardValues(EMPTY_CREDIT_CARD_VALUES);
     setCreditValues(EMPTY_CREDIT_VALUES);
+    setFundingValues(EMPTY_FUNDING_VALUES);
     setFormError(null);
     setDialogOpen(true);
   };
@@ -496,6 +524,12 @@ export default function AccountsPage() {
     [activeAccounts],
   );
 
+  /** Счета, которые можно выбрать счётом-источником авто-пополнения карты. */
+  const fundingAccounts = useMemo(
+    () => activeAccounts.filter((account) => account.type === "savings"),
+    [activeAccounts],
+  );
+
   /** У кредита и кредитной карты нет начального остатка: счёт открывается без денег. */
   const noInitialBalance = type === "credit" || type === "credit_card";
 
@@ -518,6 +552,10 @@ export default function AccountsPage() {
         return;
       }
     }
+    if (type === "card" && fundingValues.fundingEnabled && !fundingValues.fundingAccountId) {
+      setFormError("Укажите счёт-источник для авто-пополнения карты");
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -529,6 +567,7 @@ export default function AccountsPage() {
         ...(type === "split" ? splitPayload(splitValues) : {}),
         ...(type === "credit_card" ? creditCardPayload(creditCardValues) : {}),
         ...(type === "credit" ? creditPayload(creditValues) : {}),
+        ...(type === "card" ? fundingPayload(fundingValues) : {}),
       });
       toast.success("Счёт добавлен");
       setDialogOpen(false);
@@ -670,7 +709,7 @@ export default function AccountsPage() {
                       </Badge>
                     )}
                   </div>
-                  <AccountChips account={account} />
+                  <AccountChips account={account} accounts={accounts} />
                   <SavingsRates account={account} />
                   <SavingsProgress account={account} />
                   <SplitSummary account={account} />
@@ -706,7 +745,11 @@ export default function AccountsPage() {
         <DialogContent
           className={cn(
             "max-h-[90vh] overflow-y-auto",
-            type === "savings" || type === "split" || type === "credit_card" || type === "credit"
+            type === "savings" ||
+            type === "split" ||
+            type === "credit_card" ||
+            type === "credit" ||
+            type === "card"
               ? "sm:max-w-2xl"
               : "sm:max-w-md",
           )}
@@ -809,6 +852,17 @@ export default function AccountsPage() {
                   setCreditValues((prev) => ({ ...prev, ...patch }))
                 }
                 accounts={creditPaymentAccounts}
+                idPrefix="acc-new"
+              />
+            )}
+
+            {type === "card" && (
+              <FundingFields
+                values={fundingValues}
+                onChange={(patch) =>
+                  setFundingValues((prev) => ({ ...prev, ...patch }))
+                }
+                accounts={fundingAccounts}
                 idPrefix="acc-new"
               />
             )}

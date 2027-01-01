@@ -42,6 +42,11 @@ class Account(Base):
     (``statement_day``, фикс 8), день платежа (``payment_day``, фикс 1),
     длина грейса в днях и лимит переводов за расчётный месяц.
 
+    Для ``card`` может быть включено авто-пополнение: при нехватке средств на
+    расход/перевод недостающая сумма переводится с накопительного счёта
+    (``funding_account_id``, только ``type='savings'``). ``funding_limit`` —
+    лимит таких пополнений за календарный месяц (NULL — без лимита).
+
     Для ``credit`` (кредит) хранятся сумма (``credit_limit``), ставка
     (``interest_rate``), срок в месяцах (``term_months``), тип платежей
     (``payment_type``: annuity | differentiated) и дата первого платежа
@@ -81,6 +86,14 @@ class Account(Base):
         ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id", ondelete="SET NULL"),
         nullable=True,
     )
+    # --- авто-пополнение карты (только type='card'): источник, флаг и месячный лимит ---
+    funding_account_id = Column(
+        Integer,
+        ForeignKey(f"{ACCOUNTING_SCHEMA}.acc_accounts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    funding_enabled = Column(Boolean, nullable=False, default=False)
+    funding_limit = Column(Numeric(12, 2), nullable=True)  # лимит за календарный месяц
     # --- кредитная карта (только type='credit_card'): льготный период и лимит переводов ---
     statement_day = Column(Integer, nullable=True)  # день выписки (фикс 8)
     payment_day = Column(Integer, nullable=True)  # день платежа (фикс 1)
@@ -131,7 +144,9 @@ class Transaction(Base):
     ``source`` — происхождение операции: ``manual`` (ввёл пользователь),
     ``interest`` (начисление процентов по накопительному счёту), ``import``
     (резерв под импорт), ``bonus_spend`` (покупка с оплатой баллами),
-    ``bonus_redemption`` (реверсивный кэшбэк — баллы выведены деньгами).
+    ``bonus_redemption`` (реверсивный кэшбэк — баллы выведены деньгами),
+    ``auto_topup`` (перевод авто-пополнения карты с накопительного счёта),
+    ``credit_disbursement`` (выдача кредита на счёт-источник).
     ``is_system`` — только визуальная пометка «%»: такие операции остаются
     полностью редактируемыми и удаляемыми (кроме источников из
     ``BONUS_LOCKED_SOURCES`` — их правит только бонусная логика).

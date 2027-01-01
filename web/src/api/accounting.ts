@@ -17,7 +17,8 @@ export type TransactionSource =
   | "credit_payment"
   | "credit_interest"
   | "bonus_spend"
-  | "bonus_redemption";
+  | "bonus_redemption"
+  | "auto_topup";
 export type SplitFrequency = "monthly" | "biweekly";
 export type SplitStrategy = "recalc" | "credit_next";
 /** Тип платежей по кредиту: аннуитет (равные платежи) | дифференцированный. */
@@ -53,6 +54,13 @@ export interface Account {
   creditLimit: string | null;
   /** Счёт-источник платежей по умолчанию (только для type="split"). */
   paymentAccountId: number | null;
+  // --- авто-пополнение карты (только type="card") ---
+  /** Счёт-источник пополнения (накопительный счёт). */
+  fundingAccountId: number | null;
+  /** Авто-пополнение включено: нехватка средств переводится со счёта-источника. */
+  fundingEnabled: boolean;
+  /** Лимит авто-пополнений за календарный месяц, ₽ (null — без лимита). */
+  fundingLimit: string | null;
   /** Долг = сумма неоплаченных платежей активных покупок (split) или трат (credit_card). */
   debt: string | null;
   /** Доступно = creditLimit - debt (split, credit_card). */
@@ -133,6 +141,10 @@ export interface AccountPayload {
   conditionAmount?: string | null;
   creditLimit?: string | null;
   paymentAccountId?: number | null;
+  /** Авто-пополнение карты (только type="card"). */
+  fundingAccountId?: number | null;
+  fundingEnabled?: boolean;
+  fundingLimit?: string | null;
   /** Условия кредитной карты (только type="credit_card"): выписка 8-е, платёж 1-е. */
   statementDay?: number | null;
   paymentDay?: number | null;

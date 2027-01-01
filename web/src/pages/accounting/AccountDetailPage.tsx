@@ -62,6 +62,13 @@ import {
   creditValuesFromAccount,
 } from "../../components/CreditFields";
 import type { CreditFormValues } from "../../components/CreditFields";
+import {
+  EMPTY_FUNDING_VALUES,
+  fundingPayload,
+  FundingFields,
+  fundingValuesFromAccount,
+} from "../../components/FundingFields";
+import type { FundingFormValues } from "../../components/FundingFields";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -208,6 +215,7 @@ export default function AccountDetailPage() {
     EMPTY_CREDIT_CARD_VALUES,
   );
   const [formCredit, setFormCredit] = useState<CreditFormValues>(EMPTY_CREDIT_VALUES);
+  const [formFunding, setFormFunding] = useState<FundingFormValues>(EMPTY_FUNDING_VALUES);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -358,6 +366,17 @@ export default function AccountDetailPage() {
     () => new Map(accounts.map((item) => [item.id, item])),
     [accounts],
   );
+  /** Счета-источники авто-пополнения карты: активные накопительные, кроме самого счёта. */
+  const fundingCandidates = useMemo(
+    () =>
+      accounts.filter(
+        (item) => !item.isArchived && item.type === "savings" && item.id !== account?.id,
+      ),
+    [accounts, account],
+  );
+  /** Счёт-источник авто-пополнения текущей карты (для бейджа). */
+  const fundingSource =
+    account?.fundingAccountId != null ? accountMap.get(account.fundingAccountId) : undefined;
   /** Прогноз в день/месяц по ставке (ставка в % годовых). */
   const forecast = (rate: string | null) => {
     if (!rate || !account) return null;
@@ -375,6 +394,7 @@ export default function AccountDetailPage() {
     setFormSplit(splitValuesFromAccount(account));
     setFormCreditCard(creditCardValuesFromAccount(account));
     setFormCredit(creditValuesFromAccount(account));
+    setFormFunding(fundingValuesFromAccount(account));
     setFormError(null);
     setDialogOpen(true);
   };
@@ -391,6 +411,10 @@ export default function AccountDetailPage() {
         return;
       }
     }
+    if (formType === "card" && formFunding.fundingEnabled && !formFunding.fundingAccountId) {
+      setFormError("Укажите счёт-источник для авто-пополнения карты");
+      return;
+    }
     setSaving(true);
     setFormError(null);
     try {
@@ -403,6 +427,7 @@ export default function AccountDetailPage() {
         ...(formType === "split" ? splitPayload(formSplit) : {}),
         ...(formType === "credit_card" ? creditCardPayload(formCreditCard) : {}),
         ...(formType === "credit" ? creditPayload(formCredit) : {}),
+        ...(formType === "card" ? fundingPayload(formFunding) : {}),
       });
       toast.success("Счёт обновлён");
       setDialogOpen(false);
@@ -527,6 +552,26 @@ export default function AccountDetailPage() {
             {account?.graceBurned && (
               <Badge variant="secondary" className="bg-destructive/10 text-destructive">
                 Грейс сгорел
+              </Badge>
+            )}
+            {account?.type === "card" && account.fundingAccountId !== null && (
+              <Badge
+                variant="secondary"
+                className={
+                  account.fundingEnabled
+                    ? "bg-primary/10 text-primary"
+                    : "bg-muted text-muted-foreground"
+                }
+                title={
+                  account.fundingEnabled
+                    ? "При нехватке средств на расход или перевод недостающее переводится с этого счёта"
+                    : "Авто-пополнение выключено"
+                }
+              >
+                Авто-пополнение:{" "}
+                {account.fundingEnabled
+                  ? (fundingSource?.name ?? `#${account.fundingAccountId}`)
+                  : "выкл"}
               </Badge>
             )}
           </div>
@@ -980,6 +1025,15 @@ export default function AccountDetailPage() {
                                   %
                                 </Badge>
                               )}
+                              {transaction.source === "auto_topup" && (
+                                <Badge
+                                  variant="secondary"
+                                  className="bg-primary/10 text-primary"
+                                  title="Авто-пополнение карты с накопительного счёта"
+                                >
+                                  Авто-пополнение
+                                </Badge>
+                              )}
                               {locked && (
                                 <Badge
                                   variant="secondary"
@@ -1184,6 +1238,15 @@ export default function AccountDetailPage() {
                 values={formCredit}
                 onChange={(patch) => setFormCredit((prev) => ({ ...prev, ...patch }))}
                 accounts={creditPaymentCandidates}
+                idPrefix="acc-edit"
+              />
+            )}
+
+            {formType === "card" && (
+              <FundingFields
+                values={formFunding}
+                onChange={(patch) => setFormFunding((prev) => ({ ...prev, ...patch }))}
+                accounts={fundingCandidates}
                 idPrefix="acc-edit"
               />
             )}
