@@ -506,3 +506,78 @@ def test_transfer_from_savings_decreases_balance_at(db_session, auth_user):
     assert interest.balance_at(db_session, savings, datetime(2026, 1, 26, 0, 0)) == Decimal(
         "26500.00"
     )
+
+
+# ============================================================
+# КАТЕГОРИЯ: ПЕРЕВОД — БЕЗ НЕЁ, ДОХОД/РАСХОД — ТОЛЬКО С НЕЙ
+# ============================================================
+
+
+def test_transfer_is_created_without_category(client, auth_headers):
+    """Перевод создаётся без категории: у ``kind='transfer'`` category_id всегда NULL."""
+    card = _create_account(client, auth_headers, name="Карта", type="card", initialBalance="500.00")
+    cash = _create_account(client, auth_headers, name="Наличные")
+
+    tx = _create_transfer(
+        client, auth_headers, card["id"], cash["id"], "100.00", "2026-01-10T12:00:00"
+    )
+
+    assert tx["kind"] == "transfer"
+    assert tx["categoryId"] is None
+    assert tx["accountId"] == card["id"]
+    assert tx["toAccountId"] == cash["id"]
+
+
+def test_transfer_ignores_client_category_id(client, auth_headers):
+    """Даже если клиент прислал categoryId, перевод сохраняется с category_id NULL."""
+    card = _create_account(client, auth_headers, name="Карта", type="card", initialBalance="500.00")
+    cash = _create_account(client, auth_headers, name="Наличные")
+    category = _create_category(client, auth_headers, "expense")
+
+    response = client.post(
+        f"{BASE}/transfers",
+        json={
+            "fromAccountId": card["id"],
+            "toAccountId": cash["id"],
+            "categoryId": category["id"],
+            "amount": "100.00",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+    tx = response.json()
+    assert tx["kind"] == "transfer"
+    assert tx["categoryId"] is None
+
+
+def test_income_and_expense_require_category(client, auth_headers):
+    """Доход/расход без категории не создаётся (422): категория обязательна."""
+    account = _create_account(
+        client, auth_headers, name="Карта", type="card", initialBalance="500.00"
+    )
+
+    # categoryId не передан вовсе
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": account["id"],
+            "amount": "100.00",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 422, response.text
+
+    # categoryId: null — тоже не проходит
+    response = client.post(
+        f"{BASE}/transactions",
+        json={
+            "accountId": account["id"],
+            "categoryId": None,
+            "amount": "100.00",
+            "occurredAt": "2026-01-10T12:00:00",
+        },
+        headers=auth_headers,
+    )
+    assert response.status_code == 422, response.text

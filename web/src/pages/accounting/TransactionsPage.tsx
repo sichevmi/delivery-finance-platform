@@ -351,10 +351,22 @@ export default function TransactionsPage() {
     }
   };
 
+  /** Переключение вида операции: категория обязательна только для дохода/расхода. */
+  const handleFormKindChange = (next: TransactionKind) => {
+    setFormKind(next);
+    // Сбрасываем прошлую ошибку (например «Выберите категорию»), чтобы она не висела на другом табе
+    setFormError(null);
+    // У перевода категории нет — очищаем выбор; при возврате к доходу/расходу
+    // категорию подставит эффект выше
+    if (next === "transfer") setFormCategoryId("");
+  };
+
   const openCreate = () => {
     setEditingId(null);
     setFormError(null);
     setFormKind("expense");
+    setFormCategoryId("");
+    setFormToAccountId("");
     setFormAmount("");
     setFormComment("");
     setFormMcc("");
@@ -367,8 +379,10 @@ export default function TransactionsPage() {
     setEditingId(transaction.id);
     setFormError(null);
     setFormKind(transaction.kind);
-    setFormCategoryId(String(transaction.categoryId));
+    // У перевода categoryId === null — не превращаем его в строку "null"
+    setFormCategoryId(transaction.categoryId != null ? String(transaction.categoryId) : "");
     setFormAccountId(String(transaction.accountId));
+    setFormToAccountId(transaction.toAccountId != null ? String(transaction.toAccountId) : "");
     setFormAmount(String(transaction.amount));
     // «2026-01-25T00:00:00» → «2026-01-25T00:00» (формат datetime-local)
     setFormOccurredAt(transaction.occurredAt.slice(0, 16));
@@ -385,7 +399,9 @@ export default function TransactionsPage() {
       setFormError("Сначала создайте счёт");
       return;
     }
-    if (!formCategoryId) {
+    const isTransfer = formKind === "transfer";
+    // Категория обязательна только для дохода/расхода: у перевода её нет (category_id NULL)
+    if (!isTransfer && !formCategoryId) {
       setFormError("Выберите категорию");
       return;
     }
@@ -393,7 +409,17 @@ export default function TransactionsPage() {
       setFormError("Сумма должна быть больше нуля");
       return;
     }
-    const mcc = formKind === "transfer" ? "" : formMcc.trim();
+    if (isTransfer) {
+      if (!formToAccountId) {
+        setFormError("Выберите счёт-получатель");
+        return;
+      }
+      if (formToAccountId === formAccountId) {
+        setFormError("Счёт-источник и счёт-получатель должны различаться");
+        return;
+      }
+    }
+    const mcc = isTransfer ? "" : formMcc.trim();
     if (mcc !== "" && !/^\d{4}$/.test(mcc)) {
       setFormError("MCC — ровно 4 цифры (или оставьте поле пустым)");
       return;
@@ -401,24 +427,54 @@ export default function TransactionsPage() {
     setSaving(true);
     try {
       const occurredAt = formOccurredAt.length === 16 ? `${formOccurredAt}:00` : formOccurredAt;
-      const payload: api.TransactionPayload = {
-        accountId: Number(formAccountId),
-        categoryId: Number(formCategoryId),
-        amount: amount.toFixed(2),
-        occurredAt,
-        comment: formComment.trim() || null,
-        mcc: mcc === "" ? null : mcc,
-      };
-      if (editingId !== null) {
-        await api.updateTransaction(editingId, payload);
-        toast.success("Операция обновлена");
+      const comment = formComment.trim() || null;
+      const money = amount.toFixed(2);
+      if (isTransfer) {
+        // Перевод: POST /accounting/transfers — категория не передаётся (на бэке всегда NULL)
+        const fromAccountId = Number(formAccountId);
+        const toAccountId = Number(formToAccountId);
+        if (editingId !== null) {
+          await api.updateTransaction(editingId, {
+            accountId: fromAccountId,
+            toAccountId,
+            amount: money,
+            occurredAt,
+            comment,
+          });
+          toast.success("Операция обновлена");
+        } else {
+          await api.createTransfer({
+            fromAccountId,
+            toAccountId,
+            amount: money,
+            occurredAt,
+            comment,
+          });
+          setFormAmount("");
+          setFormComment("");
+          setFormOccurredAt(nowLocalInput());
+          toast.success("Перевод выполнен");
+        }
       } else {
-        await api.createTransaction(payload);
-        setFormAmount("");
-        setFormComment("");
-        setFormMcc("");
-        setFormOccurredAt(nowLocalInput());
-        toast.success("Операция добавлена");
+        const payload: api.TransactionPayload = {
+          accountId: Number(formAccountId),
+          categoryId: Number(formCategoryId),
+          amount: money,
+          occurredAt,
+          comment,
+          mcc: mcc === "" ? null : mcc,
+        };
+        if (editingId !== null) {
+          await api.updateTransaction(editingId, payload);
+          toast.success("Операция обновлена");
+        } else {
+          await api.createTransaction(payload);
+          setFormAmount("");
+          setFormComment("");
+          setFormMcc("");
+          setFormOccurredAt(nowLocalInput());
+          toast.success("Операция добавлена");
+        }
       }
       setFormOpen(false);
       setEditingId(null);
@@ -830,12 +886,16 @@ export default function TransactionsPage() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{editingId !== null ? "Редактировать операцию" : "Новая операция"}</DialogTitle>
-            <DialogDescription>Доход или расход по счёту и категории</DialogDescription>
+            <DialogDescription>
+              {formKind === "transfer"
+                ? "Перевод между своими счетами"
+                : "Доход или расход по счёту и категории"}
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             <Tabs
               value={formKind}
-              onValueChange={(value) => setFormKind(value as TransactionKind)}
+              onValueChange={(value) => handleFormKindChange(value as TransactionKind)}
             >
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="expense">Расход</TabsTrigger>
